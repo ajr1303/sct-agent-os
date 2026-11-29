@@ -2,6 +2,26 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.78.0] — 2026-11-29
+
+### Added
+- **Live: a tab that shows your team working.** Your lead agent sits in the
+  middle with every other agent around it. An agent with a run in progress
+  glows and shows the task it is on, with a moving line from the lead to it.
+  An agent waiting on you is amber, with a line back to a Needs you card that
+  opens Tasks. New work that came in during the last 15 minutes lights the
+  line from You, and an automation that ran in that time lights the line from
+  Automations. A strip underneath lists what just happened. The counts (agents
+  working, waiting on you, done today) and everything else are read from the
+  board and n8n every 8 seconds; nothing moves unless real work is happening.
+  On a phone the lines are left out and the cards stack. Motion stops for
+  anyone whose device asks for reduced motion.
+
+### Fixed
+- **Needs you cards keep their line breaks and the "…" on long text again.**
+  v0.77.0 added a helper with the same name as the one the cards use, which
+  flattened their text. The new helper has its own name now.
+
 ## [0.77.1] — 2026-11-27
 
 ### Fixed
