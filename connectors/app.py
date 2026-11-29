@@ -7487,6 +7487,148 @@ def _when_words(iso):
     return local.strftime("%a %b %-d at %-I:%M %p")
 
 
+# ---- Live: who is working on what, right now ----------------------------------------------
+# One small read for the Live tab. Everything in it comes off the board and n8n as they are
+# at this moment; nothing is invented to make the picture look busy.
+_LIVE_CACHE = {}
+LIVE_FRESH_MIN = 15     # "just came in" / "just ran" window
+
+
+def _live_build():
+    out = {"ok": False, "note": "", "lead_id": None, "agents": [], "counts": {"working": 0, "waiting": 0, "done_week": None},
+           "needs": {"count": 0, "first": None}, "inbound": None, "automations": None, "events": []}
+    if not _pc_up() or not _pc_key():
+        out["note"] = "The team board is not connected yet."
+        return out
+    cid = _pc_company_id()
+    if not cid:
+        out["note"] = "No team has been set up yet."
+        return out
+    base = "/api/companies/" + str(cid)
+    agents = [a for a in _list(_pc_get(base + "/agents"), "agents")
+              if isinstance(a, dict) and str(a.get("status")) != "terminated"]
+    names = {str(a.get("id")): a.get("name") or "Agent" for a in agents}
+    lead = _lead_agent(agents)
+    out["lead_id"] = str(lead.get("id")) if lead else None
+    now = _now()
+    fresh = datetime.timedelta(minutes=LIVE_FRESH_MIN)
+
+    def issues(q):
+        try:
+            return [i for i in _list(_pc_get(base + "/issues" + q), "issues") if isinstance(i, dict)]
+        except Exception:
+            return []
+    doing = issues("?status=in_progress&sortField=updated&sortDir=desc&limit=60")
+    done = issues("?status=done&sortField=updated&sortDir=desc&limit=8")
+    by_id = {str(i.get("id")): i for i in doing}
+    running = {}        # agent id -> the issue it has a run on
+    try:
+        for r in _list(_pc_get(base + "/live-runs"), "runs", "liveRuns"):
+            if isinstance(r, dict) and str(r.get("status")) in ("running", "queued") and r.get("agentId"):
+                running.setdefault(str(r["agentId"]), str(r.get("issueId") or ""))
+    except Exception:
+        pass
+    waiting = {}        # agent name -> what it is waiting on the owner for
+    try:
+        dec = _decisions()
+        cards = dec.get("decisions") or []
+        out["needs"]["count"] = len(cards)
+        for c in cards:
+            if c.get("agent"):
+                waiting.setdefault(str(c["agent"]), c)
+        if cards:
+            c = cards[0]
+            out["needs"]["first"] = {"tag": c.get("tag") or "Decision", "agent": c.get("agent") or "",
+                                     "text": _clip(c.get("question") or c.get("title") or c.get("summary") or "", 170)}
+    except Exception:
+        pass
+    for a in agents:
+        aid, st = str(a.get("id")), str(a.get("status") or "").lower()
+        row = {"id": aid, "name": names[aid], "title": a.get("title") or "", "role": a.get("role") or "general",
+               "state": "idle", "task": "", "key": ""}
+        if aid in running:
+            i = by_id.get(running[aid]) or {}
+            row.update(state="working", task=_clip(i.get("title") or "A task", 90), key=i.get("identifier") or "")
+        elif names[aid] in waiting:
+            c = waiting[names[aid]]
+            row.update(state="waiting", task=_clip(c.get("title") or c.get("question") or "Waiting for your answer", 90), key=c.get("key") or "")
+        elif st in ("paused", "pending_approval"):
+            row["state"] = "paused"
+        elif st == "error":
+            row["state"] = "stuck"
+        out["agents"].append(row)
+    out["agents"].sort(key=lambda r: (r["id"] != out["lead_id"], r["name"].lower()))
+    out["counts"]["working"] = sum(1 for r in out["agents"] if r["state"] == "working")
+    out["counts"]["waiting"] = out["needs"]["count"]
+
+    # New work that just came in (lights the line from the owner to the lead).
+    newest = None
+    for i in doing + issues("?status=todo&sortField=updated&sortDir=desc&limit=20"):
+        t = _ts(i.get("createdAt"))
+        if t and now - t < fresh and (newest is None or t > newest[0]):
+            newest = (t, i)
+    if newest:
+        out["inbound"] = {"title": _clip(_task_display_text(newest[1].get("title") or "A new task"), 90), "at": newest[0].isoformat()}
+
+    ev = []
+    for aid, iid in running.items():
+        i = by_id.get(iid) or {}
+        t = _ts(i.get("startedAt")) or _ts(i.get("updatedAt"))
+        if t:
+            ev.append((t, "%s is working on “%s”" % (names.get(aid, "An agent"), _clip(i.get("title") or "a task", 80))))
+    for i in done:
+        t = _ts(i.get("completedAt")) or _ts(i.get("updatedAt"))
+        if t:
+            ev.append((t, "%s finished “%s”" % (names.get(str(i.get("assigneeAgentId")), "The team"), _clip(i.get("title") or "a task", 80))))
+    for c in (waiting.values()):
+        t = _ts(c.get("at"))
+        if t:
+            ev.append((t, "%s is waiting on you: %s" % (c.get("agent"), _clip(c.get("title") or c.get("question") or "a decision", 80))))
+    ev.sort(key=lambda e: e[0], reverse=True)
+    out["events"] = [{"at": t.isoformat(), "text": x} for t, x in ev[:6]]
+
+    try:
+        wf = _n8n_api("/api/v1/workflows", params={"active": "true", "limit": 250}).get("data") or []
+        last = None
+        for e in _n8n_api("/api/v1/executions", params={"limit": 10}).get("data") or []:
+            t = _ts(e.get("stoppedAt")) or _ts(e.get("startedAt"))
+            if t and (last is None or t > last):
+                last = t
+        out["automations"] = {"active": len(wf), "last_run": last.isoformat() if last else None,
+                              "recent": bool(last and now - last < fresh)}
+    except Exception:
+        pass        # n8n not connected: the page leaves that card out
+    out["ok"] = True
+    return out
+
+
+@app.get("/live")
+def live_view(_auth=Depends(require_auth)):
+    hit = _LIVE_CACHE.get("v")
+    if hit and time.time() - hit[0] < 6:
+        return hit[1]
+    try:
+        v = _live_build()
+    except PermissionError:
+        v = {"ok": False, "note": "The team board is not connected yet.", "agents": [], "events": []}
+    except Exception as e:
+        raise HTTPException(status_code=502, detail="Could not read the team board: " + _scrub_secrets(str(e))[:140])
+    # Finished-task times change slowly and take a big read, so refresh them every 5 minutes.
+    # The page counts "today" itself, because only the browser knows the owner's midnight.
+    dn = _LIVE_CACHE.get("done")
+    if v.get("ok") and (not dn or time.time() - dn[0] > 300):
+        try:
+            dn = (time.time(), list_tasks(agent="", _auth=None).get("done_counts"))
+            _LIVE_CACHE["done"] = dn
+        except Exception:
+            pass
+    if dn and dn[1] and isinstance(v.get("counts"), dict):
+        v["counts"]["done_week"] = dn[1].get("week")
+        v["done_times"] = dn[1].get("times") or []
+    _LIVE_CACHE["v"] = (time.time(), v)
+    return v
+
+
 # ---- My devices: everything found on the owner's network, in one list --------------------
 # Filled by scanning what is connected (UniFi today). Gear the owner can act on has
 # kind "network"; computers, phones and printers seen on the network have kind "client".
@@ -7678,7 +7820,7 @@ def _tok_hash(tok):
     return hashlib.sha256(("agent-os-reporter:" + str(tok)).encode()).hexdigest()
 
 
-def _clip(v, n=120):
+def _rclip(v, n=120):
     return re.sub(r"[\x00-\x1f\x7f]+", " ", str(v if v is not None else "")).strip()[:n]
 
 
@@ -7692,21 +7834,21 @@ def _num(v, lo=0.0, hi=1e15):
 
 def _report_clean(j):
     """A machine's report, reduced to known fields with bounded sizes. The sender is not trusted."""
-    out = {"host": _clip(j.get("host"), 80), "os_name": _clip(j.get("os_name"), 120),
+    out = {"host": _rclip(j.get("host"), 80), "os_name": _rclip(j.get("os_name"), 120),
            "uptime_s": _num(j.get("uptime_s")), "cpu": _num(j.get("cpu"), 0, 100),
            "mem_total": _num(j.get("mem_total")), "mem_free": _num(j.get("mem_free")),
-           "reboot_pending": bool(j.get("reboot_pending")), "tz": _clip(j.get("tz"), 8), "disks": [], "veeam": None}
+           "reboot_pending": bool(j.get("reboot_pending")), "tz": _rclip(j.get("tz"), 8), "disks": [], "veeam": None}
     for d in (j.get("disks") or [])[:24] if isinstance(j.get("disks"), list) else []:
         if isinstance(d, dict) and (_num(d.get("size")) or 0) >= 2 * 2 ** 30:      # skip tiny system mounts
-            out["disks"].append({"name": _clip(d.get("name"), 60), "size": _num(d.get("size")), "free": _num(d.get("free")) or 0})
+            out["disks"].append({"name": _rclip(d.get("name"), 60), "size": _num(d.get("size")), "free": _num(d.get("free")) or 0})
     v = j.get("veeam")
     if isinstance(v, dict) and v.get("installed"):
         ev = []
         for e in (v.get("events") or [])[:300] if isinstance(v.get("events"), list) else []:
             if isinstance(e, dict):
-                ev.append({"at": _clip(e.get("at"), 40), "level": _clip(e.get("level"), 16), "msg": _clip(e.get("msg"), 400)})
-        out["veeam"] = {"installed": True, "version": _clip(v.get("version"), 40), "service": _clip(v.get("service"), 24),
-                        "events": ev, "sessions": [_clip(x, 300) for x in (v.get("sessions") or [])[:120]] if isinstance(v.get("sessions"), list) else []}
+                ev.append({"at": _rclip(e.get("at"), 40), "level": _rclip(e.get("level"), 16), "msg": _rclip(e.get("msg"), 400)})
+        out["veeam"] = {"installed": True, "version": _rclip(v.get("version"), 40), "service": _rclip(v.get("service"), 24),
+                        "events": ev, "sessions": [_rclip(x, 300) for x in (v.get("sessions") or [])[:120]] if isinstance(v.get("sessions"), list) else []}
     return out
 
 
@@ -7811,7 +7953,7 @@ def _reporter_base(u):
 
 @app.post("/devices/computers")
 def computers_add(b: ComputerAdd, _auth=Depends(require_auth)):
-    name = _clip(b.name, 60)
+    name = _rclip(b.name, 60)
     if len(name) < 2 or b.os not in ("windows", "linux"):
         raise HTTPException(status_code=400, detail="Give the computer a name and choose Windows or Linux.")
     base = _reporter_base(b.base)
@@ -7898,7 +8040,7 @@ def computers_enroll(b: EnrollReq, request: Request):
     _enroll_hits.append(now)
     if not e or not key or not hmac.compare_digest(_tok_hash(key), e["hash"]):
         raise HTTPException(status_code=403, detail="Enrollment is off or the key is not valid")
-    name = re.sub(r"[^A-Za-z0-9._ -]", "", _clip(b.host, 60)).strip()
+    name = re.sub(r"[^A-Za-z0-9._ -]", "", _rclip(b.host, 60)).strip()
     if len(name) < 2 or b.os not in ("windows", "linux"):
         raise HTTPException(status_code=400, detail="Send host and os (windows or linux)")
     tok = secrets.token_urlsafe(24)

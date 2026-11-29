@@ -1,0 +1,10 @@
+{
+  "name": "suburban-live",
+  "label": "Live",
+  "description": "Your team right now: who is working, on what, and what is waiting on you",
+  "icon": "Activity",
+  "version": "0.1.0",
+  "tab": { "path": "/live" },
+  "entry": "dist/index.js",
+  "css": "dist/style.css"
+}

@@ -1491,6 +1491,17 @@ use it (tools `connected_apps`, `app_action`, `app_get`), and n8n has the same l
 `connectors/business_apps.py` (fields, how requests are signed, a test call, the actions, and
 the n8n credential type).
 
+## Live
+
+The **Live** tab (`plugins/suburban-live`) polls `/api/connectors/live` every 8 seconds.
+`_live_build` in `connectors/app.py` reads the agents, the runs in flight, the tasks in
+progress, the owner's waiting cards and recent n8n executions, and returns each agent's state
+(working, waiting, idle, paused, stuck) with its task. The page draws the lines from where the
+cards sit on screen, so there is nothing to configure. A line only lights for real activity:
+lead to agent while that agent has a run, agent to Needs you while it waits on the owner, You
+to lead for a task created in the last 15 minutes, Automations to lead for an execution in the
+last 15 minutes. If the picture looks wrong, open that URL in the browser and compare.
+
 ## My devices
 
 The **My devices** tab (`plugins/suburban-devices`) is where UniFi is connected and where
