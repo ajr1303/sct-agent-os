@@ -2,6 +2,36 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.79.0] — 2026-11-29
+
+### Added
+- **Social: a page for your social media.** It shows your connected accounts,
+  the posts waiting for your approval, and what was sent. Your social media
+  agent writes drafts with `draft_social_post`; each one shows its text, the
+  accounts it is for, when it is meant to go out and why. Approve, edit first,
+  or decline. Nothing is published until you approve it. You can write a post
+  yourself too.
+- **Postiz ships with every install** to do the posting. It runs unmodified as
+  its own set of services (Postiz, its database, Redis, Temporal) beside the
+  main stack, started by `scripts/social-setup.sh`, so a problem there never
+  stops the rest of Agent OS. It needs about 3 GB of memory: it starts by
+  itself on a server with 10 GB or more and stays off, with a note on the
+  page, on a smaller one.
+- **Guided setup on the page.** Give the service a web address, create your
+  login, link it with its API key, then add platforms. Each platform (Facebook
+  and Instagram, LinkedIn, X, Reddit, Discord, YouTube, TikTok, Threads,
+  Pinterest) needs its own developer app once: the page gives the link, the
+  exact redirect addresses to enter and boxes for the keys, saves them on the
+  server and restarts the posting service to read them. Connect then opens
+  that platform's own sign-in.
+- `scripts/set-hostnames.sh` also sets a `-social` hostname
+  (`http://social:4007` on the tunnel).
+
+### Not yet
+- Pictures can only be attached by a public https link. Comments, messages and
+  results are not on the page yet (open the posting calendar for those).
+  Postiz's data is not in the Agent OS backup yet.
+
 ## [0.78.1] — 2026-11-29
 
 ### Changed

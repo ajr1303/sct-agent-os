@@ -77,6 +77,11 @@ if [ -f .env ] && [ -d data/backup ]; then
   [ "$(cat data/backup/dashboard-user 2>/dev/null)" = "$signin" ] || printf '%s\n' "$signin" > data/backup/dashboard-user
 fi
 
+# --- Social page: platform keys, public address, closing sign-ups -----------------------
+if [ -f data/backup/social-request.json ] && [ -x scripts/social-apply.sh ]; then
+  ./scripts/social-apply.sh >/dev/null 2>&1 || true
+fi
+
 # --- Dashboard password change or reset ------------------------------------------------
 if [ -f data/backup/password-request ] && [ -x scripts/dashboard-password.sh ]; then
   ./scripts/dashboard-password.sh --from-request

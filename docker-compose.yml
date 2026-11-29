@@ -50,7 +50,7 @@ services:
       # http://paperclip:3100 and http://n8n:5678 pass the dashboard sign-in gate
       # without any change in Cloudflare.
       edge:
-        aliases: [paperclip, n8n]
+        aliases: [paperclip, n8n, social]
     mem_limit: 128M
 
   # Optional outbound tunnel (Cloudflare). Enabled by the installer's "Cloudflare
@@ -114,6 +114,9 @@ services:
       HERMES_AUTH_URL: "http://hermes:9119/api/auth/me"
       CONNECTORS_DB: "/data/connectors.db"
       N8N_INTERNAL_URL: "http://n8n:5678"
+      # Social posting (Postiz). The page shows "not running" when the social profile is off.
+      POSTIZ_INTERNAL_URL: "http://postiz:5000/api"
+      POSTIZ_PUBLIC_URL: "${POSTIZ_PUBLIC_URL:-}"
       # Orchestration bridge target. Bundled Paperclip by default; for the
       # connect-to-existing path, override PAPERCLIP_URL (+ PAPERCLIP_API_KEY,
       # PAPERCLIP_COMPANY_ID) in .env. The bridge is read-only (GET) by design.
@@ -342,6 +345,179 @@ services:
         required: false
     mem_limit: 1G
 
+  # Social posting (Postiz, the "social" profile): schedules and publishes posts to the
+  # owner's social accounts. Agent OS drafts and asks for approval; Postiz holds the
+  # account logins and does the posting. It runs unmodified from its own images and is
+  # started by scripts/social-setup.sh, apart from the main stack, so a problem here
+  # never stops the rest. Needs its own database, Redis and Temporal (below).
+  postiz:
+    profiles: ["social"]
+    image: ${POSTIZ_IMAGE:-ghcr.io/gitroomhq/postiz-app:latest}
+    container_name: agent-os-postiz
+    restart: unless-stopped
+    ports:
+      - "${INTERNAL_BIND:-127.0.0.1}:4007:5000"
+    environment:
+      MAIN_URL: "${POSTIZ_PUBLIC_URL:-http://localhost:4007}"
+      FRONTEND_URL: "${POSTIZ_PUBLIC_URL:-http://localhost:4007}"
+      NEXT_PUBLIC_BACKEND_URL: "${POSTIZ_PUBLIC_URL:-http://localhost:4007}/api"
+      BACKEND_INTERNAL_URL: "http://localhost:3000"
+      JWT_SECRET: "${POSTIZ_JWT_SECRET:-}"
+      DATABASE_URL: "postgresql://postiz:${POSTIZ_DB_PASSWORD:-postiz}@postiz-db:5432/postiz"
+      REDIS_URL: "redis://postiz-redis:6379"
+      TEMPORAL_ADDRESS: "temporal:7233"
+      IS_GENERAL: "true"
+      # Plain http (a LAN address) needs this; an https address must not have it.
+      NOT_SECURED: "${POSTIZ_NOT_SECURED:-true}"
+      # Open until the owner has made their login, then closed from the Social page.
+      DISABLE_REGISTRATION: "${POSTIZ_DISABLE_REGISTRATION:-false}"
+      RUN_CRON: "true"
+      STORAGE_PROVIDER: "local"
+      UPLOAD_DIRECTORY: "/uploads"
+      NEXT_PUBLIC_UPLOAD_DIRECTORY: "/uploads"
+      API_LIMIT: "90"
+      NX_ADD_PLUGINS: "false"
+      # Each platform's developer app keys, entered on the Social page
+      # (scripts/social-apply.sh writes them to .env as SOCIAL_<NAME>).
+      X_API_KEY: "${SOCIAL_X_API_KEY:-}"
+      X_API_SECRET: "${SOCIAL_X_API_SECRET:-}"
+      LINKEDIN_CLIENT_ID: "${SOCIAL_LINKEDIN_CLIENT_ID:-}"
+      LINKEDIN_CLIENT_SECRET: "${SOCIAL_LINKEDIN_CLIENT_SECRET:-}"
+      REDDIT_CLIENT_ID: "${SOCIAL_REDDIT_CLIENT_ID:-}"
+      REDDIT_CLIENT_SECRET: "${SOCIAL_REDDIT_CLIENT_SECRET:-}"
+      THREADS_APP_ID: "${SOCIAL_THREADS_APP_ID:-}"
+      THREADS_APP_SECRET: "${SOCIAL_THREADS_APP_SECRET:-}"
+      FACEBOOK_APP_ID: "${SOCIAL_FACEBOOK_APP_ID:-}"
+      FACEBOOK_APP_SECRET: "${SOCIAL_FACEBOOK_APP_SECRET:-}"
+      YOUTUBE_CLIENT_ID: "${SOCIAL_YOUTUBE_CLIENT_ID:-}"
+      YOUTUBE_CLIENT_SECRET: "${SOCIAL_YOUTUBE_CLIENT_SECRET:-}"
+      TIKTOK_CLIENT_ID: "${SOCIAL_TIKTOK_CLIENT_ID:-}"
+      TIKTOK_CLIENT_SECRET: "${SOCIAL_TIKTOK_CLIENT_SECRET:-}"
+      PINTEREST_CLIENT_ID: "${SOCIAL_PINTEREST_CLIENT_ID:-}"
+      PINTEREST_CLIENT_SECRET: "${SOCIAL_PINTEREST_CLIENT_SECRET:-}"
+      DISCORD_CLIENT_ID: "${SOCIAL_DISCORD_CLIENT_ID:-}"
+      DISCORD_CLIENT_SECRET: "${SOCIAL_DISCORD_CLIENT_SECRET:-}"
+      DISCORD_BOT_TOKEN_ID: "${SOCIAL_DISCORD_BOT_TOKEN_ID:-}"
+    volumes:
+      - postiz-config:/config/
+      - postiz-uploads:/uploads/
+    healthcheck:
+      test: ["CMD", "node", "-e", "const r=require('http').get('http://localhost:5000/',res=>process.exit(res.statusCode<500?0:1));r.on('error',()=>process.exit(1));r.setTimeout(4000,()=>{r.destroy();process.exit(1)})"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+    depends_on:
+      postiz-db: { condition: service_healthy }
+      postiz-redis: { condition: service_healthy }
+      temporal: { condition: service_healthy }
+    mem_limit: 2G
+
+  postiz-db:
+    profiles: ["social"]
+    image: postgres:17-alpine
+    container_name: agent-os-postiz-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postiz
+      POSTGRES_PASSWORD: "${POSTIZ_DB_PASSWORD:-postiz}"
+      POSTGRES_DB: postiz
+    volumes:
+      - postiz-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postiz -d postiz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    mem_limit: 384M
+
+  postiz-redis:
+    profiles: ["social"]
+    image: redis:7.2
+    container_name: agent-os-postiz-redis
+    restart: unless-stopped
+    volumes:
+      - postiz-redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    mem_limit: 192M
+
+  # Temporal runs Postiz's background work (publishing at the scheduled time).
+  temporal-es:
+    profiles: ["social"]
+    image: elasticsearch:7.17.27
+    container_name: agent-os-temporal-es
+    restart: unless-stopped
+    environment:
+      - cluster.routing.allocation.disk.threshold_enabled=true
+      - cluster.routing.allocation.disk.watermark.low=512mb
+      - cluster.routing.allocation.disk.watermark.high=256mb
+      - cluster.routing.allocation.disk.watermark.flood_stage=128mb
+      - discovery.type=single-node
+      - ES_JAVA_OPTS=-Xms256m -Xmx256m
+      - xpack.security.enabled=false
+    volumes:
+      - temporal-es:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS \"http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s\" || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    mem_limit: 768M
+
+  temporal-db:
+    profiles: ["social"]
+    image: postgres:16
+    container_name: agent-os-temporal-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: "${POSTIZ_DB_PASSWORD:-postiz}"
+    volumes:
+      - temporal-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    mem_limit: 384M
+
+  temporal:
+    profiles: ["social"]
+    image: temporalio/auto-setup:1.28.1
+    container_name: agent-os-temporal
+    restart: unless-stopped
+    depends_on:
+      temporal-db: { condition: service_healthy }
+      temporal-es: { condition: service_healthy }
+    environment:
+      - DB=postgres12
+      - DB_PORT=5432
+      - POSTGRES_USER=temporal
+      - POSTGRES_PWD=${POSTIZ_DB_PASSWORD:-postiz}
+      - POSTGRES_SEEDS=temporal-db
+      - DYNAMIC_CONFIG_FILE_PATH=config/dynamicconfig/development-sql.yaml
+      - ENABLE_ES=true
+      - ES_SEEDS=temporal-es
+      - ES_VERSION=v7
+      - TEMPORAL_NAMESPACE=default
+    volumes:
+      - ./templates/temporal:/etc/temporal/config/dynamicconfig:ro
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "temporal:7233"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    mem_limit: 768M
+
 networks:
   edge: {}
 
@@ -350,3 +526,9 @@ volumes:
   connectors-data:
   n8n-data:
   paperclip-data:
+  postiz-config:
+  postiz-uploads:
+  postiz-pgdata:
+  postiz-redis:
+  temporal-es:
+  temporal-pgdata:

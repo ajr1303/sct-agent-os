@@ -9,6 +9,8 @@ licenses. This file records what we use, where it comes from, and how.
 | [Paperclip](https://github.com/paperclipai/paperclip) | MIT | Unmodified build of a pinned commit, published as `ghcr.io/ajr1303/agent-os-paperclip`. |
 | [Honcho](https://github.com/plastic-labs/honcho) (Plastic Labs) | AGPL-3.0 | Unmodified build of a pinned commit, published as `ghcr.io/ajr1303/agent-os-honcho`. The complete corresponding source is the upstream repository at the commit recorded in the image's `org.opencontainers.image.revision` label and in `docker-compose.yml`. |
 | [n8n](https://github.com/n8n-io/n8n) | Sustainable Use License | Pulled from n8n's official registry, pinned by digest per release (currently 2.47.5). Not redistributed by us. Its license limits some commercial uses; review it for your own deployment. |
+| [Postiz](https://github.com/gitroomhq/postiz-app) | AGPL-3.0 | Social posting. Pulled unmodified from its own registry and run as a separate service that Agent OS talks to over its public API. Not redistributed or modified by us. Review the AGPL for your own deployment. |
+| Temporal, Elasticsearch, Redis | MIT / Elastic License 2.0 or SSPL / RSALv2 or SSPL | Official images, run only as Postiz's own background services. |
 | nginx, cloudflared, PostgreSQL/pgvector | BSD-2 / Apache-2.0 / PostgreSQL | Official images, pinned. |
 | [rclone](https://rclone.org) | MIT | Installed in the connectors image from the Debian package; copies encrypted backups to the storage you choose. |
 | [age](https://github.com/FiloSottile/age) | BSD-3-Clause | Installed in the connectors image from the Debian package; encrypts backups. |

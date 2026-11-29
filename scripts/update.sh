@@ -172,6 +172,8 @@ if [ -f data/backup/memory-upgrade.state ]; then
   ./scripts/upgrade-memory.sh verify || echo "  ! memory upgrade check reported problems"
 fi
 docker compose up -d
+# Social posting runs beside the main stack and never holds it up (scripts/social-setup.sh).
+./scripts/social-setup.sh || true
 docker compose restart hermes
 docker compose restart proxy
 # The proxy and gateway-tls configs are bind-mounted, so `up -d` won't reload them

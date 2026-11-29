@@ -8,6 +8,7 @@
 #   acme-agentos.example.com            -> http://proxy:9119
 #   acme-agentos-paperclip.example.com  -> http://paperclip:3100
 #   acme-agentos-n8n.example.com        -> http://n8n:5678
+#   acme-agentos-social.example.com     -> http://social:4007
 # then writes the matching settings to .env (replacing any existing ones) and
 # runs update.sh. Create the three routes in Cloudflare with the same names.
 set -euo pipefail
@@ -23,6 +24,7 @@ fi
 label="${host%%.*}"; zone="${host#*.}"
 pc="${label}-paperclip.${zone}"
 n8="${label}-n8n.${zone}"
+so="${label}-social.${zone}"
 
 cp -p .env ".env.bak.$(date +%Y%m%d%H%M%S)"
 setkv() {  # setkv KEY VALUE : replace every existing KEY= line with one new one
@@ -39,12 +41,15 @@ setkv N8N_PROTOCOL https
 setkv N8N_HOST "$n8"
 setkv N8N_SECURE_COOKIE true
 setkv N8N_PROXY_HOPS 1
+setkv POSTIZ_PUBLIC_URL "https://${so}"
+setkv POSTIZ_NOT_SECURED false
 
 cat <<DONE
 Hostnames set. Cloudflare routes for this box's tunnel:
   ${host}  ->  http://proxy:9119
   ${pc}  ->  http://paperclip:3100
   ${n8}  ->  http://n8n:5678
+  ${so}  ->  http://social:4007
 Applying...
 DONE
 exec ./scripts/update.sh

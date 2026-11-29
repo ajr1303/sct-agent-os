@@ -1491,6 +1491,27 @@ use it (tools `connected_apps`, `app_action`, `app_get`), and n8n has the same l
 `connectors/business_apps.py` (fields, how requests are signed, a test call, the actions, and
 the n8n credential type).
 
+## Social
+
+Posting is done by Postiz, which runs under the compose profile `social` (containers
+`agent-os-postiz`, `-postiz-db`, `-postiz-redis`, `-temporal`, `-temporal-db`,
+`-temporal-es`). It is started by `scripts/social-setup.sh` (called from install and update),
+not by `COMPOSE_PROFILES`, so the main `docker compose up -d` never waits on it. The script
+writes its outcome to `data/backup/social-state.json`, which the Social page shows. Settings
+live in `.env`: `SOCIAL_ENABLED`, `POSTIZ_PUBLIC_URL`, `POSTIZ_JWT_SECRET`,
+`POSTIZ_DB_PASSWORD`, `POSTIZ_DISABLE_REGISTRATION` and each platform's keys as
+`SOCIAL_<NAME>`. The page changes those by leaving `data/backup/social-request.json`;
+`scripts/social-apply.sh` (run by the every-minute host job) writes them and recreates the
+Postiz container. Logs: `docker compose --profile social logs --tail 100 postiz temporal`.
+
+Agent OS keeps the drafts itself (table `social_posts` in connectors.db) and calls Postiz's
+public API at `POSTIZ_INTERNAL_URL` only when the owner approves one: `/integrations`,
+`/integrations/connect`, `/upload-from-url`, `/posts`. The API key is stored encrypted in kv
+`social_key`. The public address is reached through the proxy on port 4007 (tunnel route
+`http://social:4007`) and is not behind the dashboard sign-in: Postiz has its own login and
+the platforms redirect the owner's browser back to it. Postiz's volumes are not part of the
+Agent OS backup yet.
+
 ## Live
 
 The **Live** tab (`plugins/suburban-live`) polls `/api/connectors/live` every 8 seconds.
