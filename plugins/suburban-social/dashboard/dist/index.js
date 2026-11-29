@@ -152,7 +152,7 @@
               h("input", { className: "sx-in sx-grow", type: "text", spellCheck: false, "aria-label": "Social posting address", placeholder: "https://social.example.com",
                 value: addr === null ? (d.public_url || "") : addr, onChange: function (e) { setAddr(e.target.value); } }),
               h("button", { type: "button", className: "sx-btn", disabled: busy === "addr" || d.applying || addr === null || addr === d.public_url,
-                onClick: function () { call("addr", "/social/address", { url: addr }).then(function (x) { if (x) setAddr(null); }); } }, "Save address")))),
+                onClick: function () { call("addr", "/social/address", { url: addr.trim().replace(/\/+$/, "") }).then(function (x) { if (x) setAddr(null); }); } }, "Save address")))),
           step(2, "Create your login", d.linked, h("div", { className: "sx-col" },
             h("div", { className: "sx-dim" }, "Open the posting service and create the one account that will own your social channels. Then close sign-ups so nobody else can make one."),
             h("div", { className: "sx-acts sx-left" },

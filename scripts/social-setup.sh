@@ -34,6 +34,8 @@ if ! grep -q '^POSTIZ_PUBLIC_URL=' .env; then
   ip=$(hostname -I 2>/dev/null | awk '{print $1}'); echo "POSTIZ_PUBLIC_URL=http://${ip:-localhost}:4007" >> .env
 fi
 case "$(getkv POSTIZ_PUBLIC_URL)" in https://*) setkv POSTIZ_NOT_SECURED false;; *) setkv POSTIZ_NOT_SECURED true;; esac
+# The Social page reads the address from here, so it is right without restarting the dashboard.
+getkv POSTIZ_PUBLIC_URL > data/backup/social-address.txt
 
 # First time: on when the server has the memory for it (about 3 GB more), otherwise off
 # with a plain note. The owner's own choice (on/off above) is never overridden.

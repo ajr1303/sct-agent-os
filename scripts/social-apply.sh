@@ -40,6 +40,7 @@ print("ok")
 PY
 )
 rm -f "$REQ"
+sed -n 's/^POSTIZ_PUBLIC_URL=//p' .env | tail -n1 > data/backup/social-address.txt
 ok=false; msg="That change could not be read. Try again."
 if [ "$out" = ok ]; then
   if [ "$(sed -n 's/^SOCIAL_ENABLED=//p' .env | tail -n1)" != 1 ]; then

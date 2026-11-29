@@ -2,6 +2,15 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.79.1] — 2026-11-29
+
+### Fixed
+- **Social: the page did not know the posting service's address** until the
+  dashboard service was next restarted, so step 1 stayed unticked, the "Open
+  it" button was missing and the redirect addresses for each platform were
+  blank. The address is now read from a file the server keeps current.
+- Social's setup steps were centred on the page; they are left-aligned.
+
 ## [0.79.0] — 2026-11-29
 
 ### Added

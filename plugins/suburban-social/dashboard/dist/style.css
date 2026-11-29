@@ -1,4 +1,4 @@
-.sx-wrap{display:flex;flex-direction:column;gap:16px;max-width:1000px;padding-bottom:28px}
+.sx-wrap{text-align:left;display:flex;flex-direction:column;gap:16px;max-width:1000px;padding-bottom:28px}
 .sx-top{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap}
 .sx-h1{font-size:26px;font-weight:700;letter-spacing:-.01em}
 .sx-h2{font-size:13px;letter-spacing:.07em;text-transform:uppercase;opacity:.75;margin-top:8px}
@@ -15,7 +15,7 @@
 .sx-name{font-size:15px;font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .sx-step{display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:1px solid var(--color-border,rgba(255,255,255,.08))}
 .sx-step-h{display:flex;gap:10px;align-items:center;font-size:14px;font-weight:600}
-.sx-step-b{padding-left:34px}
+.sx-step-b{padding-left:34px;text-align:left}
 .sx-num{flex:none;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;border:1px solid var(--color-border,rgba(255,255,255,.35))}
 .sx-done .sx-num{background:#40c98c;border-color:#40c98c;color:#04121a}
 .sx-ol{margin:0;padding-left:20px;font-size:13px;line-height:1.6;display:flex;flex-direction:column;gap:6px}
@@ -48,3 +48,7 @@
 .sx-item{display:flex;flex-direction:column;gap:6px;padding:10px 14px;border-bottom:1px solid var(--color-border,rgba(255,255,255,.07))}
 .sx-item:last-child{border-bottom:0}
 @media (max-width:640px){.sx-step-b{padding-left:0}}
+/* The dashboard's own styles centre some nested blocks; keep this page's layout as written. */
+.sx-card,.sx-plat,.sx-col,.sx-step,.sx-form{align-items:stretch;justify-content:flex-start;text-align:left}
+.sx-step-h{justify-content:flex-start;text-align:left}
+.sx-step-b{align-self:stretch}
