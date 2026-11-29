@@ -11,6 +11,10 @@ All notable changes to Suburban Cyber Agent OS. Dates are UTC.
   scenes, sends its reads to the board and n8n together instead of one after
   another, and counts finished tasks with one small read every 5 minutes. The
   browser also repaints the last picture it saw while the fresh one arrives.
+- **Live shows movement on a phone too.** In the stacked layout each busy agent
+  gets one short line from the lead that runs down the gaps between the cards
+  and into its card, with a single moving dot; an agent waiting on you gets an
+  amber one running back up.
 - **The menu is grouped by what you are doing.** Overview, Chat, Live and Tasks
   on top; then Work (Projects, Plan, Files, Memory), Your team (Agents,
   Automations, Usage, Orchestration), Your systems (My devices, Backups),
