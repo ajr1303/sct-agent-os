@@ -2,6 +2,31 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.78.1] — 2026-11-29
+
+### Changed
+- **Live opens straight away.** The page used to wait while the server read the
+  board piece by piece, including a pass over up to 1,000 finished tasks. Now
+  the server answers at once from its last picture and refreshes it behind the
+  scenes, sends its reads to the board and n8n together instead of one after
+  another, and counts finished tasks with one small read every 5 minutes. The
+  browser also repaints the last picture it saw while the fresh one arrives.
+- **Live shows movement on a phone too.** In the stacked layout each busy agent
+  gets one short line from the lead that runs down the gaps between the cards
+  and into its card, with a single moving dot; an agent waiting on you gets an
+  amber one running back up.
+- **The menu is grouped by what you are doing.** Overview, Chat, Live and Tasks
+  on top; then Work (Projects, Plan, Files, Memory), Your team (Agents,
+  Automations, Usage, Orchestration), Your systems (My devices, Backups),
+  Connections (Connections, Mailboxes, Bookings, Website, Messaging) and
+  Settings.
+
+### Fixed
+- **Live, My devices and Connections were filed under Operator tools**, so an
+  owner who had not switched that on never saw them in the menu. They are in
+  the main menu now.
+- The team circle on Live opened a page that does not exist; it opens Agents.
+
 ## [0.78.0] — 2026-11-29
 
 ### Added

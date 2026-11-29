@@ -34,6 +34,7 @@ import hashlib
 import subprocess
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 import secrets
 
 import httpx
@@ -7491,6 +7492,7 @@ def _when_words(iso):
 # One small read for the Live tab. Everything in it comes off the board and n8n as they are
 # at this moment; nothing is invented to make the picture look busy.
 _LIVE_CACHE = {}
+_LIVE_LOCK = threading.Lock()
 LIVE_FRESH_MIN = 15     # "just came in" / "just ran" window
 
 
@@ -7505,43 +7507,60 @@ def _live_build():
         out["note"] = "No team has been set up yet."
         return out
     base = "/api/companies/" + str(cid)
-    agents = [a for a in _list(_pc_get(base + "/agents"), "agents")
-              if isinstance(a, dict) and str(a.get("status")) != "terminated"]
-    names = {str(a.get("id")): a.get("name") or "Agent" for a in agents}
-    lead = _lead_agent(agents)
-    out["lead_id"] = str(lead.get("id")) if lead else None
     now = _now()
     fresh = datetime.timedelta(minutes=LIVE_FRESH_MIN)
 
     def issues(q):
-        try:
-            return [i for i in _list(_pc_get(base + "/issues" + q), "issues") if isinstance(i, dict)]
-        except Exception:
-            return []
-    doing = issues("?status=in_progress&sortField=updated&sortDir=desc&limit=60")
-    done = issues("?status=done&sortField=updated&sortDir=desc&limit=8")
+        return [i for i in _list(_pc_get(base + "/issues" + q), "issues") if isinstance(i, dict)]
+
+    def n8n():
+        wf = _n8n_api("/api/v1/workflows", params={"active": "true", "limit": 250}).get("data") or []
+        last = None
+        for e in _n8n_api("/api/v1/executions", params={"limit": 10}).get("data") or []:
+            t = _ts(e.get("stoppedAt")) or _ts(e.get("startedAt"))
+            if t and (last is None or t > last):
+                last = t
+        return {"active": len(wf), "last_run": last.isoformat() if last else None, "recent": bool(last and now - last < fresh)}
+
+    # Every read is independent, so they go out together: the page waits for the slowest
+    # one instead of the sum of all of them.
+    jobs = {"agents": lambda: _list(_pc_get(base + "/agents"), "agents"),
+            "doing": lambda: issues("?status=in_progress&sortField=updated&sortDir=desc&limit=60"),
+            "done": lambda: issues("?status=done&sortField=updated&sortDir=desc&limit=8"),
+            "todo": lambda: issues("?status=todo&sortField=updated&sortDir=desc&limit=20"),
+            "runs": lambda: _list(_pc_get(base + "/live-runs"), "runs", "liveRuns"),
+            "dec": _decisions, "n8n": n8n}
+    got = {}
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        futs = {k: pool.submit(f) for k, f in jobs.items()}
+        for k, f in futs.items():
+            try:
+                got[k] = f.result(timeout=25)
+            except Exception:
+                if k == "agents":
+                    raise
+                got[k] = None       # that part is left out of the picture; n8n not connected lands here
+
+    agents = [a for a in (got["agents"] or []) if isinstance(a, dict) and str(a.get("status")) != "terminated"]
+    names = {str(a.get("id")): a.get("name") or "Agent" for a in agents}
+    lead = _lead_agent(agents)
+    out["lead_id"] = str(lead.get("id")) if lead else None
+    doing, done = got["doing"] or [], got["done"] or []
     by_id = {str(i.get("id")): i for i in doing}
     running = {}        # agent id -> the issue it has a run on
-    try:
-        for r in _list(_pc_get(base + "/live-runs"), "runs", "liveRuns"):
-            if isinstance(r, dict) and str(r.get("status")) in ("running", "queued") and r.get("agentId"):
-                running.setdefault(str(r["agentId"]), str(r.get("issueId") or ""))
-    except Exception:
-        pass
+    for r in got["runs"] or []:
+        if isinstance(r, dict) and str(r.get("status")) in ("running", "queued") and r.get("agentId"):
+            running.setdefault(str(r["agentId"]), str(r.get("issueId") or ""))
     waiting = {}        # agent name -> what it is waiting on the owner for
-    try:
-        dec = _decisions()
-        cards = dec.get("decisions") or []
-        out["needs"]["count"] = len(cards)
-        for c in cards:
-            if c.get("agent"):
-                waiting.setdefault(str(c["agent"]), c)
-        if cards:
-            c = cards[0]
-            out["needs"]["first"] = {"tag": c.get("tag") or "Decision", "agent": c.get("agent") or "",
-                                     "text": _clip(c.get("question") or c.get("title") or c.get("summary") or "", 170)}
-    except Exception:
-        pass
+    cards = (got["dec"] or {}).get("decisions") or []
+    out["needs"]["count"] = len(cards)
+    for c in cards:
+        if c.get("agent"):
+            waiting.setdefault(str(c["agent"]), c)
+    if cards:
+        c = cards[0]
+        out["needs"]["first"] = {"tag": c.get("tag") or "Decision", "agent": c.get("agent") or "",
+                                 "text": _clip(c.get("question") or c.get("title") or c.get("summary") or "", 170)}
     for a in agents:
         aid, st = str(a.get("id")), str(a.get("status") or "").lower()
         row = {"id": aid, "name": names[aid], "title": a.get("title") or "", "role": a.get("role") or "general",
@@ -7563,7 +7582,7 @@ def _live_build():
 
     # New work that just came in (lights the line from the owner to the lead).
     newest = None
-    for i in doing + issues("?status=todo&sortField=updated&sortDir=desc&limit=20"):
+    for i in doing + (got["todo"] or []):
         t = _ts(i.get("createdAt"))
         if t and now - t < fresh and (newest is None or t > newest[0]):
             newest = (t, i)
@@ -7586,47 +7605,73 @@ def _live_build():
             ev.append((t, "%s is waiting on you: %s" % (c.get("agent"), _clip(c.get("title") or c.get("question") or "a decision", 80))))
     ev.sort(key=lambda e: e[0], reverse=True)
     out["events"] = [{"at": t.isoformat(), "text": x} for t, x in ev[:6]]
-
-    try:
-        wf = _n8n_api("/api/v1/workflows", params={"active": "true", "limit": 250}).get("data") or []
-        last = None
-        for e in _n8n_api("/api/v1/executions", params={"limit": 10}).get("data") or []:
-            t = _ts(e.get("stoppedAt")) or _ts(e.get("startedAt"))
-            if t and (last is None or t > last):
-                last = t
-        out["automations"] = {"active": len(wf), "last_run": last.isoformat() if last else None,
-                              "recent": bool(last and now - last < fresh)}
-    except Exception:
-        pass        # n8n not connected: the page leaves that card out
+    out["automations"] = got["n8n"]
     out["ok"] = True
+    out["_cid"] = cid
     return out
 
 
-@app.get("/live")
-def live_view(_auth=Depends(require_auth)):
-    hit = _LIVE_CACHE.get("v")
-    if hit and time.time() - hit[0] < 6:
-        return hit[1]
+def _live_done(cid):
+    """When tasks finished in the last 7 days. One read, refreshed every 5 minutes off to
+    the side: the page counts "today" itself, because only the browser knows the owner's midnight."""
+    try:
+        week_ago = _now() - datetime.timedelta(days=7)
+        times = []
+        for i in _list(_pc_get("/api/companies/" + str(cid) + "/issues?status=done&sortField=updated&sortDir=desc&limit=400"), "issues"):
+            t = _ts(i.get("completedAt") or i.get("updatedAt")) if isinstance(i, dict) else None
+            if t and t >= week_ago:
+                times.append(t.isoformat())
+        _LIVE_CACHE["done"] = (time.time(), times)
+    except Exception:
+        _LIVE_CACHE["done"] = (time.time() - 240, (_LIVE_CACHE.get("done") or (0, None))[1])     # try again in a minute
+    finally:
+        _LIVE_CACHE.pop("done_busy", None)
+
+
+def _live_refresh():
     try:
         v = _live_build()
     except PermissionError:
         v = {"ok": False, "note": "The team board is not connected yet.", "agents": [], "events": []}
-    except Exception as e:
-        raise HTTPException(status_code=502, detail="Could not read the team board: " + _scrub_secrets(str(e))[:140])
-    # Finished-task times change slowly and take a big read, so refresh them every 5 minutes.
-    # The page counts "today" itself, because only the browser knows the owner's midnight.
-    dn = _LIVE_CACHE.get("done")
-    if v.get("ok") and (not dn or time.time() - dn[0] > 300):
-        try:
-            dn = (time.time(), list_tasks(agent="", _auth=None).get("done_counts"))
-            _LIVE_CACHE["done"] = dn
-        except Exception:
-            pass
-    if dn and dn[1] and isinstance(v.get("counts"), dict):
-        v["counts"]["done_week"] = dn[1].get("week")
-        v["done_times"] = dn[1].get("times") or []
+    cid = v.pop("_cid", None)
     _LIVE_CACHE["v"] = (time.time(), v)
+    dn = _LIVE_CACHE.get("done")
+    if cid and (not dn or time.time() - dn[0] > 300) and not _LIVE_CACHE.get("done_busy"):
+        _LIVE_CACHE["done_busy"] = True
+        threading.Thread(target=_live_done, args=(cid,), daemon=True).start()
     return v
+
+
+def _live_refresh_bg():
+    try:
+        _live_refresh()
+    except Exception:
+        pass
+    finally:
+        _LIVE_LOCK.release()
+
+
+@app.get("/live")
+def live_view(_auth=Depends(require_auth)):
+    """Answers at once from the last picture and refreshes it behind the scenes, so the
+    page never waits on the board. Only the very first call after a restart builds inline."""
+    hit = _LIVE_CACHE.get("v")
+    if hit:
+        if time.time() - hit[0] >= 5 and _LIVE_LOCK.acquire(blocking=False):
+            threading.Thread(target=_live_refresh_bg, daemon=True).start()
+        v = hit[1]
+    else:
+        try:
+            v = _live_refresh()
+        except Exception as e:
+            raise HTTPException(status_code=502, detail="Could not read the team board: " + _scrub_secrets(str(e))[:140])
+    out = dict(v)
+    dn = _LIVE_CACHE.get("done")
+    if dn and dn[1] is not None and isinstance(out.get("counts"), dict):
+        out["counts"] = dict(out["counts"], done_week=len(dn[1]))
+        out["done_times"] = dn[1]
+    out["age"] = round(time.time() - _LIVE_CACHE["v"][0], 1)
+    return out
 
 
 # ---- My devices: everything found on the owner's network, in one list --------------------

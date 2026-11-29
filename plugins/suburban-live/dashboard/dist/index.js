@@ -78,7 +78,11 @@
 
       useEffect(function () {
         var alive = true;
-        function load() { api("/live").then(function (x) { if (alive) { setD(x); setErr(null); } }).catch(function (e) { if (alive) setErr(String(e.message || e)); }); }
+        // Paint the last picture this browser saw straight away, then replace it with the fresh one.
+        try { var kept = JSON.parse(window.sessionStorage.getItem("sct-live") || "null"); if (kept && kept.ok) setD(kept); } catch (e) {}
+        function load() { api("/live").then(function (x) { if (!alive) return; setD(x); setErr(null);
+            try { if (x && x.ok) window.sessionStorage.setItem("sct-live", JSON.stringify(x)); } catch (e) {} })
+          .catch(function (e) { if (alive) setErr(String(e.message || e)); }); }
         load();
         var t = setInterval(function () { if (!document.hidden) load(); }, 8000);
         return function () { alive = false; clearInterval(t); };
@@ -90,10 +94,25 @@
         if (!stage || !d || !d.ok) return;
         function measure() {
           var S = stage.getBoundingClientRect();
-          if (S.width < 900) { setGeo(null); return; }
+          var narrow = getComputedStyle(stage).gridTemplateColumns.trim().split(/\s+/).length < 3;
           function box(sel) { var el = stage.querySelector(sel); if (!el) return null; var r = el.getBoundingClientRect();
             return { l: r.left - S.left, t: r.top - S.top, r: r.right - S.left, b: r.bottom - S.top, cx: r.left - S.left + r.width / 2, cy: r.top - S.top + r.height / 2 }; }
           var hub = box("[data-lv='hub']"); if (!hub) { setGeo(null); return; }
+          if (narrow) {
+            // Phones and narrow windows: the cards are stacked, so one short route per busy agent.
+            // It drops from the lead down the middle, turns in the gap above the card, and enters it.
+            var hx = S.width / 2, routes = [];
+            (d.agents || []).forEach(function (a, i) {
+              if (a.id === d.lead_id || (a.state !== "working" && a.state !== "waiting")) return;
+              var b = box("[data-lv-agent='" + a.id + "']"); if (!b) return;
+              var gy = (b.t - 7).toFixed(1), pts = [[hx, hub.b], [hx, gy], [b.cx, gy], [b.cx, b.t]];
+              if (a.state === "waiting") pts.reverse();          // amber runs back up toward you
+              routes.push({ c: a.state === "waiting" ? AMBER : ACCENT, dur: 2.2 + (i % 3) * 0.4,
+                d: "M" + pts.map(function (p) { return (+p[0]).toFixed(1) + "," + (+p[1]).toFixed(1); }).join(" L") });
+            });
+            setGeo({ w: S.width, h: S.height, lit: routes, faint: [], one: true });
+            return;
+          }
           function curve(ax, ay, bx, by) { var dx = Math.max(40, Math.abs(bx - ax) / 2); return "M" + ax.toFixed(1) + "," + ay.toFixed(1) + " C" + (ax + dx).toFixed(1) + "," + ay.toFixed(1) + " " + (bx - dx).toFixed(1) + "," + by.toFixed(1) + " " + bx.toFixed(1) + "," + by.toFixed(1); }
           var lit = [], faint = [];
           var you = box("[data-lv='you']"), auto = box("[data-lv='auto']"), need = box("[data-lv='need']");
@@ -131,7 +150,7 @@
       var today = (d.done_times || []).filter(function (t) { return new Date(t) >= midnight; }).length;
       var working = d.counts.working, need = d.needs || { count: 0 };
       var dots = [];
-      if (geo) geo.lit.forEach(function (p, i) { [0, 0.5].forEach(function (k) {
+      if (geo) geo.lit.forEach(function (p, i) { (geo.one ? [0] : [0, 0.5]).forEach(function (k) {
         dots.push(h("div", { key: i + ":" + k, className: "lv-dot", style: { offsetPath: "path('" + p.d + "')", background: p.c, boxShadow: "0 0 10px " + p.c,
           animationDuration: p.dur + "s", animationDelay: "-" + (p.dur * k + i * 0.3).toFixed(2) + "s" } })); }); });
 
@@ -175,7 +194,7 @@
               h("div", { className: "lv-src-text" }, need.first ? (need.first.agent ? need.first.agent + ": " : "") + need.first.text : "Something is waiting for your answer."),
               h("span", { className: "lv-btn" }, "Answer in Tasks")) : null),
           h("div", { className: "lv-mid" },
-            lead ? h("a", { className: "lv-hub" + (working ? " lv-hub-on" : ""), "data-lv": "hub", href: "/agents" + q() },
+            lead ? h("a", { className: "lv-hub" + (working ? " lv-hub-on" : ""), "data-lv": "hub", href: "/team" + q() },
               h("span", { className: "lv-orbit", "aria-hidden": "true" }),
               h(Droid, { agent: lead, big: true }),
               h("div", { className: "lv-hub-name" }, lead.name),
