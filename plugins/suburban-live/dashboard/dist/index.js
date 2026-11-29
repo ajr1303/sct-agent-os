@@ -78,7 +78,11 @@
 
       useEffect(function () {
         var alive = true;
-        function load() { api("/live").then(function (x) { if (alive) { setD(x); setErr(null); } }).catch(function (e) { if (alive) setErr(String(e.message || e)); }); }
+        // Paint the last picture this browser saw straight away, then replace it with the fresh one.
+        try { var kept = JSON.parse(window.sessionStorage.getItem("sct-live") || "null"); if (kept && kept.ok) setD(kept); } catch (e) {}
+        function load() { api("/live").then(function (x) { if (!alive) return; setD(x); setErr(null);
+            try { if (x && x.ok) window.sessionStorage.setItem("sct-live", JSON.stringify(x)); } catch (e) {} })
+          .catch(function (e) { if (alive) setErr(String(e.message || e)); }); }
         load();
         var t = setInterval(function () { if (!document.hidden) load(); }, 8000);
         return function () { alive = false; clearInterval(t); };
@@ -175,7 +179,7 @@
               h("div", { className: "lv-src-text" }, need.first ? (need.first.agent ? need.first.agent + ": " : "") + need.first.text : "Something is waiting for your answer."),
               h("span", { className: "lv-btn" }, "Answer in Tasks")) : null),
           h("div", { className: "lv-mid" },
-            lead ? h("a", { className: "lv-hub" + (working ? " lv-hub-on" : ""), "data-lv": "hub", href: "/agents" + q() },
+            lead ? h("a", { className: "lv-hub" + (working ? " lv-hub-on" : ""), "data-lv": "hub", href: "/team" + q() },
               h("span", { className: "lv-orbit", "aria-hidden": "true" }),
               h(Droid, { agent: lead, big: true }),
               h("div", { className: "lv-hub-name" }, lead.name),

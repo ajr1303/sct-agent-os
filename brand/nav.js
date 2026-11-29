@@ -6,7 +6,8 @@
  * app. This script is now the only thing that arranges the sidebar:
  *   - it never moves or clones Hermes' own links (so clicks stay in-app and the
  *     active highlight keeps working); it only sets CSS `order` on them;
- *   - items are grouped: everyday pages, connections, settings. Hermes' technical
+ *   - items are grouped by what the owner is doing: the everyday pages on top, then
+ *     work, the team, their systems, connections and settings. Hermes' technical
  *     pages sit in a collapsible "Operator tools" group that only appears when the
  *     owner turns it on (Account page); a few Hermes pages that duplicate ours or
  *     do nothing for an owner are not listed at all. This tidies the menu; it is
@@ -21,9 +22,11 @@
 
   // path -> [group, position]. Anything not listed lands at the end of Advanced.
   var GROUPS = [
-    { id: "main", label: "", items: ["/chat", "/projects", "/plan", "/team-files", "/memory"] },                    // Overview is added in front of Chat
-    { id: "team", label: "Your team", items: ["/tasks", "/team", "/orchestration", "/automations", "/usage"] },
-    { id: "conn", label: "Connections", items: ["/bookings", "/mailboxes", "/website", "/channels", "/pairing", "/backups"] },
+    { id: "main", label: "", items: ["/chat", "/live", "/tasks"] },                                                 // Overview is added in front of Chat
+    { id: "work", label: "Work", items: ["/projects", "/plan", "/team-files", "/memory"] },
+    { id: "team", label: "Your team", items: ["/team", "/automations", "/usage", "/orchestration"] },
+    { id: "sys", label: "Your systems", items: ["/devices", "/backups"] },
+    { id: "conn", label: "Connections", items: ["/connections", "/mailboxes", "/bookings", "/website", "/channels", "/pairing"] },
     { id: "set", label: "Settings", items: ["/security", "/ai-models", "/env", "/skills", "/sessions", "/help"] },
     { id: "adv", label: "Operator tools", items: ["/models", "/profiles", "/mcp", "/plugins", "/cron", "/files", "/webhooks",
         "/config", "/system", "/logs"] }
