@@ -231,6 +231,15 @@ def get_db():
     # status: "ok", or "pending" for a computer that enrolled itself and waits for the owner.
     if "status" not in [c[1] for c in con.execute("PRAGMA table_info(computers)").fetchall()]:
         con.execute("ALTER TABLE computers ADD COLUMN status TEXT NOT NULL DEFAULT 'ok'")
+    # Social posts: drafts waiting for the owner, and what became of them.
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS social_posts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            text TEXT NOT NULL, accounts TEXT NOT NULL, image_url TEXT, run_at TEXT,
+            status TEXT NOT NULL, agent TEXT, why TEXT, result TEXT, postiz_id TEXT,
+            created_at TEXT NOT NULL, decided_at TEXT
+        )
+    """)
     # Every call an agent or Chat makes to a connected app, for the owner to look over.
     con.execute("""
         CREATE TABLE IF NOT EXISTS app_calls (
@@ -7488,6 +7497,412 @@ def _when_words(iso):
     return local.strftime("%a %b %-d at %-I:%M %p")
 
 
+# ---- Social: drafts the owner approves, published through Postiz ---------------------------
+# Postiz (the "social" profile) holds the social account logins and does the posting. Agent
+# OS keeps the drafts: an agent (or the owner) writes one, the owner approves it on the
+# Social page, and only then is it sent to Postiz to publish now or at the chosen time.
+POSTIZ_URL = os.environ.get("POSTIZ_INTERNAL_URL", "http://postiz:5000/api").rstrip("/")
+_SOC_STATE = os.path.join(os.environ.get("AOS_BACKUP_CONFIG", "/backup-config"), "social-state.json")
+_SOC_REQ = os.path.join(os.environ.get("AOS_BACKUP_CONFIG", "/backup-config"), "social-request.json")
+_SOC_RES = os.path.join(os.environ.get("AOS_BACKUP_CONFIG", "/backup-config"), "social-result.json")
+_SOC_CACHE = {}
+# Each platform's developer app: which keys Postiz needs and where its redirect lands.
+# "path" is the page name in Postiz's own setup guide, which has the click-by-click steps.
+SOCIAL_PLATFORMS = [
+    {"id": "facebook", "label": "Facebook and Instagram", "portal": "https://developers.facebook.com/apps", "guide": "facebook",
+     "redirects": ["facebook", "instagram"], "note": "One Meta app covers both. Instagram must be a business account linked to a Facebook page.",
+     "keys": [["FACEBOOK_APP_ID", "App ID"], ["FACEBOOK_APP_SECRET", "App secret"]]},
+    {"id": "linkedin", "label": "LinkedIn", "portal": "https://www.linkedin.com/developers/apps", "guide": "linkedin",
+     "redirects": ["linkedin", "linkedin-page"], "note": "Posting to a company page needs LinkedIn's Community Management product on the app.",
+     "keys": [["LINKEDIN_CLIENT_ID", "Client ID"], ["LINKEDIN_CLIENT_SECRET", "Client secret"]]},
+    {"id": "x", "label": "X", "portal": "https://developer.x.com/en/portal/dashboard", "guide": "x",
+     "redirects": ["x"], "note": "X may charge for posting through its API; check your developer plan.",
+     "keys": [["X_API_KEY", "API key"], ["X_API_SECRET", "API key secret"]]},
+    {"id": "reddit", "label": "Reddit", "portal": "https://www.reddit.com/prefs/apps", "guide": "reddit",
+     "redirects": ["reddit"], "note": "Create a \"web app\".",
+     "keys": [["REDDIT_CLIENT_ID", "Client ID"], ["REDDIT_CLIENT_SECRET", "Secret"]]},
+    {"id": "discord", "label": "Discord", "portal": "https://discord.com/developers/applications", "guide": "discord",
+     "redirects": ["discord"], "note": "The bot must be added to your server.",
+     "keys": [["DISCORD_CLIENT_ID", "Client ID"], ["DISCORD_CLIENT_SECRET", "Client secret"], ["DISCORD_BOT_TOKEN_ID", "Bot token"]]},
+    {"id": "youtube", "label": "YouTube", "portal": "https://console.cloud.google.com/apis/credentials", "guide": "youtube",
+     "redirects": ["youtube"], "note": "A Google Cloud project with the YouTube Data API switched on.",
+     "keys": [["YOUTUBE_CLIENT_ID", "Client ID"], ["YOUTUBE_CLIENT_SECRET", "Client secret"]]},
+    {"id": "tiktok", "label": "TikTok", "portal": "https://developers.tiktok.com/apps", "guide": "tiktok",
+     "redirects": ["tiktok"], "note": "Until TikTok has reviewed your app, every post is private.",
+     "keys": [["TIKTOK_CLIENT_ID", "Client key"], ["TIKTOK_CLIENT_SECRET", "Client secret"]]},
+    {"id": "threads", "label": "Threads", "portal": "https://developers.facebook.com/apps", "guide": "threads",
+     "redirects": ["threads"], "note": "",
+     "keys": [["THREADS_APP_ID", "App ID"], ["THREADS_APP_SECRET", "App secret"]]},
+    {"id": "pinterest", "label": "Pinterest", "portal": "https://developers.pinterest.com/apps/", "guide": "pinterest",
+     "redirects": ["pinterest"], "note": "",
+     "keys": [["PINTEREST_CLIENT_ID", "App ID"], ["PINTEREST_CLIENT_SECRET", "App secret"]]},
+]
+_SOC_VALUE = re.compile(r"^[A-Za-z0-9._~:/+=@-]{1,300}$")
+
+
+class SocialLink(BaseModel):
+    api_key: str
+
+
+class SocialPlatform(BaseModel):
+    id: str
+    keys: dict
+
+
+class SocialAddress(BaseModel):
+    url: str
+
+
+class SocialConnect(BaseModel):
+    provider: str
+
+
+class SocialDraft(BaseModel):
+    text: str
+    accounts: list
+    when: str = ""
+    image_url: str = ""
+
+
+class SocialDecide(BaseModel):
+    text: str | None = None
+    when: str | None = None
+
+
+def _soc_json(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return None
+
+
+def _soc_key():
+    v = _kv_get("social_key")
+    try:
+        return fernet.decrypt(v.encode()).decode() if v else None
+    except Exception:
+        return None
+
+
+def _postiz(method, path, body=None, params=None, key=None, timeout=20):
+    """One call to Postiz's public API. Raises ToolError with a plain reason."""
+    key = key or _soc_key()
+    if not key:
+        raise ToolError("Social posting is not linked yet. The owner links it on the Social page.")
+    try:
+        with httpx.Client(timeout=float(timeout)) as c:
+            r = c.request(method, POSTIZ_URL + "/public/v1" + path, headers={"Authorization": key}, json=body, params=params)
+    except Exception:
+        raise ToolError("The social posting service is not answering. It may still be starting.")
+    if r.status_code in (401, 403):
+        raise ToolError("The social posting service refused the saved key. Link it again on the Social page.")
+    if r.status_code == 429:
+        raise ToolError("Too many posts were sent in the last hour. Try again later.")
+    if r.status_code >= 400:
+        try:
+            j = r.json()
+            msg = j.get("msg") or j.get("message") or j.get("error") or j.get("detail") or ""
+            if isinstance(msg, dict):
+                msg = msg.get("msg") or msg.get("error") or msg.get("message") or json.dumps(msg)
+            if isinstance(msg, list):
+                msg = "; ".join(str(x) for x in msg[:4])
+        except Exception:
+            msg = r.text
+        raise ToolError("The social posting service said: " + _clip(str(msg) or ("error %d" % r.status_code), 300))
+    try:
+        return r.json()
+    except Exception:
+        return {}
+
+
+def _soc_up():
+    hit = _SOC_CACHE.get("up")
+    if hit and time.time() - hit[0] < 15:
+        return hit[1]
+    try:
+        with httpx.Client(timeout=4.0) as c:
+            ok = c.get(POSTIZ_URL + "/public/v1/is-connected").status_code < 500
+    except Exception:
+        ok = False
+    _SOC_CACHE["up"] = (time.time(), ok)
+    return ok
+
+
+def _soc_accounts(fresh=False):
+    hit = _SOC_CACHE.get("acc")
+    if hit and not fresh and time.time() - hit[0] < 30:
+        return hit[1]
+    rows = _postiz("GET", "/integrations")
+    out = [{"id": str(a.get("id")), "name": _clip(a.get("name") or "Account", 80), "platform": str(a.get("identifier") or ""),
+            "handle": _clip(a.get("profile") or "", 80), "picture": a.get("picture") or "", "disabled": bool(a.get("disabled"))}
+           for a in (rows if isinstance(rows, list) else []) if isinstance(a, dict)]
+    _SOC_CACHE["acc"] = (time.time(), out)
+    return out
+
+
+_SOC_COLS = ("id", "text", "accounts", "image_url", "run_at", "status", "agent", "why", "result", "postiz_id", "created_at", "decided_at")
+
+
+def _soc_drafts(where="1=1", args=()):
+    with closing(get_db()) as con:
+        rows = con.execute("SELECT %s FROM social_posts WHERE %s ORDER BY id DESC LIMIT 200" % (", ".join(_SOC_COLS), where), args).fetchall()
+    out = []
+    for r in rows:
+        d = dict(zip(_SOC_COLS, r))
+        d["accounts"] = json.loads(d["accounts"] or "[]")
+        d["run_at_words"] = _when_words(d["run_at"]) if d["run_at"] else ""
+        out.append(d)
+    return out
+
+
+def _soc_new(text, account_ids, when, image_url, agent, why):
+    text = str(text or "").strip()
+    if not text or len(text) > 5000:
+        raise ToolError("A post needs text, at most 5,000 characters.")
+    accs = {a["id"]: a for a in _soc_accounts()}
+    by_name = {}
+    for a in accs.values():
+        for n in (a["name"], a["platform"], a["handle"]):
+            if n:
+                by_name.setdefault(n.lower(), []).append(a["id"])
+    ids = []
+    for x in account_ids or []:
+        x = str(x).strip()
+        if x in accs:
+            ids.append(x)
+        elif x.lower() in by_name:
+            ids += by_name[x.lower()]
+        else:
+            raise ToolError("\"%s\" is not a connected account. Connected: %s" % (
+                _clip(x, 40), ", ".join("%s (%s)" % (a["name"], a["platform"]) for a in accs.values()) or "none yet"))
+    ids = list(dict.fromkeys(ids))
+    if not ids:
+        raise ToolError("Choose at least one connected account.")
+    if image_url and not re.match(r"^https://[^\s\"'<>]{4,500}$", image_url):
+        raise ToolError("image_url must be a public https link to the picture.")
+    run_at = _when(when)
+    picked = [{"id": i, "name": accs[i]["name"], "platform": accs[i]["platform"]} for i in ids]
+    with closing(get_db()) as con:
+        rid = con.execute("INSERT INTO social_posts(text, accounts, image_url, run_at, status, agent, why, created_at) VALUES(?,?,?,?,?,?,?,?)",
+                          (text, json.dumps(picked), image_url or "", run_at.isoformat() if run_at else None, "pending",
+                           _clip(agent or "You", 60), _clip(why or "", 400), _now().isoformat())).lastrowid
+        con.commit()
+    return rid
+
+
+def _soc_publish(rid):
+    """Send an approved draft to Postiz. Returns the row's new (status, result)."""
+    d = _soc_drafts("id=?", (rid,))[0]
+    image = []
+    if d["image_url"]:
+        up = _postiz("POST", "/upload-from-url", {"url": d["image_url"]}, timeout=60)
+        if not up.get("path"):
+            raise ToolError("The picture could not be fetched from its link.")
+        image = [{"id": up.get("id"), "path": up["path"]}]
+    run_at = _ts(d["run_at"]) if d["run_at"] else None
+    later = bool(run_at and run_at > _now() + datetime.timedelta(minutes=1))
+    body = {"type": "schedule" if later else "now", "date": (run_at if later else _now()).astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+            "shortLink": False, "tags": [],
+            "posts": [{"integration": {"id": a["id"]}, "value": [{"content": d["text"], "image": image}],
+                       "settings": dict({"__type": a["platform"]}, **({"who_can_reply_post": "everyone"} if a["platform"] == "x" else {}))}
+                      for a in d["accounts"]]}
+    res = _postiz("POST", "/posts", body, timeout=60)
+    pid = ""
+    if isinstance(res, list) and res and isinstance(res[0], dict):
+        pid = str(res[0].get("postId") or res[0].get("id") or "")
+    return ("scheduled" if later else "sent",
+            ("Scheduled for " + _when_words(d["run_at"])) if later else "Sent to publish.", pid)
+
+
+def _social_view(message=None):
+    state = _soc_json(_SOC_STATE) or {}
+    up = _soc_up()
+    out = {"running": up, "state": state.get("state") or ("running" if up else "unknown"), "state_note": state.get("note") or "",
+           "public_url": (os.environ.get("POSTIZ_PUBLIC_URL") or "").rstrip("/"), "linked": False, "org": "", "accounts": [],
+           "platforms": [], "drafts": _soc_drafts("status='pending'"), "recent": _soc_drafts("status!='pending'")[:30],
+           "applying": os.path.exists(_SOC_REQ), "apply": _soc_json(_SOC_RES), "error": ""}
+    saved = set(json.loads(_kv_get("social_platforms") or "[]"))
+    for p in SOCIAL_PLATFORMS:
+        out["platforms"].append({"id": p["id"], "label": p["label"], "portal": p["portal"], "note": p["note"],
+                                 "guide": "https://docs.postiz.com/providers/" + p["guide"], "keys": p["keys"], "saved": p["id"] in saved,
+                                 "redirects": [out["public_url"] + "/integrations/social/" + r for r in p["redirects"]] if out["public_url"] else []})
+    if up and _soc_key():
+        try:
+            me = _postiz("GET", "/me", timeout=8)
+            out["linked"], out["org"] = True, _clip(((me.get("organization") or {}).get("name")) or "", 80)
+            out["accounts"] = _soc_accounts()
+        except ToolError as e:
+            out["error"] = str(e)
+    if message:
+        out["message"] = message
+    return out
+
+
+@app.get("/social")
+def social_get(_auth=Depends(require_auth)):
+    return _social_view()
+
+
+@app.post("/social/link")
+def social_link(b: SocialLink, _auth=Depends(require_auth)):
+    key = b.api_key.strip()
+    if not re.match(r"^[A-Za-z0-9._-]{16,200}$", key):
+        raise HTTPException(status_code=400, detail="That does not look like a Postiz API key. Copy it from Settings, then Developers, then Public API.")
+    try:
+        _postiz("GET", "/me", key=key, timeout=8)
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    _kv_set("social_key", fernet.encrypt(key.encode()).decode())
+    _SOC_CACHE.clear()
+    return _social_view("Linked. Agents can now see your accounts and write drafts for you to approve.")
+
+
+@app.delete("/social/link")
+def social_unlink(_auth=Depends(require_auth)):
+    _kv_set("social_key", "")
+    _SOC_CACHE.clear()
+    return _social_view("Unlinked. Your accounts stay connected inside the posting service.")
+
+
+def _soc_request(req, what):
+    if os.path.exists(_SOC_REQ):
+        raise HTTPException(status_code=409, detail="The last change is still being applied. Give it a minute.")
+    try:
+        os.remove(_SOC_RES)
+    except OSError:
+        pass
+    try:
+        with open(_SOC_REQ, "w", encoding="utf-8") as fh:
+            json.dump(req, fh)
+    except Exception:
+        raise HTTPException(status_code=500, detail="This change could not be handed to the server. Run an update and try again.")
+    return _social_view(what) if what else None
+
+
+@app.post("/social/platform")
+def social_platform(b: SocialPlatform, _auth=Depends(require_auth)):
+    p = next((x for x in SOCIAL_PLATFORMS if x["id"] == b.id), None)
+    if not p:
+        raise HTTPException(status_code=404, detail="Unknown platform.")
+    keys = {}
+    for name, label in p["keys"]:
+        v = str((b.keys or {}).get(name) or "").strip()
+        if not _SOC_VALUE.match(v):
+            raise HTTPException(status_code=400, detail="%s is missing or has a character that cannot be used (spaces, quotes)." % label)
+        keys[name] = v
+    _soc_request({"keys": keys}, None)
+    _kv_set("social_platforms", json.dumps(sorted(set(json.loads(_kv_get("social_platforms") or "[]")) | {p["id"]})))
+    return _social_view("%s keys saved. Social posting restarts to read them, which takes about two minutes. Then connect the account." % p["label"])
+
+
+@app.post("/social/address")
+def social_address(b: SocialAddress, _auth=Depends(require_auth)):
+    url = b.url.strip().rstrip("/")
+    if not re.match(r"^https?://[A-Za-z0-9.-]+(:\d{1,5})?$", url):
+        raise HTTPException(status_code=400, detail="The address must look like https://social.example.com")
+    return _soc_request({"public_url": url}, "Address saved. Social posting restarts to use it, which takes about two minutes.")
+
+
+@app.post("/social/lock")
+def social_lock(_auth=Depends(require_auth)):
+    return _soc_request({"lock": True}, "New sign-ups are being closed. Your own login keeps working.")
+
+
+@app.post("/social/connect")
+def social_connect(b: SocialConnect, _auth=Depends(require_auth)):
+    if not re.match(r"^[a-z0-9-]{1,40}$", b.provider):
+        raise HTTPException(status_code=400, detail="Unknown platform.")
+    try:
+        r = _postiz("POST", "/integrations/connect", {"integration": b.provider})
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    url = r.get("url") if isinstance(r, dict) else None
+    if not url or not str(url).startswith("http"):
+        raise HTTPException(status_code=502, detail="The posting service did not give a sign-in link for that platform.")
+    _SOC_CACHE.pop("acc", None)
+    return {"url": url}
+
+
+@app.post("/social/drafts")
+def social_draft_add(b: SocialDraft, _auth=Depends(require_auth)):
+    try:
+        _soc_new(b.text, b.accounts, b.when, b.image_url.strip(), "You", "")
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return _social_view("Draft added. Approve it when you are ready.")
+
+
+@app.post("/social/drafts/{rid}/approve")
+def social_draft_approve(rid: int, b: SocialDecide, _auth=Depends(require_auth)):
+    now = _now().isoformat()
+    with closing(get_db()) as con:
+        row = con.execute("SELECT status FROM social_posts WHERE id=?", (rid,)).fetchone()
+        if not row or row[0] != "pending":
+            raise HTTPException(status_code=409, detail="That draft was already decided.")
+        if b.text is not None:
+            t = b.text.strip()
+            if not t or len(t) > 5000:
+                raise HTTPException(status_code=400, detail="A post needs text, at most 5,000 characters.")
+            con.execute("UPDATE social_posts SET text=? WHERE id=?", (t, rid))
+        if b.when is not None:
+            try:
+                ra = _when(b.when)
+            except ToolError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+            con.execute("UPDATE social_posts SET run_at=? WHERE id=?", (ra.isoformat() if ra else None, rid))
+        # Claim it before sending so a double click cannot post twice.
+        if not con.execute("UPDATE social_posts SET status='sending', decided_at=? WHERE id=? AND status='pending'", (now, rid)).rowcount:
+            raise HTTPException(status_code=409, detail="That draft was already decided.")
+        con.commit()
+    try:
+        status, result, pid = _soc_publish(rid)
+    except ToolError as e:
+        with closing(get_db()) as con:      # back to waiting, with the reason, so it can be fixed and approved again
+            con.execute("UPDATE social_posts SET status='pending', result=? WHERE id=?", (str(e)[:400], rid))
+            con.commit()
+        raise HTTPException(status_code=400, detail=str(e))
+    with closing(get_db()) as con:
+        con.execute("UPDATE social_posts SET status=?, result=?, postiz_id=? WHERE id=?", (status, result, pid, rid))
+        con.commit()
+    return _social_view(result)
+
+
+@app.post("/social/drafts/{rid}/decline")
+def social_draft_decline(rid: int, _auth=Depends(require_auth)):
+    with closing(get_db()) as con:
+        n = con.execute("UPDATE social_posts SET status='declined', result='Not posted.', decided_at=? WHERE id=? AND status='pending'",
+                        (_now().isoformat(), rid)).rowcount
+        con.commit()
+    if not n:
+        raise HTTPException(status_code=409, detail="That draft was already decided.")
+    return _social_view("Declined. Nothing was posted.")
+
+
+def t_social_accounts(a):
+    """The owner's connected social accounts."""
+    accs = _soc_accounts()
+    if not accs:
+        return json.dumps({"accounts": [], "note": "No social account is connected yet. The owner connects them on the Social page."})
+    return json.dumps({"accounts": [{"id": x["id"], "name": x["name"], "platform": x["platform"], "handle": x["handle"],
+                                     "needs_reconnecting": x["disabled"]} for x in accs],
+                       "waiting_for_owner": len(_soc_drafts("status='pending'"))})
+
+
+def t_draft_social_post(a):
+    """Write a post for the owner to approve. Nothing is published until they approve it."""
+    with closing(get_db()) as con:
+        if con.execute("SELECT count(*) FROM social_posts WHERE status='pending'").fetchone()[0] >= 40:
+            raise ToolError("40 drafts are already waiting for the owner. Wait for those to be decided before writing more.")
+    accounts = a.get("accounts")
+    if isinstance(accounts, str):
+        accounts = [x for x in re.split(r"\s*,\s*", accounts) if x]
+    rid = _soc_new(a.get("text"), accounts or [], str(a.get("when") or ""), str(a.get("image_url") or "").strip(),
+                   _app_caller(a), str(a.get("why") or ""))
+    return json.dumps({"ok": True, "draft": rid, "status": "waiting for the owner's approval on the Social page",
+                       "note": "Do not ask the owner about it in a task as well; the Social page shows it."})
+
+
 # ---- Live: who is working on what, right now ----------------------------------------------
 # One small read for the Live tab. Everything in it comes off the board and n8n as they are
 # at this moment; nothing is invented to make the picture look busy.
@@ -11897,6 +12312,20 @@ MCP_TOOLS = {
                  "when": {"type": "string", "description": "'now', or an ISO time with offset, e.g. 2026-01-15T23:00:00-05:00"},
                  "task": {"type": "string", "description": "Your task key, so the result is written there"},
                  "agent_id": {"type": "string"}}, ("app", "action", "params", "why"))),
+    "social_accounts": (t_social_accounts, "all",
+        "The owner's connected social media accounts (name, platform, handle) and how many drafts are waiting for "
+        "their approval. Call this before draft_social_post.",
+        _schema({"agent_id": {"type": "string"}}, ())),
+    "draft_social_post": (t_draft_social_post, "all",
+        "Write a social media post for the owner to approve on the Social page. Nothing is published until they "
+        "approve it, and they can edit it first. One call per post; the same text can go to several accounts. "
+        "Match each platform's limits (X is short; Instagram needs a picture).",
+        _schema({"text": {"type": "string", "description": "The post exactly as it should appear"},
+                 "accounts": {"type": "array", "items": {"type": "string"}, "description": "Account names, platforms or ids from social_accounts"},
+                 "when": {"type": "string", "description": "When to publish, as a full time with its offset. Leave out to publish when approved."},
+                 "image_url": {"type": "string", "description": "Optional public https link to one picture"},
+                 "why": {"type": "string", "description": "One line for the owner: what this post is for"},
+                 "agent_id": {"type": "string"}}, ("text", "accounts"))),
     "my_devices": (t_my_devices, "all",
         "The owner's devices (the My devices page), without calling any device. computers: servers and PCs that "
         "report in, with CPU, memory, disks, uptime, their Veeam backup jobs (last result, last completed run) and "
@@ -12121,7 +12550,7 @@ async def mcp_agent(request: Request):
 _REMOTE_TOOL_NAMES = ("list_agents", "complete_task", "need_owner_input", "split_task", "hand_off_task", "post_idea",
                       "get_business_plan", "update_business_plan", "save_file", "read_task", "wait_for_tasks",
                       "list_projects", "get_project", "read_project_file", "search_project", "create_project",
-                      "save_project_note", "connected_apps", "app_action", "app_get", "propose_action", "my_devices")
+                      "save_project_note", "connected_apps", "app_action", "app_get", "propose_action", "my_devices", "social_accounts", "draft_social_post")
 _REMOTE_HELP = ("Task tools for an agent working an assigned task: split_task when the job will not fit in "
                 "one run, complete_task when it is finished, hand_off_task to pass it to a colleague, "
                 "need_owner_input when only the owner can decide, list_agents for colleagues' names. You "

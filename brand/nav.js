@@ -22,7 +22,7 @@
 
   // path -> [group, position]. Anything not listed lands at the end of Advanced.
   var GROUPS = [
-    { id: "main", label: "", items: ["/chat", "/live", "/tasks"] },                                                 // Overview is added in front of Chat
+    { id: "main", label: "", items: ["/chat", "/live", "/tasks", "/social"] },                                                 // Overview is added in front of Chat
     { id: "work", label: "Work", items: ["/projects", "/plan", "/team-files", "/memory"] },
     { id: "team", label: "Your team", items: ["/team", "/automations", "/usage", "/orchestration"] },
     { id: "sys", label: "Your systems", items: ["/devices", "/backups"] },

@@ -290,6 +290,7 @@ start_stack() {
   docker compose build connectors
   say "Starting services (builds anything not prebuilt; can take a few minutes)"
   docker compose up -d
+  ./scripts/social-setup.sh || true     # social posting, beside the main stack
 }
 
 install_cron() {

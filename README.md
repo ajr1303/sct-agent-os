@@ -80,6 +80,7 @@ Agent OS installs the **full stack** (Hermes runtime, branded dashboard, connect
 
 - **Minimum** is enough to try it and for a single owner with a few agents. The installer refuses below 8 GB RAM and warns below 16 GB.
 - **Recommended** is for a business that uses it every day: several agents, automations running, and backups building up.
+- **Social posting** (Postiz, with its own database, Redis and Temporal) needs about 3 GB more. It starts by itself on a server with 10 GB of RAM or more and stays off on a smaller one; plan on **12 GB** if you want it. `sudo ./scripts/social-setup.sh on|off` overrides that.
 - No GPU is needed: models run at your provider. Running models locally is a different sizing exercise.
 - The services' memory ceilings add up to about 10 GB, which is where these numbers come from. They have not been load-tested; check real use with `docker stats`.
 

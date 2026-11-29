@@ -1,0 +1,10 @@
+{
+  "name": "suburban-social",
+  "label": "Social",
+  "description": "Your social media accounts, the posts waiting for your approval, and what was published",
+  "icon": "Megaphone",
+  "version": "0.1.0",
+  "tab": { "path": "/social" },
+  "entry": "dist/index.js",
+  "css": "dist/style.css"
+}
