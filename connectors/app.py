@@ -8198,6 +8198,9 @@ def _devices_view(message=None):
                         "why": r["why"], "agent": r["agent"], "run_at": r["run_at"], "run_at_words": _when_words(r["run_at"]) if r["run_at"] else "",
                         "finished_at": r["finished_at"]} for r in acts][:30]}
     out["computers"] = _computers()
+    conf = _cmk_conf()
+    out["checkmk"] = {"connected": bool(conf), "url": (conf or {}).get("url") or "", "user": (conf or {}).get("user") or "",
+                      "data": _cmk_read() if conf else None}
     e = _enroll_state()
     out["enroll"] = {"on": bool(e), "created_at": e.get("at"), "approve": bool(e.get("approve"))}
     if message:
@@ -8577,14 +8580,136 @@ async def computers_report(request: Request):
     return {"ok": True}
 
 
+# ---- Monitoring (Checkmk) on My devices ----------------------------------------------------
+# Reads hosts and their open problems from a Checkmk site's REST API with an automation
+# user. Read only: Agent OS never acknowledges, schedules or changes anything in Checkmk.
+_CMK_CACHE = {}
+_CMK_HOST = {0: "up", 1: "down", 2: "unreachable"}
+_CMK_SVC = {0: "ok", 1: "warning", 2: "critical", 3: "unknown"}
+
+
+class CheckmkConf(BaseModel):
+    url: str
+    user: str
+    secret: str = ""
+
+
+def _cmk_conf():
+    v = _kv_get("checkmk_conf")
+    try:
+        return json.loads(fernet.decrypt(v.encode()).decode()) if v else None
+    except Exception:
+        return None
+
+
+def _cmk_get(conf, path, params=None):
+    try:
+        with httpx.Client(timeout=20.0) as c:
+            r = c.get(conf["url"] + "/check_mk/api/1.0" + path, params=params,
+                      headers={"Authorization": "Bearer %s %s" % (conf["user"], conf["secret"]), "Accept": "application/json"})
+    except Exception:
+        raise ToolError("Checkmk did not answer at that address. Check the address and that this server can reach it.")
+    if r.status_code in (401, 403):
+        raise ToolError("Checkmk refused that user or secret. Use an automation user and its automation secret.")
+    if r.status_code == 404:
+        raise ToolError("Checkmk answered, but not at that site. The address ends with the site name, like http://server/mysite.")
+    if r.status_code >= 400:
+        raise ToolError("Checkmk answered with an error (%d)." % r.status_code)
+    try:
+        return r.json()
+    except Exception:
+        raise ToolError("That address answered, but not like Checkmk. The address ends with the site name.")
+
+
+def _cmk_read(fresh=False):
+    """Hosts with their open problems, cached for a minute. Returns None when not connected."""
+    conf = _cmk_conf()
+    if not conf:
+        return None
+    hit = _CMK_CACHE.get("v")
+    if hit and not fresh and time.time() - hit[0] < 60:
+        return hit[1]
+    out = {"ok": True, "error": "", "at": _now().isoformat(), "hosts": [], "counts": {"hosts": 0, "down": 0, "critical": 0, "warning": 0}}
+    try:
+        hs = _cmk_get(conf, "/domain-types/host/collections/all",
+                      [("columns", "name"), ("columns", "address"), ("columns", "state")]).get("value") or []
+        sv = _cmk_get(conf, "/domain-types/service/collections/all",
+                      [("query", '{"op": "!=", "left": "state", "right": "0"}'), ("columns", "host_name"),
+                       ("columns", "description"), ("columns", "state"), ("columns", "plugin_output")]).get("value") or []
+        hosts = {}
+        for h in hs[:2000]:
+            e = h.get("extensions") or {}
+            name = _rclip(e.get("name") or h.get("id"), 80)
+            if name:
+                hosts[name] = {"name": name, "address": _rclip(e.get("address"), 60), "state": _CMK_HOST.get(e.get("state"), "unknown"), "problems": []}
+        for s in sv[:4000]:
+            e = s.get("extensions") or {}
+            h = hosts.get(_rclip(e.get("host_name"), 80))
+            if h is not None and len(h["problems"]) < 40:
+                h["problems"].append({"service": _rclip(e.get("description"), 100), "state": _CMK_SVC.get(e.get("state"), "unknown"),
+                                      "output": _rclip(e.get("plugin_output"), 220)})
+        rank = {"critical": 0, "unknown": 1, "warning": 2}
+        for h in hosts.values():
+            h["problems"].sort(key=lambda p: rank.get(p["state"], 3))
+        out["hosts"] = sorted(hosts.values(), key=lambda h: (h["state"] == "up", not h["problems"], h["name"].lower()))
+        out["counts"] = {"hosts": len(hosts), "down": sum(1 for h in hosts.values() if h["state"] != "up"),
+                         "critical": sum(1 for h in hosts.values() for p in h["problems"] if p["state"] == "critical"),
+                         "warning": sum(1 for h in hosts.values() for p in h["problems"] if p["state"] == "warning")}
+    except ToolError as e:
+        prev = (hit or (0, {}))[1]
+        out = dict(prev or out, ok=False, error=str(e))
+    _CMK_CACHE["v"] = (time.time(), out)
+    return out
+
+
+@app.post("/devices/checkmk")
+def checkmk_connect(b: CheckmkConf, _auth=Depends(require_auth)):
+    url = b.url.strip().rstrip("/")
+    url = re.sub(r"/check_mk(/.*)?$", "", url)
+    if not re.match(r"^https?://[A-Za-z0-9.\-]+(:\d{1,5})?/[A-Za-z0-9_\-]{1,40}$", url):
+        raise HTTPException(status_code=400, detail="The address is the server plus the site name, like http://monitor.example.com/mysite.")
+    old = _cmk_conf() or {}
+    conf = {"url": url, "user": b.user.strip(), "secret": b.secret.strip() or old.get("secret", "")}
+    if not re.match(r"^[A-Za-z0-9_.@\-]{1,60}$", conf["user"]) or not conf["secret"]:
+        raise HTTPException(status_code=400, detail="Enter the automation user's name and its secret.")
+    try:
+        ver = _cmk_get(conf, "/version")
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    _kv_set("checkmk_conf", fernet.encrypt(json.dumps(conf).encode()).decode())
+    _CMK_CACHE.clear()
+    v = ((ver.get("versions") or {}).get("checkmk")) if isinstance(ver, dict) else ""
+    return _devices_view("Checkmk is connected%s. Every agent can now see what it is alerting on." % ((" (version %s)" % _rclip(v, 30)) if v else ""))
+
+
+@app.delete("/devices/checkmk")
+def checkmk_disconnect(_auth=Depends(require_auth)):
+    _kv_set("checkmk_conf", "")
+    _CMK_CACHE.clear()
+    return _devices_view("Checkmk is disconnected. Nothing changed in Checkmk.")
+
+
+@app.post("/devices/checkmk/refresh")
+def checkmk_refresh(_auth=Depends(require_auth)):
+    r = _cmk_read(fresh=True)
+    if r is None:
+        raise HTTPException(status_code=400, detail="Connect Checkmk first.")
+    if not r["ok"]:
+        raise HTTPException(status_code=502, detail=r["error"])
+    return _devices_view("Checkmk read again: %d hosts, %d critical and %d warning." % (r["counts"]["hosts"], r["counts"]["critical"], r["counts"]["warning"]))
+
+
 def t_my_devices(a):
     """The owner's device list as last scanned or reported (no call to any device)."""
     kind = str(a.get("kind") or "all").lower()
-    if kind not in ("network", "client", "computer", "all"):
-        raise ToolError("kind is network, client, computer or all.")
+    if kind not in ("network", "client", "computer", "monitoring", "all"):
+        raise ToolError("kind is network, client, computer, monitoring or all.")
     comps = [c for c in _computers() if not c["pending"]] if kind in ("computer", "all") else []
     unifi = bool(_app_row("unifi"))
-    if not unifi and not comps:
+    mon = _cmk_read() if kind in ("all", "monitoring") else None
+    if kind == "monitoring" and mon is None:
+        raise ToolError("Monitoring is not connected. Tell the owner they can connect Checkmk on the My devices page.")
+    if not unifi and not comps and mon is None:
         raise ToolError("Nothing is listed yet. Tell the owner they can connect UniFi and add computers on the My devices page.")
     rows = []
     if unifi and kind != "computer":
@@ -8607,6 +8732,16 @@ def t_my_devices(a):
                         "state": r["state"].lower(), "firmware": r["firmware"], "update_waiting": bool(r["updatable"]),
                         "connection": r["link"], "site_id": r["site_id"], "device_id": r["ext_id"].split("/", 1)[1],
                         "first_seen": r["first_seen"], "last_seen": r["last_seen"]} for r in rows[:400]]}
+    if mon is not None:
+        hosts = mon["hosts"]
+        if q:
+            hosts = [h for h in hosts if q in (h["name"] + " " + h["address"]).lower()]
+        if a.get("problems_only") or kind == "all":
+            hosts = [h for h in hosts if h["state"] != "up" or h["problems"]]
+        out["monitoring"] = {"source": "Checkmk", "read_at": mon.get("at"), "ok": mon["ok"], "error": mon["error"],
+                             "counts": mon["counts"], "hosts": hosts[:200]}
+        if kind == "all":
+            out["monitoring"]["note"] = "Only hosts with a problem are listed here; ask with kind monitoring for all of them."
     if kind == "all" and unifi and not q:
         out["note"] = "Things connected to the network are left out here; ask with kind client or a search."
     return BA.trim(out)
@@ -9184,12 +9319,23 @@ def _owner_hold(action):
     return {"owner": "board", "action": (re.sub(r"\s+", " ", str(action or "")).strip() or "Owner decision needed")[:1900]}
 
 
-def _set_issue(issue, status, comment, unblock=None):
+def _set_issue(issue, status, comment, unblock=None, quiet=False):
+    """Change a task's status. quiet=True leaves the comment off: a comment written with the
+    board key looks to the board like the owner speaking, so it wakes the task's own agent,
+    which then reads its own question back as news. Falls back to commenting if the board
+    will not take the change without one."""
     body = {"status": status, "comment": comment[:6000]}
     if status == "blocked":
         body["unblockDescriptor"] = _owner_hold(unblock)
+    path = "/api/issues/" + _safe_id(str(issue["id"]))
+    if quiet:
+        try:
+            _pc_send("PATCH", path, {k: v for k, v in body.items() if k != "comment"}, what="update the task")
+            return
+        except HTTPException:
+            pass
     try:
-        _pc_send("PATCH", "/api/issues/" + _safe_id(str(issue["id"])), body, what="update the task")
+        _pc_send("PATCH", path, body, what="update the task")
     except HTTPException as e:
         raise ToolError(str(e.detail))
 
@@ -10517,8 +10663,15 @@ def t_need_owner_input(a):
         return "That task is already closed. Stop here."
     summary, q, rec = summary[:1200], q[:600], rec[:600]
     prev = _asks_open().get(str(issue["id"]))
-    if prev and issue.get("status") == "blocked":
-        # Already waiting on the owner: update the card, do not post the same ask again.
+    if prev:
+        # Already waiting on the owner: update the card, do not ask again. If the board has
+        # put the task back to work in the meantime (it does when the agent is woken), set
+        # it to waiting again without a comment, so nothing wakes the agent a further time.
+        if issue.get("status") != "blocked":
+            try:
+                _set_issue(issue, "blocked", "Still waiting on the owner's answer.", unblock="Owner to answer: " + q, quiet=True)
+            except ToolError:
+                pass
         try:
             with closing(_asks_db()) as con:
                 con.execute("UPDATE owner_asks SET summary=?, question=?, recommendation=? WHERE issue_id=?",
@@ -10527,8 +10680,9 @@ def t_need_owner_input(a):
         except Exception:
             pass
         _DEC_CACHE.clear()
-        return ("This task is already waiting on the owner, so the card was updated instead of asking again. "
-                "Stop here; you will be woken when they answer.")
+        return ("The owner already has this question from you and has not answered yet. Nothing new was "
+                "posted. A comment that repeats your own question is your own ask, not an answer. Stop now "
+                "without posting another update; you will be woken when they answer.")
     # The same question is already in front of the owner from another task (often a sibling
     # part asking for the same setup step): wait on that task instead of a second card.
     for oid, o in _asks_open().items():
@@ -10546,7 +10700,7 @@ def t_need_owner_input(a):
         return ("The owner has already been asked the same thing on %s, so this task now waits on that one and "
                 "wakes when it is finished. Stop here." % (other.get("identifier") or "another task"))
     _set_issue(issue, "blocked", "**Decision needed from the owner**\n\n**Summary:** %s\n\n**Question:** %s\n\n"
-                                 "**Recommendation:** %s" % (summary, q, rec), unblock="Owner to answer: " + q)
+                                 "**Recommendation:** %s" % (summary, q, rec), unblock="Owner to answer: " + q, quiet=True)
     try:
         with closing(_asks_db()) as con:
             con.execute("INSERT INTO owner_asks(issue_id, key, agent_id, summary, question, recommendation, asked_at, open) "
@@ -12340,12 +12494,13 @@ MCP_TOOLS = {
                  "why": {"type": "string", "description": "One line for the owner: what this post is for"},
                  "agent_id": {"type": "string"}}, ("text", "accounts"))),
     "my_devices": (t_my_devices, "all",
-        "The owner's devices (the My devices page), without calling any device. computers: servers and PCs that "
+        "The owner's devices (the My devices page), without calling any device. monitoring: what Checkmk is "
+        "alerting on right now, per host, with each check's own output. computers: servers and PCs that "
         "report in, with CPU, memory, disks, uptime, their Veeam backup jobs (last result, last completed run) and "
         "a plain list of problems. devices: network gear with state, firmware and whether an update is waiting "
         "(with the site_id and device_id propose_action needs), and with kind client the things connected to it. "
-        "Start here for 'are the backups OK', 'what is low on disk', 'what needs an update'.",
-        _schema({"kind": {"type": "string", "description": "all (default), computer, network or client"},
+        "Start here for 'what is alerting', 'are the backups OK', 'what is low on disk', 'what needs an update'.",
+        _schema({"kind": {"type": "string", "description": "all (default), monitoring, computer, network or client"},
                  "search": {"type": "string", "description": "Part of a name, model, IP or MAC"},
                  "needs_update": {"type": "boolean", "description": "Only gear with a firmware update waiting"},
                  "problems_only": {"type": "boolean", "description": "Only computers with a problem and gear that is not online"},

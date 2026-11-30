@@ -109,6 +109,10 @@ services:
     container_name: agent-os-connectors
     restart: unless-stopped
     depends_on: [hermes]
+    # Lets the service reach something that listens on this server itself, such as an SSH
+    # forward to a monitoring box, as http://host.docker.internal:<port>.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       CONNECTORS_KEY: ${CONNECTORS_KEY:?run ./install.sh first}
       HERMES_AUTH_URL: "http://hermes:9119/api/auth/me"

@@ -2,6 +2,29 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.80.0] — 2026-11-30
+
+### Fixed
+- **An agent that asked the owner a question could loop until it was stopped
+  and marked as failed.** The question was written on the task with the board
+  key, which the board reads as the owner speaking: it put the task back to
+  work and woke the agent, which saw a "new comment" (its own question),
+  asked again, and so on until the per-task limit of 6 runs answered 402 and
+  the agent showed an error. Now the question is recorded without a board
+  comment (the Tasks card and the task's waiting note still carry it), and an
+  agent that asks again while its question is open gets "already asked, stop"
+  with nothing new posted.
+
+### Added
+- **Monitoring on My devices (Checkmk).** Connect a Checkmk site with an
+  automation user and the page lists every monitored host, which are down, and
+  each check that is warning or critical with Checkmk's own output. Agents
+  read the same through `my_devices` (kind `monitoring`), so "what is
+  alerting?" is answered from the live source. Read only.
+- The dashboard service can reach something listening on the server itself as
+  `http://host.docker.internal:<port>` (for a monitoring box that is only
+  reachable through a forward).
+
 ## [0.79.1] — 2026-11-29
 
 ### Fixed
