@@ -133,6 +133,7 @@
       s = useState(null);  var sure = s[0], setSure = s[1];      // an action waiting for a second press
       s = useState(null);  var acct = s[0], setAcct = s[1];      // account whose panel is open
       s = useState(null);  var res = s[0], setRes = s[1];        // {id, days, metrics} | {id, error}
+      s = useState(null);  var places = s[0], setPlaces = s[1];  // {id, word, places, current} | {id, error}
       s = useState("");    var say = s[0], setSay = s[1];
       s = useState(false); var cheer = s[0], setCheer = s[1];
 
@@ -159,6 +160,11 @@
         setRes({ id: id, loading: true });
         api("/social/results/" + encodeURIComponent(id) + "?days=" + days).then(function (x) { setRes({ id: id, days: x.days, metrics: x.metrics }); })
           .catch(function (e) { setRes({ id: id, error: String(e.message || e) }); });
+      }
+      function loadPlaces(id) {
+        setPlaces({ id: id, loading: true });
+        api("/social/accounts/" + encodeURIComponent(id) + "/places").then(function (x) { setPlaces(Object.assign({ id: id }, x)); })
+          .catch(function (e) { setPlaces({ id: id, error: String(e.message || e) }); });
       }
       function pickFile(e) {
         var f = e.target.files && e.target.files[0]; e.target.value = "";
@@ -256,13 +262,24 @@
       }
       function accountCard(a) {
         var isOpen = acct === a.id, r = res && res.id === a.id ? res : null;
+        var pl = places && places.id === a.id ? places : null;
         return h("div", { key: a.id, className: "sx-acct" + (a.disabled ? " sx-acct-bad" : "") },
           h("div", { className: "sx-row" },
-            h("div", { className: "sx-grow" }, h("div", { className: "sx-name" }, a.name), h("div", { className: "sx-dim" }, plat(a.platform) + (a.handle ? " · @" + a.handle : "") + (a.disabled ? " · needs reconnecting" : ""))),
+            h("div", { className: "sx-grow" }, h("div", { className: "sx-name" }, a.name), h("div", { className: "sx-dim" }, plat(a.platform) + (a.handle ? " · @" + a.handle : "") + (a.disabled ? " · needs reconnecting" : "")
+              + (a.pick ? (a.place ? " · posts go to " + a.place : " · choose a " + a.pick + " before posting") : ""))),
             h("div", { className: "sx-acts" },
               a.disabled ? h("button", { type: "button", className: "sx-btn sx-primary", disabled: busy === "con:" + a.platform, onClick: function () { connect(a.platform); } }, "Reconnect") : null,
+              a.pick ? h("button", { type: "button", className: "sx-btn" + (a.place ? "" : " sx-primary"), "aria-expanded": pl !== null,
+                onClick: function () { if (pl) setPlaces(null); else loadPlaces(a.id); } }, pl ? "Close" : "Posts go to") : null,
               h("button", { type: "button", className: "sx-btn", "aria-expanded": isOpen, onClick: function () { if (isOpen) setAcct(null); else { setAcct(a.id); results(a.id, 30); } } }, isOpen ? "Close" : "Results"),
               confirmBtn("rm:" + a.id, "Remove", "Press again to remove", function () { call("rm:" + a.id, "/social/accounts/" + encodeURIComponent(a.id), undefined, "DELETE"); }))),
+          pl ? h("div", { className: "sx-form" },
+            pl.loading ? h("div", { className: "sx-dim" }, "Loading…")
+            : pl.error ? h("div", { className: "sx-dim" }, pl.error)
+            : !pl.places.length ? h("div", { className: "sx-dim" }, "The platform returned no " + pl.word + "s. Check that the app or bot has been added there, then try again.")
+            : h("fieldset", { className: "sx-pick" }, h("legend", null, "Which " + pl.word + " should posts go to?"),
+                pl.places.map(function (x) { return h("label", { key: x.id }, h("input", { type: "radio", name: "pl-" + a.id, checked: pl.current === x.id, disabled: busy === "pl:" + a.id,
+                  onChange: function () { call("pl:" + a.id, "/social/accounts/" + encodeURIComponent(a.id) + "/place", { id: x.id }).then(function (r2) { if (r2) setPlaces(null); }); } }), " " + x.name); }))) : null,
           isOpen ? h("div", { className: "sx-form" },
             !r || r.loading ? h("div", { className: "sx-dim" }, "Loading results…")
             : r.error ? h("div", { className: "sx-dim" }, "This platform did not return results: " + r.error)
