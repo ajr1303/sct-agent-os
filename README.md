@@ -8,6 +8,12 @@ A branded, self-hosted **agent operating system** from Suburban Cyber Technologi
 
 > **Early test build.** It works end to end on the author's own systems, but it is new. Try it on a server you can rebuild, keep your own copies of anything important, and please report what breaks (see [Reporting a problem](#reporting-a-problem)).
 
+## Guides
+
+- **[Build guide](docs/BUILD-GUIDE.md)**: for the installer. Bare server to hand-over, in order.
+- **[Client setup](docs/CLIENT-SETUP.md)**: for the owner. First sign-in to full configuration.
+- **[Runbook](docs/RUNBOOK.md)**: the reference behind both.
+
 ## Before you start
 
 You need:

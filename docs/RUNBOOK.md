@@ -1,5 +1,9 @@
 # Agent OS — Deployment Runbook
 
+> **Start here:** [BUILD-GUIDE.md](BUILD-GUIDE.md) is the step-by-step build, from a bare server
+> to hand-over. [CLIENT-SETUP.md](CLIENT-SETUP.md) is what the owner follows from first sign-in
+> to full configuration. This runbook is the reference behind both.
+
 The operator runbook for standing up and looking after an Agent OS box. Two rules:
 
 - **Keep Secure Boot ON.** Ubuntu runs fine under Secure Boot on a Gen-2 VM with
