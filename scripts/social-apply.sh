@@ -9,6 +9,7 @@ cd "$(dirname "$0")/.." || exit 0
 REQ=data/backup/social-request.json
 RES=data/backup/social-result.json
 [ -f "$REQ" ] && [ -f .env ] || exit 0
+bot_before=$(sed -n 's/^SOCIAL_DISCORD_BOT_TOKEN_ID=//p' .env | tail -n1)
 out=$(python3 - "$REQ" <<'PY'
 import json, re, sys, os, tempfile
 ALLOWED = {"X_API_KEY","X_API_SECRET","LINKEDIN_CLIENT_ID","LINKEDIN_CLIENT_SECRET","REDDIT_CLIENT_ID","REDDIT_CLIENT_SECRET",
@@ -47,6 +48,10 @@ if [ "$out" = ok ]; then
     ok=true; msg="Saved. It takes effect when social posting is switched on."
   elif docker compose --profile social up -d postiz >/dev/null 2>&1; then
     ok=true; msg="Saved. Social posting restarted to pick it up; give it two minutes."
+    # Agent OS itself uses the Discord bot (to create channels), so it re-reads a changed token.
+    if [ "$(sed -n 's/^SOCIAL_DISCORD_BOT_TOKEN_ID=//p' .env | tail -n1)" != "$bot_before" ]; then
+      docker compose up -d connectors >/dev/null 2>&1 || true
+    fi
   else
     msg="Saved, but social posting did not restart. Run the update, or see the server logs."
   fi

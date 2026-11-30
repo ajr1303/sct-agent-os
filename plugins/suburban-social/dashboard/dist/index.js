@@ -193,12 +193,14 @@
       var upcoming = cal.filter(function (c) { return c.state === "scheduled"; });
       var went = cal.filter(function (c) { return c.state !== "scheduled"; }).reverse();
       var who = d.agent || { name: "Your agent", role: "general" };
+      var changes = d.changes || [];
 
       var lines = [];
       if (!d.running) lines.push("Social posting is still starting on this server.");
       else if (!d.linked) lines.push("Finish the setup below and I can start posting for you.");
       else if (!d.accounts.length) lines.push("Connect your first account below and I will get to work.");
       else {
+        if (changes.length) lines.push("I would like to make a change. It needs your approval: " + changes[0].summary + ".");
         if (d.drafts.length) lines.push(d.drafts.length === 1 ? "I wrote a post. It is waiting for your approval." : "I have " + d.drafts.length + " posts waiting for your approval.");
         if (upcoming.length) lines.push("Next one goes out " + when(upcoming[0].at) + " on " + plat(upcoming[0].platform) + ".");
         var bad = d.accounts.filter(function (a) { return a.disabled; });
@@ -247,7 +249,7 @@
              : h("div", { className: "sx-post" }, x.text),
           x.image_view ? h("a", { href: x.image_view, target: "_blank", rel: "noopener noreferrer" }, h("img", { className: "sx-pic", src: x.image_view, alt: "Picture attached to this post", loading: "lazy" })) : null,
           h("div", { className: "sx-facts" },
-            fact("For", h("div", { className: "sx-chips" }, x.accounts.map(function (a) { return h("span", { key: a.id, className: "sx-chip", title: a.name }, plat(a.platform)); }))),
+            fact("For", h("div", { className: "sx-chips" }, x.accounts.map(function (a) { return h("span", { key: a.id, className: "sx-chip", title: a.name }, plat(a.platform) + (a.where ? " · " + a.where : "")); }))),
             fact("Goes out", ed ? h("input", { className: "sx-in sx-when", type: "datetime-local", "aria-label": "Publish at. Leave empty to post when approved.", value: edit.when, onChange: function (e) { setEdit(Object.assign({}, edit, { when: e.target.value })); } })
               : (x.run_at ? when(x.run_at) : "As soon as you approve")),
             x.why ? fact("Why", x.why) : null),
@@ -259,6 +261,18 @@
             ed ? h("button", { type: "button", className: "sx-btn", onClick: function () { setEdit(null); } }, "Cancel")
                : h("button", { type: "button", className: "sx-btn", onClick: function () { setEdit({ id: x.id, text: x.text, when: toLocal(x.run_at) }); } }, "Edit first"),
             h("button", { type: "button", className: "sx-btn", disabled: busy === "no:" + x.id, onClick: function () { call("no:" + x.id, "/social/drafts/" + x.id + "/decline"); } }, "Decline")));
+      }
+      function changeCard(c) {
+        return h("article", { key: "c" + c.id, className: "sx-card sx-draft" },
+          h("div", { className: "sx-draft-h" }, h(Droid, { agent: Object.assign({}, who, { name: c.agent }), big: true }),
+            h("div", null, h("div", { className: "sx-name" }, c.agent), h("div", { className: "sx-wait" }, "Wants to make a change. Waiting for your approval"))),
+          h("div", { className: "sx-post" }, c.summary),
+          c.why ? h("div", { className: "sx-facts" }, fact("Why", c.why)) : null,
+          c.result ? h("div", { className: "sx-msg sx-bad" }, "Last try: " + c.result) : null,
+          h("div", { className: "sx-acts sx-left" },
+            h("button", { type: "button", className: "sx-btn sx-primary", disabled: busy === "cok:" + c.id, onClick: function () {
+              call("cok:" + c.id, "/social/changes/" + c.id + "/approve").then(function (r) { if (r) speak(r.message || "Done.", true); }); } }, busy === "cok:" + c.id ? "Working…" : "Approve"),
+            h("button", { type: "button", className: "sx-btn", disabled: busy === "cno:" + c.id, onClick: function () { call("cno:" + c.id, "/social/changes/" + c.id + "/decline"); } }, "Decline")));
       }
       function accountCard(a) {
         var isOpen = acct === a.id, r = res && res.id === a.id ? res : null;
@@ -375,7 +389,7 @@
             d.platforms.map(platformCard)))) : null,
 
         ready ? h("div", { className: "sx-row" },
-          h("div", { className: "sx-h2 sx-grow" }, "Waiting for you (" + d.drafts.length + ")"),
+          h("div", { className: "sx-h2 sx-grow" }, "Waiting for you (" + (d.drafts.length + changes.length) + ")"),
           draft ? null : h("button", { type: "button", className: "sx-btn", onClick: function () { setDraft({ text: "", accounts: {}, when: "", image: null }); } }, "Write a post")) : null,
         draft ? h("div", { className: "sx-card" },
           h("textarea", { className: "sx-in sx-text", rows: 4, "aria-label": "Post text", placeholder: "What do you want to say?", value: draft.text, onChange: function (e) { setDraft(Object.assign({}, draft, { text: e.target.value })); } }),
@@ -393,7 +407,8 @@
               h("button", { type: "button", className: "sx-btn sx-primary", disabled: busy === "new" || busy === "up" || !draft.text.trim(), onClick: function () {
                 call("new", "/social/drafts", { text: draft.text, when: toIso(draft.when), image: draft.image ? { id: draft.image.id, path: draft.image.path } : null,
                   accounts: Object.keys(draft.accounts).filter(function (k) { return draft.accounts[k]; }) }).then(function (x) { if (x) setDraft(null); }); } }, "Add to drafts")))) : null,
-        ready ? (d.drafts.length ? d.drafts.map(draftCard)
+        d.linked ? changes.map(changeCard) : null,
+        ready ? (d.drafts.length || changes.length ? d.drafts.map(draftCard)
           : (draft ? null : h("div", { className: "sx-dim" }, "Nothing is waiting. Tell " + who.name + " what you would like posted, or write one yourself."))) : null,
 
         d.linked ? calendar() : null,

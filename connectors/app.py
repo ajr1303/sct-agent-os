@@ -240,6 +240,16 @@ def get_db():
             created_at TEXT NOT NULL, decided_at TEXT
         )
     """)
+    try:
+        con.execute("ALTER TABLE social_posts ADD COLUMN extra TEXT")
+    except sqlite3.OperationalError:
+        pass
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS social_changes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, payload TEXT NOT NULL, summary TEXT NOT NULL,
+            agent TEXT, why TEXT, status TEXT NOT NULL, result TEXT, created_at TEXT NOT NULL, decided_at TEXT
+        )
+    """)
     # Every call an agent or Chat makes to a connected app, for the owner to look over.
     con.execute("""
         CREATE TABLE IF NOT EXISTS app_calls (
@@ -7817,11 +7827,17 @@ def _soc_places(aid, platform):
     return out
 
 
-def _soc_settings(a, text):
+def _soc_settings(a, text, extra=None):
     """The settings a platform insists on, so a post is not turned away for a missing choice."""
     plat = a["platform"]
-    first = _clip((text or "").strip().splitlines()[0] if (text or "").strip() else "Post", 90)
+    extra = extra or {}
+    first = _clip(extra.get("title") or ((text or "").strip().splitlines()[0] if (text or "").strip() else "Post"), 90)
     st = {"__type": plat}
+    if plat == "reddit":
+        if not extra.get("subreddit"):
+            raise ToolError("A Reddit post needs a subreddit. Decline this one and ask for it again with the subreddit named.")
+        st["subreddit"] = [{"value": {"subreddit": "/r/" + extra["subreddit"], "title": _clip(extra.get("title") or first, 280),
+                                      "type": "self", "url": "", "is_flair_required": False}}]
     if plat == "x":
         st["who_can_reply_post"] = "everyone"
     elif plat == "instagram" or plat == "instagram-standalone":
@@ -7833,7 +7849,7 @@ def _soc_settings(a, text):
                    "brand_content_toggle": False, "brand_organic_toggle": False, "content_posting_method": "DIRECT_POST"})
     pick = _SOC_PICK.get(plat)
     if pick:
-        saved = (_soc_defaults().get(a["id"]) or {}).get("id")
+        saved = ((extra.get("place") or {}).get(a["id"]) or {}).get("id") or (_soc_defaults().get(a["id"]) or {}).get("id")
         if not saved:
             places = _soc_places(a["id"], plat)
             if len(places) == 1:
@@ -7879,7 +7895,7 @@ def social_place_set(aid: str, b: SocialPlace, _auth=Depends(require_auth)):
     return _social_view("Posts to %s now go to %s." % (acc["name"], place["name"]))
 
 
-_SOC_COLS = ("id", "text", "accounts", "image_url", "run_at", "status", "agent", "why", "result", "postiz_id", "created_at", "decided_at")
+_SOC_COLS = ("id", "text", "accounts", "image_url", "run_at", "status", "agent", "why", "result", "postiz_id", "created_at", "decided_at", "extra")
 
 
 def _soc_drafts(where="1=1", args=()):
@@ -7889,6 +7905,13 @@ def _soc_drafts(where="1=1", args=()):
     for r in rows:
         d = dict(zip(_SOC_COLS, r))
         d["accounts"] = json.loads(d["accounts"] or "[]")
+        try:
+            d["extra"] = json.loads(d["extra"] or "{}")
+        except Exception:
+            d["extra"] = {}
+        for acc in d["accounts"]:      # where on the account this one post goes, when it was named
+            acc["where"] = ((d["extra"].get("place") or {}).get(acc["id"]) or {}).get("name") or (
+                "r/" + d["extra"]["subreddit"] if acc["platform"] == "reddit" and d["extra"].get("subreddit") else "")
         d["run_at_words"] = _when_words(d["run_at"]) if d["run_at"] else ""
         img = d["image_url"] or ""
         d["image_view"] = img.split("|", 1)[1] if img.startswith("postiz:") and "|" in img else img
@@ -7896,7 +7919,7 @@ def _soc_drafts(where="1=1", args=()):
     return out
 
 
-def _soc_new(text, account_ids, when, image_url, agent, why):
+def _soc_new(text, account_ids, when, image_url, agent, why, opts=None):
     text = str(text or "").strip()
     if not text or len(text) > 5000:
         raise ToolError("A post needs text, at most 5,000 characters.")
@@ -7923,10 +7946,23 @@ def _soc_new(text, account_ids, when, image_url, agent, why):
         raise ToolError("image_url must be a public https link to the picture.")
     run_at = _when(when)
     picked = [{"id": i, "name": accs[i]["name"], "platform": accs[i]["platform"]} for i in ids]
+    opts, extra = opts or {}, {}
+    if opts.get("channel"):
+        targets = [accs[i] for i in ids if accs[i]["platform"] in _SOC_PICK]
+        if not targets:
+            raise ToolError("channel only applies to Discord, Slack or Pinterest accounts.")
+        extra["place"] = {t["id"]: _soc_place(t, opts["channel"]) for t in targets}
+    if opts.get("title"):
+        extra["title"] = _clip(str(opts["title"]).strip(), 280)
+    if any(accs[i]["platform"] == "reddit" for i in ids):
+        sub = re.sub(r"^/?(r/)?", "", str(opts.get("subreddit") or "").strip())
+        if not re.match(r"^[A-Za-z0-9_]{2,21}$", sub):
+            raise ToolError("A Reddit post needs subreddit (for example \"smallbusiness\") and a title.")
+        extra["subreddit"] = sub
     with closing(get_db()) as con:
-        rid = con.execute("INSERT INTO social_posts(text, accounts, image_url, run_at, status, agent, why, created_at) VALUES(?,?,?,?,?,?,?,?)",
+        rid = con.execute("INSERT INTO social_posts(text, accounts, image_url, run_at, status, agent, why, created_at, extra) VALUES(?,?,?,?,?,?,?,?,?)",
                           (text, json.dumps(picked), image_url or "", run_at.isoformat() if run_at else None, "pending",
-                           _clip(agent or "You", 60), _clip(why or "", 400), _now().isoformat())).lastrowid
+                           _clip(agent or "You", 60), _clip(why or "", 400), _now().isoformat(), json.dumps(extra))).lastrowid
         con.commit()
     return rid
 
@@ -7949,7 +7985,7 @@ def _soc_publish(rid):
     body = {"type": "schedule" if later else "now", "date": (run_at if later else _now()).astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
             "shortLink": False, "tags": [],
             "posts": [{"integration": {"id": a["id"]}, "value": [{"content": d["text"], "image": image}],
-                       "settings": _soc_settings(a, d["text"])}
+                       "settings": _soc_settings(a, d["text"], d.get("extra"))}
                       for a in d["accounts"]]}
     res = _postiz("POST", "/posts", body, timeout=60)
     pid = ""
@@ -8112,12 +8148,201 @@ def social_ask(b: SocialAsk, _auth=Depends(require_auth)):
     return _social_view("%s has it. The drafts will appear here for you to approve." % who["name"])
 
 
+# ---- Social, part 3: changes an agent may ask for (create a Discord channel, cancel a post,
+# change where posts go). Each is a card on the Social page; nothing happens until the owner
+# approves it there.
+DISCORD_BOT = os.environ.get("SOCIAL_DISCORD_BOT_TOKEN", "").strip()
+_SOC_CHANGE_KINDS = ("create_channel", "cancel_post", "set_destination")
+
+
+def _discord(method, path, body=None):
+    if not DISCORD_BOT:
+        raise ToolError("Discord's bot token is not saved yet. Save the Discord keys in Social setup, then run the update.")
+    try:
+        with httpx.Client(timeout=20.0) as c:
+            r = c.request(method, "https://discord.com/api/v10" + path, json=body,
+                          headers={"Authorization": "Bot " + DISCORD_BOT, "User-Agent": "AgentOS (https://github.com, 1)"})
+    except Exception:
+        raise ToolError("Discord could not be reached.")
+    if r.status_code == 403:
+        raise ToolError("Discord refused: the bot is missing a permission on that server. Give its role \"Manage Channels\" in the server's settings, then approve this again.")
+    if r.status_code >= 400:
+        try:
+            m = r.json().get("message")
+        except Exception:
+            m = ""
+        raise ToolError("Discord said: %s" % _rclip(m or ("error %d" % r.status_code), 160))
+    return r.json() if r.content else {}
+
+
+def _discord_guild(acc):
+    """The Discord server behind a connected account: matched by name, or the bot's only server."""
+    guilds = [g for g in _discord("GET", "/users/@me/guilds") if isinstance(g, dict)]
+    hit = [g for g in guilds if str(g.get("name") or "").strip().lower() == acc["name"].strip().lower()]
+    if len(hit) != 1 and len(guilds) == 1:
+        hit = guilds
+    if len(hit) != 1:
+        raise ToolError("Could not tell which Discord server \"%s\" is. The bot is in: %s." % (acc["name"], ", ".join(_rclip(g.get("name"), 40) for g in guilds) or "no server"))
+    return str(hit[0]["id"])
+
+
+def _soc_account(ref, platform=None):
+    ref = str(ref or "").strip().lower()
+    accs = [a for a in _soc_accounts() if not platform or a["platform"] == platform]
+    hit = [a for a in accs if ref and ref in (a["id"].lower(), a["name"].lower(), a["platform"].lower(), (a["handle"] or "").lower())]
+    if not hit and not ref and len(accs) == 1:
+        hit = accs
+    if len(hit) != 1:
+        raise ToolError("Name one connected %saccount. Connected: %s" % ((platform + " ") if platform else "",
+                        ", ".join("%s (%s)" % (a["name"], a["platform"]) for a in accs) or "none"))
+    return hit[0]
+
+
+def _soc_place(acc, ref):
+    """A channel or board on an account, by id or name."""
+    ref = str(ref or "").strip().lstrip("#").lower()
+    places = _soc_places(acc["id"], acc["platform"])
+    hit = next((p for p in places if ref in (p["id"].lower(), p["name"].lower())), None)
+    if not hit:
+        raise ToolError("\"%s\" is not a %s on %s. There: %s" % (_clip(ref, 40), _SOC_PICK[acc["platform"]][2], acc["name"],
+                        ", ".join(p["name"] for p in places[:40]) or "none"))
+    return hit
+
+
+def _soc_change_clean(kind, a):
+    """Check a requested change now, so the owner is never shown a card that cannot work."""
+    if kind == "create_channel":
+        acc = _soc_account(a.get("account"), "discord")
+        name = re.sub(r"[^a-z0-9_-]+", "-", str(a.get("name") or "").strip().lower().lstrip("#")).strip("-")[:90]
+        if len(name) < 2:
+            raise ToolError("Give the channel a name of letters, numbers and dashes.")
+        if any(p["name"].lower() == name for p in _soc_places(acc["id"], "discord")):
+            raise ToolError("#%s already exists on %s." % (name, acc["name"]))
+        return ({"account": acc["id"], "account_name": acc["name"], "name": name, "topic": _clip(str(a.get("topic") or ""), 300),
+                 "use_for_posts": bool(a.get("use_for_posts"))},
+                "Create the Discord channel #%s on %s%s" % (name, acc["name"], " and send posts there from now on" if a.get("use_for_posts") else ""))
+    if kind == "cancel_post":
+        post = next((c for c in _soc_calendar(fresh=True) if c["id"] == str(a.get("post") or "")), None)
+        if not post or post["state"] != "scheduled":
+            raise ToolError("That is not a post waiting to go out. Call social_calendar for the ids of scheduled posts.")
+        return ({"post": post["id"], "text": _clip(post["text"], 300)},
+                "Cancel the %s post scheduled for %s: \"%s\"" % (post["platform"].title(), _when_words(post["at"]) if post["at"] else "later", _rclip(post["text"], 120)))
+    if kind == "set_destination":
+        acc = _soc_account(a.get("account"))
+        if acc["platform"] not in _SOC_PICK:
+            raise ToolError("%s has no channel or board to choose." % acc["name"])
+        place = _soc_place(acc, a.get("name"))
+        return ({"account": acc["id"], "account_name": acc["name"], "id": place["id"], "name": place["name"]},
+                "Send %s posts to %s from now on" % (acc["name"], place["name"]))
+    raise ToolError("kind must be one of: " + ", ".join(_SOC_CHANGE_KINDS))
+
+
+def _soc_change_run(kind, p):
+    if kind == "create_channel":
+        acc = next((a for a in _soc_accounts(fresh=True) if a["id"] == p["account"]), None)
+        if not acc:
+            raise ToolError("That Discord account is no longer connected.")
+        made = _discord("POST", "/guilds/" + _discord_guild(acc) + "/channels",
+                        dict({"name": p["name"], "type": 0}, **({"topic": p["topic"]} if p.get("topic") else {})))
+        _SOC_CACHE.pop("pl:" + acc["id"], None)
+        if p.get("use_for_posts") and made.get("id"):
+            d = _soc_defaults(); d[acc["id"]] = {"id": str(made["id"]), "name": p["name"]}
+            _kv_set("social_defaults", json.dumps(d))
+        return "Created #%s on %s." % (p["name"], acc["name"])
+    if kind == "cancel_post":
+        _postiz("DELETE", "/posts/" + p["post"])
+        with closing(get_db()) as con:
+            con.execute("UPDATE social_posts SET status='cancelled', result='Cancelled before it went out.' WHERE postiz_id=? AND status='scheduled'", (p["post"],))
+            con.commit()
+        _SOC_CACHE.pop("cal", None)
+        return "Cancelled. That post will not go out."
+    if kind == "set_destination":
+        d = _soc_defaults(); d[p["account"]] = {"id": p["id"], "name": p["name"]}
+        _kv_set("social_defaults", json.dumps(d))
+        return "Posts to %s now go to %s." % (p["account_name"], p["name"])
+    raise ToolError("Unknown change.")
+
+
+def _soc_changes(where="status='pending'"):
+    with closing(get_db()) as con:
+        rows = con.execute("SELECT id, kind, summary, agent, why, status, result, created_at, decided_at FROM social_changes WHERE %s ORDER BY id DESC LIMIT 60" % where).fetchall()
+    return [dict(zip(("id", "kind", "summary", "agent", "why", "status", "result", "created_at", "decided_at"), r)) for r in rows]
+
+
+@app.post("/social/changes/{rid}/{what}")
+def social_change_decide(rid: int, what: str, _auth=Depends(require_auth)):
+    if what not in ("approve", "decline"):
+        raise HTTPException(status_code=404, detail="Not found.")
+    now = _now().isoformat()
+    with closing(get_db()) as con:
+        row = con.execute("SELECT kind, payload FROM social_changes WHERE id=? AND status='pending'", (rid,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=409, detail="That was already decided.")
+        if what == "decline":
+            con.execute("UPDATE social_changes SET status='declined', result='Declined.', decided_at=? WHERE id=?", (now, rid)); con.commit()
+            return _social_view("Declined. Nothing was changed.")
+        if not con.execute("UPDATE social_changes SET status='doing', decided_at=? WHERE id=? AND status='pending'", (now, rid)).rowcount:
+            raise HTTPException(status_code=409, detail="That was already decided.")
+        con.commit()
+    try:
+        result = _soc_change_run(row[0], json.loads(row[1]))
+    except ToolError as e:
+        with closing(get_db()) as con:      # stays waiting, with the reason, so it can be fixed and approved again
+            con.execute("UPDATE social_changes SET status='pending', result=? WHERE id=?", (str(e)[:400], rid)); con.commit()
+        raise HTTPException(status_code=400, detail=str(e))
+    with closing(get_db()) as con:
+        con.execute("UPDATE social_changes SET status='done', result=? WHERE id=?", (result[:400], rid)); con.commit()
+    return _social_view(result)
+
+
+def t_propose_social_change(a):
+    """Ask the owner to approve a change to the social accounts. Nothing happens until they do."""
+    kind = str(a.get("kind") or "")
+    payload, summary = _soc_change_clean(kind, a)
+    with closing(get_db()) as con:
+        if con.execute("SELECT count(*) FROM social_changes WHERE status='pending'").fetchone()[0] >= 20:
+            raise ToolError("20 changes are already waiting for the owner. Wait for those to be decided.")
+        if con.execute("SELECT 1 FROM social_changes WHERE status='pending' AND summary=?", (summary,)).fetchone():
+            return json.dumps({"ok": True, "status": "already waiting for the owner's approval on the Social page"})
+        rid = con.execute("INSERT INTO social_changes(kind, payload, summary, agent, why, status, created_at) VALUES(?,?,?,?,?,?,?)",
+                          (kind, json.dumps(payload), summary, _clip(_app_caller(a) or "Agent", 60), _clip(str(a.get("why") or ""), 400),
+                           "pending", _now().isoformat())).lastrowid
+        con.commit()
+    return json.dumps({"ok": True, "change": rid, "status": "waiting for the owner's approval on the Social page",
+                       "note": "Carry on with other work. If a post depends on this, draft it after the owner approves; do not ask about it in a task as well."})
+
+
+def t_social_calendar(a):
+    """Posts that are scheduled and posts that went out."""
+    cal = _soc_calendar()
+    keep = lambda c: {"id": c["id"], "when": c["at"], "account": c["account"], "platform": c["platform"], "text": _clip(c["text"], 280), "link": c["url"]}
+    return json.dumps({"scheduled": [keep(c) for c in cal if c["state"] == "scheduled"][:60],
+                       "went_out_last_14_days": [keep(c) for c in cal if c["state"] == "sent"][-40:],
+                       "failed": [keep(c) for c in cal if c["state"] == "error"][-10:],
+                       "waiting_for_owner": [{"draft": d["id"], "text": _clip(d["text"], 200), "problem": d["result"] or ""} for d in _soc_drafts("status='pending'")][:40]})
+
+
+def t_social_results(a):
+    """How an account is doing: the numbers its platform reports."""
+    acc = _soc_account(a.get("account"))
+    days = 7 if str(a.get("days") or "30") == "7" else 30
+    rows = _postiz("GET", "/analytics/" + acc["id"], params={"date": str(days)})
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if isinstance(r, dict):
+            nums = [n for n in (_num(x.get("total"), -1e15) for x in (r.get("data") or []) if isinstance(x, dict)) if n is not None]
+            out.append({"metric": _rclip(r.get("label"), 60), "total": sum(nums) if nums else None, "change_percent": _num(r.get("percentageChange"), -1e9)})
+    return json.dumps({"account": acc["name"], "platform": acc["platform"], "days": days, "metrics": out[:12],
+                       "note": "" if out else "The platform has not reported results yet."})
+
+
 def _social_view(message=None):
     state = _soc_json(_SOC_STATE) or {}
     up = _soc_up()
     out = {"running": up, "state": state.get("state") or ("running" if up else "unknown"), "state_note": state.get("note") or "",
            "public_url": _soc_public(), "linked": False, "org": "", "accounts": [],
            "platforms": [], "drafts": _soc_drafts("status='pending'"), "recent": _soc_drafts("status!='pending'")[:30],
+           "changes": _soc_changes(), "changes_done": _soc_changes("status IN ('done','declined')")[:10],
            "applying": os.path.exists(_SOC_REQ), "apply": _soc_json(_SOC_RES), "error": "", "calendar": [], "agent": _soc_agent()}
     saved = set(json.loads(_kv_get("social_platforms") or "[]"))
     for p in SOCIAL_PLATFORMS:
@@ -8287,9 +8512,18 @@ def t_social_accounts(a):
     accs = _soc_accounts()
     if not accs:
         return json.dumps({"accounts": [], "note": "No social account is connected yet. The owner connects them on the Social page."})
-    return json.dumps({"accounts": [{"id": x["id"], "name": x["name"], "platform": x["platform"], "handle": x["handle"],
-                                     "needs_reconnecting": x["disabled"]} for x in accs],
-                       "waiting_for_owner": len(_soc_drafts("status='pending'"))})
+    dflt, out = _soc_defaults(), []
+    for x in accs:
+        row = {"id": x["id"], "name": x["name"], "platform": x["platform"], "handle": x["handle"], "needs_reconnecting": x["disabled"]}
+        if x["platform"] in _SOC_PICK and not x["disabled"]:
+            word = _SOC_PICK[x["platform"]][2]
+            try:
+                row[word + "s"] = [p["name"] for p in _soc_places(x["id"], x["platform"])][:60]
+            except ToolError:
+                row[word + "s"] = []
+            row["posts_go_to"] = (dflt.get(x["id"]) or {}).get("name") or ("not chosen: name a %s in draft_social_post, or propose set_destination" % word)
+        out.append(row)
+    return json.dumps({"accounts": out, "waiting_for_owner": len(_soc_drafts("status='pending'")) + len(_soc_changes())})
 
 
 def t_draft_social_post(a):
@@ -8301,7 +8535,8 @@ def t_draft_social_post(a):
     if isinstance(accounts, str):
         accounts = [x for x in re.split(r"\s*,\s*", accounts) if x]
     rid = _soc_new(a.get("text"), accounts or [], str(a.get("when") or ""), str(a.get("image_url") or "").strip(),
-                   _app_caller(a), str(a.get("why") or ""))
+                   _app_caller(a), str(a.get("why") or ""),
+                   {"channel": a.get("channel"), "title": a.get("title"), "subreddit": a.get("subreddit")})
     return json.dumps({"ok": True, "draft": rid, "status": "waiting for the owner's approval on the Social page",
                        "note": "Do not ask the owner about it in a task as well; the Social page shows it."})
 
@@ -12882,7 +13117,28 @@ MCP_TOOLS = {
                  "when": {"type": "string", "description": "When to publish, as a full time with its offset. Leave out to publish when approved."},
                  "image_url": {"type": "string", "description": "Optional public https link to one picture"},
                  "why": {"type": "string", "description": "One line for the owner: what this post is for"},
+                 "channel": {"type": "string", "description": "Discord or Slack channel, or Pinterest board, for this one post (a name from social_accounts). Leave out to use the account's usual one."},
+                 "subreddit": {"type": "string", "description": "Reddit only, required there: the subreddit name without r/"},
+                 "title": {"type": "string", "description": "Title, where the platform has one (Reddit, YouTube, Pinterest). Defaults to the first line."},
                  "agent_id": {"type": "string"}}, ("text", "accounts"))),
+    "social_calendar": (t_social_calendar, "all",
+        "The social posting calendar: posts scheduled to go out (with ids), posts that went out in the last 14 days with their links, "
+        "failed posts, and drafts still waiting for the owner. Call it before planning new posts so nothing is duplicated.",
+        _schema({"agent_id": {"type": "string"}}, ())),
+    "social_results": (t_social_results, "all",
+        "How one social account is doing: followers, impressions and the other numbers its platform reports, for 7 or 30 days.",
+        _schema({"account": {"type": "string", "description": "Account name, platform or id from social_accounts"},
+                 "days": {"type": "string", "enum": ["7", "30"]}, "agent_id": {"type": "string"}}, ("account",))),
+    "propose_social_change": (t_propose_social_change, "all",
+        "Ask the owner to approve a change to the social accounts; it appears as a card on the Social page and nothing happens until "
+        "they approve. create_channel: a new Discord text channel (account, name, optional topic, use_for_posts). cancel_post: stop a "
+        "scheduled post (post = its id from social_calendar). set_destination: which channel or board an account's posts go to "
+        "(account, name). To change a scheduled post, propose cancel_post and draft the new version.",
+        _schema({"kind": {"type": "string", "enum": list(_SOC_CHANGE_KINDS)},
+                 "account": {"type": "string"}, "name": {"type": "string", "description": "Channel or board name"},
+                 "topic": {"type": "string"}, "use_for_posts": {"type": "boolean"}, "post": {"type": "string"},
+                 "why": {"type": "string", "description": "One line for the owner: why this change"},
+                 "agent_id": {"type": "string"}}, ("kind", "why"))),
     "my_devices": (t_my_devices, "all",
         "The owner's devices (the My devices page), without calling any device. monitoring: what Checkmk is "
         "alerting on right now, per host, with each check's own output. computers: servers and PCs that "
@@ -13108,7 +13364,8 @@ async def mcp_agent(request: Request):
 _REMOTE_TOOL_NAMES = ("list_agents", "complete_task", "need_owner_input", "split_task", "hand_off_task", "post_idea",
                       "get_business_plan", "update_business_plan", "save_file", "read_task", "wait_for_tasks",
                       "list_projects", "get_project", "read_project_file", "search_project", "create_project",
-                      "save_project_note", "connected_apps", "app_action", "app_get", "propose_action", "my_devices", "social_accounts", "draft_social_post")
+                      "save_project_note", "connected_apps", "app_action", "app_get", "propose_action", "my_devices", "social_accounts", "draft_social_post",
+                      "social_calendar", "social_results", "propose_social_change")
 _REMOTE_HELP = ("Task tools for an agent working an assigned task: split_task when the job will not fit in "
                 "one run, complete_task when it is finished, hand_off_task to pass it to a colleague, "
                 "need_owner_input when only the owner can decide, list_agents for colleagues' names. You "
