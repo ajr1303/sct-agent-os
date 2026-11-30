@@ -121,6 +121,8 @@ services:
       # Social posting (Postiz). The page shows "not running" when the social profile is off.
       POSTIZ_INTERNAL_URL: "http://postiz:5000/api"
       POSTIZ_PUBLIC_URL: "${POSTIZ_PUBLIC_URL:-}"
+      # The Discord bot, so an approved "create a channel" can be carried out.
+      SOCIAL_DISCORD_BOT_TOKEN: "${SOCIAL_DISCORD_BOT_TOKEN_ID:-}"
       # Orchestration bridge target. Bundled Paperclip by default; for the
       # connect-to-existing path, override PAPERCLIP_URL (+ PAPERCLIP_API_KEY,
       # PAPERCLIP_COMPANY_ID) in .env. The bridge is read-only (GET) by design.

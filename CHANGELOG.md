@@ -2,6 +2,14 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.82.0] — 2026-11-30
+
+The social agent can manage the accounts, with every change approved by the owner
+- New for agents: `social_calendar` (what is scheduled, what went out, what failed), `social_results` (an account's numbers) and `propose_social_change`. `social_accounts` now lists each Discord or Slack account's channels and where its posts go.
+- `propose_social_change` puts a card on the Social page; nothing happens until the owner approves it. It covers: create a Discord channel, cancel a scheduled post, and change which channel or board an account posts to.
+- A draft can name the channel or board for that one post, and Reddit drafts carry a subreddit and title. The approval card shows where each post is going.
+- Creating a Discord channel uses the bot already saved in Social setup. The bot's role needs "Manage Channels" on the server; without it the card stays and says so.
+
 ## [0.81.1] — 2026-11-30
 
 - Social: posting to Discord, Slack or Pinterest failed with "settings.channel should not be null" because those platforms need a channel or board with every post. Each such account now has "Posts go to" under Accounts; if the account has only one channel it is used without asking. A post approved before a choice is made stays in drafts with a plain instruction.

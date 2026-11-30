@@ -1519,6 +1519,13 @@ beside the agent's avatar (`POST /social/ask`) files a task for the agent whose 
 mentions social, marketing or content, else the lead. Postiz's own screens are needed only once,
 to create its login and API key.
 
+Agent-requested changes (0.82): `propose_social_change` writes a row in `social_changes`; the owner
+approves or declines on the Social page (`POST /social/changes/{id}/approve|decline`). Kinds:
+`create_channel` (Discord REST with the bot token, passed to connectors as
+`SOCIAL_DISCORD_BOT_TOKEN` from `SOCIAL_DISCORD_BOT_TOKEN_ID`; the server is matched to the
+account by name), `cancel_post`, `set_destination`. Per-post channel, subreddit and title are
+kept in `social_posts.extra`.
+
 Self-healing for oversized tasks: on a run that ends at the step limit the watch nudges, then
 tells the agent to split and do nothing else, then reassigns the task to the lead to split
 (`stuck_watch` kind `autosplit`, once per task). Unnamed failures are counted in kv
