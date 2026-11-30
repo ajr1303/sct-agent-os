@@ -2,6 +2,24 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.80.1] — 2026-11-30
+
+### Fixed
+- **"Its AI provider key was rejected" was shown for an agent whose key was
+  fine.** When a run stops at the assistant's step limit, the board stores the
+  agent's own closing note as the run's error. That note is prose about the
+  work ("the controller refused my login", "got a 403"), and the diagnosis
+  read those words as the reason the run failed. The agent's own prose is no
+  longer read for causes, and a step-limit run is recognised for what it is:
+  "it ran out of steps before finishing, because the job is too big for one
+  run", with the task told to do the next piece and split the rest.
+- **An agent that keeps hitting the step limit is no longer treated as down.**
+  Those runs prove its AI is answering, so its other tasks keep being
+  restarted instead of being held behind a "not working" card.
+- **Agent OS's own per-task run limit (the 402 fast-stop) was reported as "AI
+  plan or credit has run out".** It is now reported as too many runs on one
+  task, and does not count toward an agent being down.
+
 ## [0.80.0] — 2026-11-30
 
 ### Fixed

@@ -3214,26 +3214,57 @@ _ERR_CAUSES = (
                 r"context (length|window)|too (long|large)",
      "it ran out of time on a job that was too big", "", False),
 )
+# A run that stops at the assistant's step limit ends "failed" with the agent's own closing
+# note as its error. That note is prose about the work ("the controller refused my login",
+# "got a 403 from the site"), so it must never be read as the reason the RUN failed.
+_STEPS_RX = re.compile(r"iteration (ceiling|limit|budget|cap)|tool(-| )?(call |iteration )?ceiling|hit (the|my) (tool |step |iteration )?(ceiling|limit|cap)|"
+                       r"max(imum)?[ _-]?(iterations|turns|steps)|out of (tool )?(iterations|steps|turns)|step (limit|budget|ceiling)", re.I)
+_PROSE_RX = re.compile(r"\n\s*\n|\*\*|^#{1,3} |\bI('ve|'m| have| hit| was| could| can|'ll| did| am)\b", re.M)
+_STEPS_CAUSE = ("steps", "it ran out of steps before finishing, because the job is too big for one run")
+
+
+def _machine_err(text):
+    """The part of a run's error that a machine wrote. Empty when it is the agent's own prose."""
+    t = str(text or "").strip()
+    return "" if _PROSE_RX.search(t) else t[:400]
+
+
+def _ran_out_of_steps(text):
+    return bool(_STEPS_RX.search(str(text or "")[:1500]))
+
+
 _ERR_FIX_REPEAT = {"limit": "Its AI plan may be used up: check Usage, or move it to another provider under Agents > Change model.",
                    "connect": "Check that its machine is on and its gateway is running, then press Retry now.",
                    "timeout": "The task is probably too big for one run: open it in Tasks and split it, or cancel it.",
+                   "loop": "Something keeps waking it on the same task: open that task in Tasks and cancel or reassign it.",
+                   "steps": "The task is too big for one run: open it in Tasks and split it into smaller tasks, or cancel it.",
                    "unknown": "Open the agent on the Agents page to see the failed run, or pause it."}
 
 
 def _err_diagnose(agent, cid):
     """Why an agent is in error, in plain words, from its error reason and last failed run."""
-    text, issue_id = str(agent.get("errorReason") or ""), None
+    said, issue_id = str(agent.get("errorReason") or ""), None
+    text = _machine_err(said)
     try:
         runs = _list(_pc_get("/api/companies/%s/heartbeat-runs?agentId=%s&limit=5&summary=true" % (cid, _safe_id(str(agent.get("id"))))), "runs")
         run = next((r for r in runs if isinstance(r, dict) and str(r.get("status")) in ("failed", "timed_out")), None)
         if run:
-            text += " " + str(run.get("error") or "") + " " + str(run.get("errorCode") or "")
+            said += " " + str(run.get("error") or "")
+            text += " " + _machine_err(run.get("error")) + " " + str(run.get("errorCode") or "")
             if str(run.get("status")) == "timed_out":
                 text += " timed out"
             issue_id = run.get("issueId")
     except Exception:
         pass
+    if _ran_out_of_steps(said):
+        return {"id": "steps", "plain": _STEPS_CAUSE[1], "fix": "", "owner": False,
+                "detail": "The run stopped at the limit on how many steps one run may take.", "issue_id": issue_id}
     low = text.lower()
+    if re.search(r"hermes gateway http 402\b", low):
+        # Agent OS's own fast-stop answers 402 when one task has used its runs for the hour.
+        # It is not the AI provider asking for payment.
+        return {"id": "loop", "plain": "Agent OS stopped it after too many runs on one task in a short time", "fix": "",
+                "owner": False, "detail": "The per-task run limit was reached.", "issue_id": issue_id}
     for cause, rx, plain, fix, owner in _ERR_CAUSES:
         if re.search(rx, low):
             return {"id": cause, "plain": plain, "fix": fix, "owner": owner, "detail": _clip(_scrub_secrets(text), 220), "issue_id": issue_id}
@@ -3291,6 +3322,8 @@ def _down_streaks(runs, now):
         err = str(r.get("error") or "")
         if st != "succeeded" and ("reassign" in err.lower() or "reassign" in str(r.get("errorCode") or "").lower()):
             continue             # stopped because the task moved to someone else: says nothing about the agent
+        if st != "succeeded" and "hermes gateway http 402" in err.lower():
+            continue             # Agent OS's own per-task run limit stopped it: about that task, not the agent
         end = _ts(r.get("finishedAt")) or _ts(r.get("createdAt"))
         if end:
             per.setdefault(str(r["agentId"]), []).append((end, st, r))
@@ -3299,13 +3332,15 @@ def _down_streaks(runs, now):
         rows.sort(key=lambda x: x[0], reverse=True)
         streak, issues, errs, windows, last_ok = 0, set(), [], [], None
         for end, st, r in rows:
-            if st == "succeeded":
+            if st == "succeeded" or _ran_out_of_steps(r.get("error")):
+                # Running out of steps is a run that worked until it was cut off: the agent's
+                # AI is answering, so it is not "down". The task being too big is handled per task.
                 last_ok = end
                 break
             streak += 1
             issues.add(str(r.get("issueId") or ""))
             if len(errs) < 8:
-                errs.append("%s %s %s" % (st.replace("_", " "), r.get("error") or "", r.get("errorCode") or ""))
+                errs.append("%s %s %s" % (st.replace("_", " "), _machine_err(r.get("error")), r.get("errorCode") or ""))
             if len(windows) < 6:
                 start = _ts(r.get("startedAt")) or end
                 windows.append((start.timestamp(), end.timestamp()))
@@ -3685,10 +3720,10 @@ def stuck_watch_run(dry_run=False):
                 except Exception as e:
                     _watch_log(con, "could not clear", name, str(getattr(e, "detail", e))[:120])
                     continue
-                if d["id"] == "timeout" and d["issue_id"]:
+                if d["id"] in ("timeout", "steps") and d["issue_id"]:
                     try:
                         _pc_send("POST", "/api/issues/" + _safe_id(str(d["issue_id"])) + "/comments",
-                                 {"body": "Automatic check: your last run on this task ran out of time. Do not start over. Do the "
+                                 {"body": "Automatic check: your last run on this task ran out of time or steps. Do not start over. Do the "
                                           "next small piece, post it, then call split_task to file the rest as smaller tasks."},
                                  what="comment")
                     except Exception:
