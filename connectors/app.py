@@ -3272,6 +3272,74 @@ def _err_diagnose(agent, cid):
             "detail": _clip(_scrub_secrets(text), 220), "issue_id": issue_id}
 
 
+def _unknown_shape(text):
+    """An error with its numbers, ids and addresses taken out, so the same fault counts as one."""
+    t = re.sub(r"https?://\S+", "<link>", str(text or "").lower())
+    t = re.sub(r"\b[0-9a-f]{8}-[0-9a-f-]{20,}\b|\b[a-z0-9_-]{24,}\b", "<id>", t)
+    t = re.sub(r"\d+", "#", t)
+    return re.sub(r"\s+", " ", t).strip()[:160]
+
+
+def _unknown_note(con, detail):
+    """Keep count of failures Agent OS could not name, for the diagnostics report."""
+    shape = _unknown_shape(detail)
+    if not shape:
+        return
+    try:
+        row = con.execute("SELECT v FROM kv WHERE k='unknown_errors'").fetchone()
+        seen = json.loads(row[0]) if row and row[0] else {}
+        e = seen.get(shape) or {"n": 0, "first": _now().isoformat()}
+        e["n"] += 1; e["last"] = _now().isoformat()
+        seen[shape] = e
+        seen = dict(sorted(seen.items(), key=lambda kv: kv[1]["last"], reverse=True)[:40])
+        con.execute("INSERT INTO kv(k, v) VALUES('unknown_errors', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", (json.dumps(seen),))
+    except Exception:
+        pass
+
+
+_DIAG_RX = [(re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "<address>"), (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "<email>"),
+            (re.compile(r"https?://[^\s\"']+"), "<link>"),
+            (re.compile(r"\b(?:sk|pk|rk|ghp|gho|xox[abp]|pcp|key|tok)[-_][A-Za-z0-9_-]{8,}|\b[A-Za-z0-9_-]{32,}\b|\beyJ[A-Za-z0-9._-]{20,}"), "<secret>")]
+
+
+def _diag_clean(text):
+    t = _scrub_secrets(str(text or ""))
+    for rx, rep in _DIAG_RX:
+        t = rx.sub(rep, t)
+    return t
+
+
+@app.get("/diagnostics/report")
+def diagnostics_report(_auth=Depends(require_auth)):
+    """A plain-text report the owner can send to support: what failed and what Agent OS did about
+    it. Keys, addresses, links and email addresses are taken out; no task or message text is included."""
+    lines = ["Agent OS diagnostics report", "Made: " + _now().strftime("%Y-%m-%d %H:%M UTC"), "Version: " + (_tpl_version() or "unknown"), ""]
+    lines.append("Agents that need attention")
+    health = _agent_health()
+    for n, (aid, r) in enumerate(sorted(health.items(), key=lambda kv: str(kv[1].get("at")), reverse=True), 1):
+        lines.append("  Agent %d: cause=%s state=%s tries=%s | %s | %s" % (n, r.get("cause"), r.get("state"), r.get("attempts"), r.get("why"), _diag_clean(r.get("detail"))))
+    if not health:
+        lines.append("  None.")
+    lines += ["", "Failures Agent OS could not name (most recent first)"]
+    try:
+        seen = json.loads(_kv_get("unknown_errors") or "{}")
+    except Exception:
+        seen = {}
+    for shape, e in list(seen.items())[:40]:
+        lines.append("  %dx, last %s: %s" % (e.get("n", 0), str(e.get("last"))[:16], _diag_clean(shape)))
+    if not seen:
+        lines.append("  None.")
+    lines += ["", "What the automatic checks did (latest 60)"]
+    with closing(get_db()) as con:
+        rows = con.execute("SELECT at, action, detail FROM stuck_watch_log ORDER BY id DESC LIMIT 60").fetchall()
+    for at, action, detail in rows:
+        lines.append("  %s  %s  %s" % (str(at)[:16], action, _diag_clean(detail)))
+    if not rows:
+        lines.append("  Nothing yet.")
+    return Response(content="\n".join(lines) + "\n", media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="agent-os-diagnostics.txt"', "Cache-Control": "no-store"})
+
+
 def _agent_health():
     try:
         d = json.loads(_kv_get("agent_health") or "{}")
@@ -3691,6 +3759,32 @@ def stuck_watch_run(dry_run=False):
                 rec = {"name": name, "cause": d["id"], "why": d["plain"], "detail": d["detail"], "at": now.isoformat(),
                        "attempts": st["attempts"], "fix": d["fix"] or _ERR_FIX_REPEAT.get(d["id"], _ERR_FIX_REPEAT["unknown"])}
                 health[aid] = rec
+                if d["id"] == "unknown" and not dry_run:
+                    _unknown_note(con, d["detail"])
+                # Too big for one run, twice nudged, still not split: the lead splits it instead of
+                # the owner being asked. Once per task; if that fails too, the owner hears about it.
+                if (d["id"] == "steps" and d["issue_id"] and st["attempts"] >= 2 and not st["escalated"]
+                        and not state("autosplit", str(d["issue_id"]))["attempts"]):
+                    lead = _lead_agent(list(by_id.values()))
+                    if lead and str(lead.get("id")) != aid and str(lead.get("id")) in usable:
+                        rec["state"] = "retrying"; rec["fix"] = "%s has been asked to split the task into smaller ones." % (lead.get("name") or "The lead")
+                        out["recovered"].append({"agent": name, "why": "the task was too big for one run, so %s is splitting it" % (lead.get("name") or "the lead")})
+                        if dry_run:
+                            continue
+                        bump("autosplit", str(d["issue_id"]))
+                        try:
+                            _pc_send("PATCH", "/api/issues/" + _safe_id(str(d["issue_id"])),
+                                     {"assigneeAgentId": str(lead.get("id")), "status": "todo",
+                                      "comment": "Automatic check: %s ran out of steps on this task three times, so it is too big for one run. "
+                                                 "Your only job here: read the task and what was already done, then call split_task with 2 to "
+                                                 "%d parts that each fit in one run. Give the parts back to %s by putting that name in each "
+                                                 "part's agent field unless another agent suits a part better. Do not do the work yourself."
+                                                 % (name, SPLIT_MAX, name)}, what="hand the task to the lead")
+                            _pc_send("POST", "/api/agents/" + _safe_id(aid) + "/clear-error", {}, what="clear the agent's error")
+                            _watch_log(con, "asked lead to split", name, "task too big for one run")
+                        except Exception as e:
+                            _watch_log(con, "could not hand to lead", name, str(getattr(e, "detail", e))[:120])
+                        continue
                 if d["owner"] or st["attempts"] >= ERR_MAX_CLEARS:
                     rec["state"] = "needs_owner"
                     if not st["escalated"]:
@@ -3723,7 +3817,10 @@ def stuck_watch_run(dry_run=False):
                 if d["id"] in ("timeout", "steps") and d["issue_id"]:
                     try:
                         _pc_send("POST", "/api/issues/" + _safe_id(str(d["issue_id"])) + "/comments",
-                                 {"body": "Automatic check: your last run on this task ran out of time or steps. Do not start over. Do the "
+                                 {"body": ("Automatic check: this task has now run out of time or steps twice. This run has one job only: "
+                                           "call split_task now, with 2 to %d parts that each fit in one run and say exactly what they cover. "
+                                           "Do no other work first." % SPLIT_MAX) if st["attempts"] >= 1 else
+                                          "Automatic check: your last run on this task ran out of time or steps. Do not start over. Do the "
                                           "next small piece, post it, then call split_task to file the rest as smaller tasks."},
                                  what="comment")
                     except Exception:
@@ -7597,6 +7694,7 @@ class SocialDraft(BaseModel):
     accounts: list
     when: str = ""
     image_url: str = ""
+    image: dict | None = None      # {"id", "path"} from /social/upload
 
 
 class SocialDecide(BaseModel):
@@ -7700,6 +7798,8 @@ def _soc_drafts(where="1=1", args=()):
         d = dict(zip(_SOC_COLS, r))
         d["accounts"] = json.loads(d["accounts"] or "[]")
         d["run_at_words"] = _when_words(d["run_at"]) if d["run_at"] else ""
+        img = d["image_url"] or ""
+        d["image_view"] = img.split("|", 1)[1] if img.startswith("postiz:") and "|" in img else img
         out.append(d)
     return out
 
@@ -7727,7 +7827,7 @@ def _soc_new(text, account_ids, when, image_url, agent, why):
     ids = list(dict.fromkeys(ids))
     if not ids:
         raise ToolError("Choose at least one connected account.")
-    if image_url and not re.match(r"^https://[^\s\"'<>]{4,500}$", image_url):
+    if image_url and not re.match(r"^(https://[^\s\"'<>]{4,500}|postiz:[A-Za-z0-9_-]{1,80}\|https?://[^\s\"'<>|]{4,500})$", image_url):
         raise ToolError("image_url must be a public https link to the picture.")
     run_at = _when(when)
     picked = [{"id": i, "name": accs[i]["name"], "platform": accs[i]["platform"]} for i in ids]
@@ -7743,7 +7843,11 @@ def _soc_publish(rid):
     """Send an approved draft to Postiz. Returns the row's new (status, result)."""
     d = _soc_drafts("id=?", (rid,))[0]
     image = []
-    if d["image_url"]:
+    d["image_url"] = d["image_url"] or ""
+    if d["image_url"].startswith("postiz:"):          # already in the posting service's library
+        mid, mpath = d["image_url"][7:].split("|", 1)
+        image = [{"id": mid, "path": mpath}]
+    elif d["image_url"]:
         up = _postiz("POST", "/upload-from-url", {"url": d["image_url"]}, timeout=60)
         if not up.get("path"):
             raise ToolError("The picture could not be fetched from its link.")
@@ -7763,13 +7867,166 @@ def _soc_publish(rid):
             ("Scheduled for " + _when_words(d["run_at"])) if later else "Sent to publish.", pid)
 
 
+# ---- Social, part 2: the calendar, results, pictures and channel removal, so the owner never
+# has to open the posting service's own screens for day-to-day work.
+class SocialAsk(BaseModel):
+    text: str
+
+
+def _soc_text(html):
+    t = re.sub(r"<br\s*/?>|</p>|</div>", "\n", str(html or ""), flags=re.I)
+    t = re.sub(r"<[^>]{1,200}>", "", t)
+    for a, b in (("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&nbsp;", " "), ("&#39;", "'"), ("&quot;", '"')):
+        t = t.replace(a, b)
+    return re.sub(r"\n{3,}", "\n\n", t).strip()
+
+
+def _soc_calendar(fresh=False):
+    """What is scheduled and what went out: the last 14 days and the next 60, from Postiz."""
+    hit = _SOC_CACHE.get("cal")
+    if hit and not fresh and time.time() - hit[0] < 30:
+        return hit[1]
+    now = _now()
+    fmt = lambda t: t.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    res = _postiz("GET", "/posts", params={"startDate": fmt(now - datetime.timedelta(days=14)), "endDate": fmt(now + datetime.timedelta(days=60))})
+    out = []
+    for p in (res.get("posts") if isinstance(res, dict) else None) or []:
+        if not isinstance(p, dict):
+            continue
+        acc = p.get("integration") or {}
+        at = _ts(p.get("publishDate"))
+        url = p.get("releaseURL") or ""
+        status = str(p.get("status") or "").lower()
+        done = bool(url) or status in ("published", "success") or bool(at and at < now and status not in ("draft", "error"))
+        out.append({"id": str(p.get("id")), "at": at.isoformat() if at else None, "text": _clip(_soc_text(p.get("content")), 600),
+                    "account": _rclip(acc.get("name"), 80), "account_id": str(acc.get("id") or ""), "platform": str(acc.get("providerIdentifier") or acc.get("identifier") or ""),
+                    "state": "error" if status == "error" else ("sent" if done else "scheduled"),
+                    "url": url if str(url).startswith("https://") else ""})
+    out.sort(key=lambda x: x["at"] or "")
+    _SOC_CACHE["cal"] = (time.time(), out)
+    return out
+
+
+def _soc_agent():
+    """The agent that looks after social media: by title or role, else the lead."""
+    try:
+        cid = _pc_company_id()
+        agents = [a for a in _list(_pc_get("/api/companies/" + str(cid) + "/agents"), "agents")
+                  if isinstance(a, dict) and str(a.get("status")) != "terminated"]
+    except Exception:
+        return None
+    pick = next((a for a in agents if re.search(r"social|marketing|content", "%s %s" % (a.get("title"), a.get("role")), re.I)), None) \
+        or _lead_agent(agents)
+    return {"id": str(pick.get("id")), "name": pick.get("name") or "Agent", "title": pick.get("title") or "", "role": pick.get("role") or "general"} if pick else None
+
+
+@app.post("/social/posts/{pid}/cancel")
+def social_post_cancel(pid: str, back: int = 0, _auth=Depends(require_auth)):
+    """Stop a scheduled post. With back=1 it returns to the drafts, to change the words or the time."""
+    if not re.match(r"^[A-Za-z0-9_-]{1,80}$", pid):
+        raise HTTPException(status_code=400, detail="Unknown post.")
+    try:
+        old = next((c for c in _soc_calendar(fresh=True) if c["id"] == pid), None) if back else None
+        if back and (not old or old["state"] != "scheduled"):
+            raise ToolError("That post is no longer waiting to go out, so it cannot be changed.")
+        _postiz("DELETE", "/posts/" + pid)
+        if old:
+            with closing(get_db()) as con:
+                row = con.execute("SELECT image_url FROM social_posts WHERE postiz_id=?", (pid,)).fetchone()
+            _soc_new(old["text"], [old["account_id"]], old["at"] or "", (row[0] if row else "") or "", "You", "Moved back from the calendar to change it.")
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    with closing(get_db()) as con:
+        con.execute("UPDATE social_posts SET status='cancelled', result='Cancelled before it went out.' WHERE postiz_id=? AND status='scheduled'", (pid,))
+        con.commit()
+    _SOC_CACHE.pop("cal", None)
+    return _social_view("It is back in your drafts. Change it, then approve it again." if back else "Cancelled. That post will not go out.")
+
+
+@app.delete("/social/accounts/{aid}")
+def social_account_remove(aid: str, _auth=Depends(require_auth)):
+    if not re.match(r"^[A-Za-z0-9_-]{1,80}$", aid):
+        raise HTTPException(status_code=400, detail="Unknown account.")
+    try:
+        _postiz("DELETE", "/integrations/" + aid)
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    _SOC_CACHE.clear()
+    return _social_view("Account removed from social posting. Nothing changed on the platform itself.")
+
+
+@app.get("/social/results/{aid}")
+def social_results(aid: str, days: int = 30, _auth=Depends(require_auth)):
+    if not re.match(r"^[A-Za-z0-9_-]{1,80}$", aid):
+        raise HTTPException(status_code=400, detail="Unknown account.")
+    try:
+        rows = _postiz("GET", "/analytics/" + aid, params={"date": str(30 if days >= 30 else 7)})
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict):
+            continue
+        pts = [x for x in (r.get("data") or []) if isinstance(x, dict)]
+        nums = [_num(x.get("total"), -1e15) for x in pts]
+        nums = [n for n in nums if n is not None]
+        out.append({"label": _rclip(r.get("label"), 60), "total": sum(nums) if nums else None, "latest": nums[-1] if nums else None,
+                    "change": _num(r.get("percentageChange"), -1e9)})
+    return {"days": 30 if days >= 30 else 7, "metrics": out[:12]}
+
+
+@app.post("/social/upload")
+async def social_upload(request: Request, _auth=Depends(require_auth)):
+    """A picture from the owner's computer, handed to the posting service's own library."""
+    name = re.sub(r"[^A-Za-z0-9._-]", "_", request.headers.get("x-filename", "picture"))[-80:] or "picture"
+    ctype = request.headers.get("content-type", "")
+    if not re.match(r"^(image/(png|jpeg|gif|webp)|video/mp4)$", ctype):
+        raise HTTPException(status_code=400, detail="Attach a PNG, JPG, GIF or WebP picture, or an MP4 video.")
+    raw = await request.body()
+    if not raw or len(raw) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="The file is empty or larger than 25 MB.")
+    key = _soc_key()
+    if not key:
+        raise HTTPException(status_code=400, detail="Link social posting first.")
+    try:
+        with httpx.Client(timeout=120.0) as c:
+            r = c.post(POSTIZ_URL + "/public/v1/upload", headers={"Authorization": key}, files={"file": (name, raw, ctype)})
+        j = r.json() if r.status_code < 400 else {}
+    except Exception:
+        j = {}
+    if not j.get("path"):
+        raise HTTPException(status_code=502, detail="The posting service did not accept that file.")
+    return {"id": str(j.get("id") or ""), "path": str(j["path"]), "name": name}
+
+
+@app.post("/social/ask")
+def social_ask(b: SocialAsk, _auth=Depends(require_auth)):
+    """The owner tells the social agent what they want; it becomes a task for that agent."""
+    text = b.text.strip()
+    if len(text) < 4 or len(text) > 2000:
+        raise HTTPException(status_code=400, detail="Say what you would like posted, in a sentence or two.")
+    who = _soc_agent()
+    if not who:
+        raise HTTPException(status_code=400, detail="There is no agent on the team yet to hand this to.")
+    cid = _pc_company_id()
+    body = {"title": _clip("Social posts: " + text.splitlines()[0], 120), "status": "todo", "assigneeAgentId": who["id"], "allowDuplicate": True,
+            "description": "From the owner, on the Social page:\n\n%s\n\nCall social_accounts to see the connected accounts, then write each "
+                           "post with draft_social_post (one call per post, with a one-line why). The owner approves them on the Social "
+                           "page, so do not ask for approval in this task. Finish with complete_task." % text}
+    try:
+        _pc_send("POST", "/api/companies/" + _safe_id(str(cid)) + "/issues", body, what="create the task")
+    except HTTPException as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e.detail))
+    return _social_view("%s has it. The drafts will appear here for you to approve." % who["name"])
+
+
 def _social_view(message=None):
     state = _soc_json(_SOC_STATE) or {}
     up = _soc_up()
     out = {"running": up, "state": state.get("state") or ("running" if up else "unknown"), "state_note": state.get("note") or "",
            "public_url": _soc_public(), "linked": False, "org": "", "accounts": [],
            "platforms": [], "drafts": _soc_drafts("status='pending'"), "recent": _soc_drafts("status!='pending'")[:30],
-           "applying": os.path.exists(_SOC_REQ), "apply": _soc_json(_SOC_RES), "error": ""}
+           "applying": os.path.exists(_SOC_REQ), "apply": _soc_json(_SOC_RES), "error": "", "calendar": [], "agent": _soc_agent()}
     saved = set(json.loads(_kv_get("social_platforms") or "[]"))
     for p in SOCIAL_PLATFORMS:
         out["platforms"].append({"id": p["id"], "label": p["label"], "portal": p["portal"], "note": p["note"],
@@ -7780,6 +8037,7 @@ def _social_view(message=None):
             me = _postiz("GET", "/me", timeout=8)
             out["linked"], out["org"] = True, _clip(((me.get("organization") or {}).get("name")) or "", 80)
             out["accounts"] = _soc_accounts()
+            out["calendar"] = _soc_calendar()
         except ToolError as e:
             out["error"] = str(e)
     if message:
@@ -7875,7 +8133,10 @@ def social_connect(b: SocialConnect, _auth=Depends(require_auth)):
 @app.post("/social/drafts")
 def social_draft_add(b: SocialDraft, _auth=Depends(require_auth)):
     try:
-        _soc_new(b.text, b.accounts, b.when, b.image_url.strip(), "You", "")
+        img = b.image_url.strip()
+        if b.image and b.image.get("path"):
+            img = "postiz:%s|%s" % (re.sub(r"[^A-Za-z0-9_-]", "", str(b.image.get("id") or "x"))[:80] or "x", str(b.image["path"])[:500])
+        _soc_new(b.text, b.accounts, b.when, img, "You", "")
     except ToolError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return _social_view("Draft added. Approve it when you are ready.")

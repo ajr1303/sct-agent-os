@@ -1512,6 +1512,18 @@ public API at `POSTIZ_INTERNAL_URL` only when the owner approves one: `/integrat
 the platforms redirect the owner's browser back to it. Postiz's volumes are not part of the
 Agent OS backup yet.
 
+From 0.81 the Social page also shows the calendar (`GET /posts`, last 14 days and next 60), results
+per account (`GET /analytics/:id`), takes picture uploads (`POST /social/upload`, 25 MB, passed to
+Postiz's `/upload`), removes accounts, and cancels or returns scheduled posts to drafts. The box
+beside the agent's avatar (`POST /social/ask`) files a task for the agent whose title or role
+mentions social, marketing or content, else the lead. Postiz's own screens are needed only once,
+to create its login and API key.
+
+Self-healing for oversized tasks: on a run that ends at the step limit the watch nudges, then
+tells the agent to split and do nothing else, then reassigns the task to the lead to split
+(`stuck_watch` kind `autosplit`, once per task). Unnamed failures are counted in kv
+`unknown_errors`; `GET /diagnostics/report` is the scrubbed text report linked from Help.
+
 ## Live
 
 The **Live** tab (`plugins/suburban-live`) polls `/api/connectors/live` every 8 seconds.

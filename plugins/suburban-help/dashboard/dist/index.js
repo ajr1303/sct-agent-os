@@ -58,6 +58,8 @@
                 sup ? h("div", null, (B.operator ? B.operator + " looks after this system. " : "") + "Contact: ",
                         isMail ? h("a", { className: "sh-link", href: "mailto:" + sup }, sup) : isUrl ? h("a", { className: "sh-link", href: sup, target: "_blank", rel: "noopener noreferrer" }, sup) : h("b", null, sup))
                     : h("div", null, "Whoever set up this system for you is the best person to ask."),
+                h("div", null, "If something keeps failing, download a report to send with your question. Keys, addresses and email addresses are removed, and it contains no task or message text. ",
+                  h("a", { className: "sh-link", href: "/api/connectors/diagnostics/report", download: "agent-os-diagnostics.txt" }, "Download the diagnostics report")),
                 h("div", { className: "sh-ver" }, "Agent OS" + (B.version ? " version " + B.version : "")))),
             h("div", { className: "sh-panel" },
               h("div", { className: "sh-panel-h" }, "What each page is for"),

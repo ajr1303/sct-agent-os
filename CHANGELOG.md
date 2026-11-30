@@ -2,6 +2,20 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.81.0] — 2026-11-30
+
+Social page: everything in one place
+- The calendar is now on the Social page: four weeks at a glance, what is coming up and what went out, with Change (back to drafts) and Cancel on scheduled posts and a link to each published post.
+- Results per account (followers, impressions and whatever else the platform reports) for 7 or 30 days.
+- Add a picture or video from your computer when writing a post. Reconnect or remove an account from the page.
+- Your social media agent is on the page: an animated avatar that says what is waiting, with a box to tell it what to post. That becomes a task for the agent, and its drafts come back as approval cards (For, Goes out, Why; Approve, Edit first, Decline).
+- "Open the posting calendar" is gone from the page. The posting service is opened once, during setup, to create its login and API key.
+
+Self-healing
+- A task that runs out of steps is nudged once, then told to split and do nothing else, then handed to the lead agent to split. The owner is only asked if that fails too.
+- Failures Agent OS cannot name are counted by pattern.
+- Help has "Download the diagnostics report": what failed and what the automatic checks did, with keys, addresses, links and email addresses removed.
+
 ## [0.80.1] — 2026-11-30
 
 ### Fixed

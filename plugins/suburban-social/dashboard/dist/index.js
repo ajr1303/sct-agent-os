@@ -35,7 +35,85 @@
     var PLAT = { facebook: "Facebook", instagram: "Instagram", "instagram-standalone": "Instagram", x: "X", linkedin: "LinkedIn", "linkedin-page": "LinkedIn page",
       reddit: "Reddit", discord: "Discord", youtube: "YouTube", tiktok: "TikTok", threads: "Threads", pinterest: "Pinterest", bluesky: "Bluesky", mastodon: "Mastodon" };
     function plat(id) { return PLAT[id] || id; }
-    var STATUS = { scheduled: "Scheduled", sent: "Sent", declined: "Declined", sending: "Sending" };
+    var STATUS = { scheduled: "Scheduled", sent: "Sent", declined: "Declined", sending: "Sending", cancelled: "Cancelled" };
+
+    var DROIDS = {
+      commander: "<ellipse cx=\"32\" cy=\"61\" rx=\"13\" ry=\"2\" fill=\"@C@\" opacity=\".25\"/><rect x=\"30\" y=\"2\" width=\"4\" height=\"10\" rx=\"2\" fill=\"@C@\"/><rect x=\"23.5\" y=\"5\" width=\"3\" height=\"7\" rx=\"1.5\" fill=\"@C@\" opacity=\".7\"/><rect x=\"37.5\" y=\"5\" width=\"3\" height=\"7\" rx=\"1.5\" fill=\"@C@\" opacity=\".7\"/><rect x=\"6\" y=\"32\" width=\"8\" height=\"15\" rx=\"4\" fill=\"@C@\" opacity=\".55\"/><rect x=\"50\" y=\"32\" width=\"8\" height=\"15\" rx=\"4\" fill=\"@C@\" opacity=\".55\"/><rect x=\"13\" y=\"10\" width=\"38\" height=\"46\" rx=\"19\" fill=\"@C@\"/><path d=\"M13 29a19 19 0 0 1 38 0v1H13z\" fill=\"#FFFFFF\" opacity=\".26\"/><rect x=\"16\" y=\"23\" width=\"32\" height=\"13\" rx=\"6.5\" fill=\"@K@\"/><circle cx=\"25\" cy=\"29.5\" r=\"2.8\" fill=\"@C@\"/><circle cx=\"39\" cy=\"29.5\" r=\"2.8\" fill=\"@C@\"/><path d=\"M25 43l7 3 7-3\" fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M25 48l7 3 7-3\" fill=\"none\" stroke=\"@K@\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" opacity=\".55\"/>",
+      vault: "<rect x=\"18\" y=\"56\" width=\"28\" height=\"4\" rx=\"2\" fill=\"@C@\" opacity=\".4\"/><rect x=\"22\" y=\"5\" width=\"20\" height=\"11\" rx=\"5\" fill=\"@C@\" opacity=\".75\"/><circle cx=\"28\" cy=\"10.5\" r=\"1.9\" fill=\"@K@\"/><circle cx=\"36\" cy=\"10.5\" r=\"1.9\" fill=\"@K@\"/><rect x=\"6\" y=\"28\" width=\"6\" height=\"12\" rx=\"3\" fill=\"@C@\" opacity=\".55\"/><rect x=\"52\" y=\"28\" width=\"6\" height=\"12\" rx=\"3\" fill=\"@C@\" opacity=\".55\"/><rect x=\"11\" y=\"15\" width=\"42\" height=\"38\" rx=\"10\" fill=\"@C@\"/><rect x=\"11\" y=\"15\" width=\"42\" height=\"12\" rx=\"10\" fill=\"#FFFFFF\" opacity=\".2\"/><circle cx=\"32\" cy=\"35\" r=\"11\" fill=\"@K@\"/><circle cx=\"32\" cy=\"35\" r=\"7\" fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"1.8\"/><line x1=\"32\" y1=\"35\" x2=\"36.5\" y2=\"30.5\" stroke=\"@C@\" stroke-width=\"2.2\" stroke-linecap=\"round\"/><circle cx=\"32\" cy=\"35\" r=\"1.8\" fill=\"#FFFFFF\"/><circle cx=\"17\" cy=\"21\" r=\"1.5\" fill=\"@K@\" opacity=\".5\"/><circle cx=\"47\" cy=\"21\" r=\"1.5\" fill=\"@K@\" opacity=\".5\"/><circle cx=\"17\" cy=\"47\" r=\"1.5\" fill=\"@K@\" opacity=\".5\"/><circle cx=\"47\" cy=\"47\" r=\"1.5\" fill=\"@K@\" opacity=\".5\"/>",
+      sentinel: "<line x1=\"46\" y1=\"13\" x2=\"51\" y2=\"5\" stroke=\"@C@\" stroke-width=\"2.2\" stroke-linecap=\"round\"/><path d=\"M46 3.5a6 6 0 0 1 9 5z\" fill=\"#FFFFFF\"/><rect x=\"7\" y=\"11\" width=\"50\" height=\"23\" rx=\"11.5\" fill=\"@C@\"/><rect x=\"7\" y=\"11\" width=\"50\" height=\"10\" rx=\"10\" fill=\"#FFFFFF\" opacity=\".2\"/><rect x=\"12\" y=\"18\" width=\"40\" height=\"9\" rx=\"4.5\" fill=\"@K@\"/><rect x=\"30\" y=\"20.5\" width=\"12\" height=\"4\" rx=\"2\" fill=\"#FFFFFF\"/><circle cx=\"18\" cy=\"22.5\" r=\"1.6\" fill=\"@C@\"/><circle cx=\"23\" cy=\"22.5\" r=\"1.6\" fill=\"@C@\" opacity=\".5\"/><rect x=\"28\" y=\"34\" width=\"8\" height=\"5\" fill=\"@K@\" opacity=\".6\"/><path d=\"M19 39h26l5 14H14z\" fill=\"@C@\"/><path d=\"M27 43h10v6H27z\" fill=\"@K@\" opacity=\".55\"/><circle cx=\"32\" cy=\"46\" r=\"1.7\" fill=\"#FFFFFF\"/><rect x=\"10\" y=\"53\" width=\"44\" height=\"8\" rx=\"4\" fill=\"@K@\" stroke=\"@C@\" stroke-width=\"1.8\"/><circle cx=\"17\" cy=\"57\" r=\"1.7\" fill=\"@C@\"/><circle cx=\"27\" cy=\"57\" r=\"1.7\" fill=\"@C@\"/><circle cx=\"37\" cy=\"57\" r=\"1.7\" fill=\"@C@\"/><circle cx=\"47\" cy=\"57\" r=\"1.7\" fill=\"@C@\"/>",
+      tinker: "<rect x=\"29\" y=\"2\" width=\"6\" height=\"6\" rx=\"1.5\" fill=\"@C@\" opacity=\".7\"/><rect x=\"15\" y=\"7\" width=\"34\" height=\"25\" rx=\"8\" fill=\"@C@\"/><rect x=\"15\" y=\"7\" width=\"34\" height=\"10\" rx=\"8\" fill=\"#FFFFFF\" opacity=\".2\"/><circle cx=\"25\" cy=\"20\" r=\"6.5\" fill=\"@K@\" stroke=\"#FFFFFF\" stroke-width=\"1.8\"/><circle cx=\"39\" cy=\"20\" r=\"6.5\" fill=\"@K@\" stroke=\"#FFFFFF\" stroke-width=\"1.8\"/><circle cx=\"25\" cy=\"20\" r=\"2.4\" fill=\"@C@\"/><circle cx=\"39\" cy=\"20\" r=\"2.4\" fill=\"@C@\"/><rect x=\"29\" y=\"32\" width=\"6\" height=\"4\" fill=\"@K@\" opacity=\".6\"/><path d=\"M45 42l9-7\" fill=\"none\" stroke=\"@C@\" stroke-width=\"3.2\" stroke-linecap=\"round\"/><path d=\"M52 29.5a5 5 0 1 0 6 6\" fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"2.4\" stroke-linecap=\"round\"/><path d=\"M19 42l-7 5\" fill=\"none\" stroke=\"@C@\" stroke-width=\"3.2\" stroke-linecap=\"round\"/><rect x=\"17\" y=\"36\" width=\"30\" height=\"18\" rx=\"6\" fill=\"@C@\"/><rect x=\"23\" y=\"41\" width=\"18\" height=\"3\" rx=\"1.5\" fill=\"@K@\" opacity=\".55\"/><rect x=\"23\" y=\"46.5\" width=\"11\" height=\"3\" rx=\"1.5\" fill=\"@K@\" opacity=\".55\"/><circle cx=\"23\" cy=\"57\" r=\"4.5\" fill=\"@K@\" stroke=\"@C@\" stroke-width=\"1.8\"/><circle cx=\"41\" cy=\"57\" r=\"4.5\" fill=\"@K@\" stroke=\"@C@\" stroke-width=\"1.8\"/>",
+      courier: "<ellipse cx=\"32\" cy=\"58.5\" rx=\"15\" ry=\"3.2\" fill=\"none\" stroke=\"@C@\" stroke-width=\"1.8\" opacity=\".7\"/><line x1=\"17.5\" y1=\"21\" x2=\"17.5\" y2=\"8\" stroke=\"@C@\" stroke-width=\"2.2\" stroke-linecap=\"round\"/><circle cx=\"17.5\" cy=\"7\" r=\"2.4\" fill=\"#FFFFFF\"/><rect x=\"14\" y=\"18\" width=\"7\" height=\"11\" rx=\"3.5\" fill=\"@C@\" opacity=\".7\"/><rect x=\"43\" y=\"18\" width=\"7\" height=\"11\" rx=\"3.5\" fill=\"@C@\" opacity=\".7\"/><rect x=\"19\" y=\"8\" width=\"26\" height=\"46\" rx=\"13\" fill=\"@C@\"/><rect x=\"19\" y=\"8\" width=\"26\" height=\"14\" rx=\"13\" fill=\"#FFFFFF\" opacity=\".2\"/><rect x=\"22.5\" y=\"15\" width=\"19\" height=\"15\" rx=\"7.5\" fill=\"@K@\"/><circle cx=\"28\" cy=\"22.5\" r=\"2.3\" fill=\"#FFFFFF\"/><circle cx=\"36\" cy=\"22.5\" r=\"2.3\" fill=\"#FFFFFF\"/><rect x=\"25\" y=\"36\" width=\"14\" height=\"10\" rx=\"2\" fill=\"#FFFFFF\"/><path d=\"M26 37.5l6 4.5 6-4.5\" fill=\"none\" stroke=\"@K@\" stroke-width=\"1.6\" stroke-linejoin=\"round\"/>",
+      oracle: "<path d=\"M12 44l-6 7 9-2z\" fill=\"@C@\" opacity=\".6\"/><path d=\"M52 44l6 7-9-2z\" fill=\"@C@\" opacity=\".6\"/><path d=\"M32 5l20 11.5v23L32 51 12 39.5v-23z\" fill=\"@C@\"/><path d=\"M32 5l20 11.5v6H12v-6z\" fill=\"#FFFFFF\" opacity=\".2\"/><circle cx=\"32\" cy=\"28\" r=\"12.5\" fill=\"@K@\"/><circle cx=\"32\" cy=\"28\" r=\"8.5\" fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"1.8\"/><circle cx=\"32\" cy=\"28\" r=\"4.2\" fill=\"@C@\"/><circle cx=\"35.5\" cy=\"24.5\" r=\"1.7\" fill=\"#FFFFFF\"/><path d=\"M17 60l8-4 6 2.5 8-6 8 2.5\" fill=\"none\" stroke=\"@C@\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><circle cx=\"47\" cy=\"55\" r=\"2\" fill=\"#FFFFFF\"/>",
+      warden: "<ellipse cx=\"32\" cy=\"61\" rx=\"12\" ry=\"2\" fill=\"@C@\" opacity=\".25\"/><path d=\"M32 5l21 7v17c0 13-9 22-21 28C20 51 11 42 11 29V12z\" fill=\"@C@\"/><path d=\"M32 5l21 7v6H11v-6z\" fill=\"#FFFFFF\" opacity=\".2\"/><rect x=\"18\" y=\"19\" width=\"28\" height=\"11\" rx=\"5.5\" fill=\"@K@\"/><circle cx=\"26\" cy=\"24.5\" r=\"2.4\" fill=\"@C@\"/><circle cx=\"38\" cy=\"24.5\" r=\"2.4\" fill=\"@C@\"/><path d=\"M24 39l6 6 11-12\" fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+      herald: "<rect x=\"19\" y=\"48\" width=\"22\" height=\"11\" rx=\"5.5\" fill=\"@C@\" opacity=\".7\"/><line x1=\"30\" y1=\"9\" x2=\"30\" y2=\"3.5\" stroke=\"@C@\" stroke-width=\"2.2\" stroke-linecap=\"round\"/><circle cx=\"30\" cy=\"3.5\" r=\"2.3\" fill=\"#FFFFFF\"/><circle cx=\"30\" cy=\"28\" r=\"20\" fill=\"@C@\"/><path d=\"M10 28a20 20 0 0 1 40 0z\" fill=\"#FFFFFF\" opacity=\".2\"/><rect x=\"15\" y=\"22\" width=\"30\" height=\"12\" rx=\"6\" fill=\"@K@\"/><circle cx=\"24\" cy=\"28\" r=\"2.4\" fill=\"#FFFFFF\"/><circle cx=\"36\" cy=\"28\" r=\"2.4\" fill=\"#FFFFFF\"/><path d=\"M53 19a13 13 0 0 1 0 18\" fill=\"none\" stroke=\"@C@\" stroke-width=\"2.4\" stroke-linecap=\"round\"/><path d=\"M58 14a20 20 0 0 1 0 28\" fill=\"none\" stroke=\"@C@\" stroke-width=\"2.4\" stroke-linecap=\"round\" opacity=\".55\"/><rect x=\"25\" y=\"52\" width=\"10\" height=\"3\" rx=\"1.5\" fill=\"@K@\" opacity=\".55\"/>"
+    };
+    var DROID_INK = "#06101B";
+    var DROID_COLORS = ["#29C5F6", "#4ADE9B", "#FF9F5A", "#B9A6FF", "#FF7A8A", "#5EEAD4", "#F9A8D4", "#A3E635", "#93C5FD"];
+    // Job first (the role, then words in the title), so a team reads at a glance.
+    var DROID_BY_ROLE = { ceo: "commander", cfo: "vault", cto: "tinker", engineer: "tinker", devops: "sentinel", security: "sentinel",
+                          cmo: "herald", designer: "herald", researcher: "oracle", qa: "warden", pm: "courier" };
+    var DROID_BY_WORD = [
+      [/financ|account|bookkeep|treasur|billing|payroll/, "vault"],
+      [/complian|regulat|legal|audit|quality|review/, "warden"],
+      [/network|secur|infrastructure|storage|backup|monitor/, "sentinel"],
+      [/analy|research|trading|data|insight|forecast/, "oracle"],
+      [/social|market|brand|content|design|sales/, "herald"],
+      [/help ?desk|support|intake|triage|lead|customer|success|reception/, "courier"],
+      [/automat|engineer|tool|develop|build|deploy/, "tinker"]
+    ];
+    var DROID_KINDS = ["tinker", "courier", "oracle", "sentinel", "herald", "warden", "vault"];
+    function droidHash(t) { var n = 0, x = String(t || ""); for (var i = 0; i < x.length; i++) n = (n * 31 + x.charCodeAt(i)) >>> 0; return n; }
+    function droidFor(a) {
+      var role = String(a.role || "").toLowerCase(), words = (String(a.title || "") + " " + String(a.name || "")).toLowerCase();
+      var seed = droidHash(a.name || a.id), kind = null;
+      if (role === "ceo") return { kind: "commander", color: "#F2C14E" };
+      for (var i = 0; i < DROID_BY_WORD.length && !kind; i++) if (DROID_BY_WORD[i][0].test(words)) kind = DROID_BY_WORD[i][1];
+      if (!kind) kind = DROID_BY_ROLE[role] || DROID_KINDS[seed % DROID_KINDS.length];
+      return { kind: kind, color: DROID_COLORS[seed % DROID_COLORS.length] };
+    }
+    function Droid(props) {
+      var d = droidFor(props.agent || {});
+      var art = (DROIDS[d.kind] || DROIDS.tinker).replace(/@C@/g, d.color).replace(/@K@/g, DROID_INK);
+      return h("span", { className: "sx-bot" + (props.big ? " sx-bot-big" : ""), "aria-hidden": "true",
+        dangerouslySetInnerHTML: { __html: '<svg viewBox="0 0 64 64" width="100%" height="100%" focusable="false">' + art + "</svg>" } });
+    }
+    // ---- The agent that looks after social media: a droid that wanders along the top of the
+    // page and says what is going on. It stands still for anyone who asked for less motion.
+    var CALM = false;
+    try { CALM = window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) {}
+    function Stage(props) {
+      var s;
+      s = useState({ x: 6, flip: false }); var pos = s[0], setPos = s[1];
+      s = useState(0); var tick = s[0], setTick = s[1];
+      s = useState(""); var text = s[0], setText = s[1];
+      useEffect(function () {
+        if (CALM) return;
+        var t = setInterval(function () {
+          setPos(function (p) { var nx = 4 + Math.round(Math.random() * 88); if (Math.abs(nx - p.x) < 14) nx = p.x < 50 ? p.x + 30 : p.x - 30; return { x: nx, flip: nx < p.x }; });
+        }, 5200);
+        return function () { clearInterval(t); };
+      }, []);
+      useEffect(function () { var t = setInterval(function () { setTick(function (n) { return n + 1; }); }, 6500); return function () { clearInterval(t); }; }, []);
+      var who = props.agent || { name: "Your agent", role: "general" };
+      var lines = props.lines && props.lines.length ? props.lines : ["Tell me what you would like posted."];
+      var line = props.say || lines[tick % lines.length];
+      var right = pos.x > 52;
+      function send() { var t = text.trim(); if (t.length < 4 || props.busy) return; props.onAsk(t).then(function (ok) { if (ok) setText(""); }); }
+      return h("section", { className: "sx-stage" + (props.cheer ? " sx-cheer" : ""), "aria-label": who.name + ", your social media agent" },
+        h("div", { className: "sx-track" },
+          h("div", { className: "sx-rover", style: { left: pos.x + "%" } },
+            h("div", { className: "sx-hop" + (pos.flip ? " sx-flip" : "") }, h(Droid, { agent: who, big: true })),
+            h("div", { className: "sx-bubble" + (right ? " sx-bubble-l" : ""), role: "status", "aria-live": "polite" },
+              h("span", { className: "sx-bubble-n" }, who.name), line))),
+        h("div", { className: "sx-say sx-only-sm", "aria-hidden": "true" }, h("span", { className: "sx-bubble-n" }, who.name), line),
+        h("form", { className: "sx-ask", onSubmit: function (e) { e.preventDefault(); send(); } },
+          h("input", { className: "sx-in sx-grow", type: "text", maxLength: 2000, "aria-label": "Tell " + who.name + " what to post", value: text,
+            placeholder: "Tell " + who.name + " what to post. For example: three posts about our holiday hours", onChange: function (e) { setText(e.target.value); } }),
+          h("button", { type: "submit", className: "sx-btn sx-primary", disabled: props.busy || text.trim().length < 4 }, props.busy ? "Sending…" : "Send")));
+    }
+    function dayKey(dt) { return dt.getFullYear() + "-" + (dt.getMonth() + 1) + "-" + dt.getDate(); }
+    function clock(iso) { try { return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); } catch (e) { return ""; } }
+    function num(n) { if (n === null || n === undefined) return "—"; return Math.abs(n) >= 10000 ? (n / 1000).toFixed(1) + "k" : String(Math.round(n * 10) / 10); }
 
     function Social() {
       var s;
@@ -48,27 +126,55 @@
       s = useState(null);  var open = s[0], setOpen = s[1];      // platform being set up
       s = useState({});    var pk = s[0], setPk = s[1];
       s = useState(null);  var edit = s[0], setEdit = s[1];      // {id, text, when}
-      s = useState(null);  var draft = s[0], setDraft = s[1];    // new post: {text, accounts:{}, when}
+      s = useState(null);  var draft = s[0], setDraft = s[1];    // new post: {text, accounts:{}, when, image}
       s = useState(false); var setupOpen = s[0], setSetupOpen = s[1];
+      s = useState("next"); var tab = s[0], setTab = s[1];       // calendar: next | sent
+      s = useState(null);  var day = s[0], setDay = s[1];        // a day picked on the calendar
+      s = useState(null);  var sure = s[0], setSure = s[1];      // an action waiting for a second press
+      s = useState(null);  var acct = s[0], setAcct = s[1];      // account whose panel is open
+      s = useState(null);  var res = s[0], setRes = s[1];        // {id, days, metrics} | {id, error}
+      s = useState("");    var say = s[0], setSay = s[1];
+      s = useState(false); var cheer = s[0], setCheer = s[1];
 
       function load(quiet) { return api("/social").then(function (x) { setD(x); if (!quiet) setErr(null); }).catch(function (e) { if (!quiet) setErr(String(e.message || e)); }); }
       useEffect(function () { load(); }, []);
       var waitingHost = d && (d.applying || d.state === "starting" || (!d.running && d.state === "running"));
       useEffect(function () {
-        if (!waitingHost) return;
-        var t = setInterval(function () { load(true); }, 10000);
+        var t = setInterval(function () { if (!document.hidden) load(true); }, waitingHost ? 10000 : 60000);
         return function () { clearInterval(t); };
       }, [waitingHost]);
+      function speak(t, happy) { setSay(t); if (happy) setCheer(true); setTimeout(function () { setSay(""); setCheer(false); }, 9000); }
 
       function call(name, path, body, method) {
         setBusy(name); setErr(null); setMsg(null);
         return api(path, { method: method || "POST", body: body === undefined ? undefined : JSON.stringify(body) })
-          .then(function (x) { setBusy(""); if (x.platforms) setD(x); if (x.message) setMsg(x.message); return x; })
+          .then(function (x) { setBusy(""); setSure(null); if (x.platforms) setD(x); if (x.message) setMsg(x.message); return x; })
           .catch(function (e) { setBusy(""); setErr(String(e.message || e)); return null; });
       }
       function connect(provider) {
         call("con:" + provider, "/social/connect", { provider: provider }).then(function (x) {
           if (x && x.url) { window.open(x.url, "_blank", "noopener"); setMsg("Finish signing in on the page that opened, then come back here and press Refresh."); } });
+      }
+      function results(id, days) {
+        setRes({ id: id, loading: true });
+        api("/social/results/" + encodeURIComponent(id) + "?days=" + days).then(function (x) { setRes({ id: id, days: x.days, metrics: x.metrics }); })
+          .catch(function (e) { setRes({ id: id, error: String(e.message || e) }); });
+      }
+      function pickFile(e) {
+        var f = e.target.files && e.target.files[0]; e.target.value = "";
+        if (!f) return;
+        if (f.size > 25 * 1024 * 1024) { setErr("That file is larger than 25 MB."); return; }
+        setBusy("up"); setErr(null);
+        fetch("/api/connectors/social/upload", { method: "POST", credentials: "same-origin", headers: { "Content-Type": f.type || "application/octet-stream", "X-Filename": f.name.replace(/[^A-Za-z0-9._-]/g, "_") }, body: f })
+          .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.detail || "The picture could not be added."); return j; }); })
+          .then(function (j) { setBusy(""); setDraft(function (x) { return x ? Object.assign({}, x, { image: j }) : x; }); })
+          .catch(function (er) { setBusy(""); setErr(String(er.message || er)); });
+      }
+      // A second press confirms; no pop-up boxes.
+      function confirmBtn(id, label, sureLabel, run, cls) {
+        var on = sure === id;
+        return h("button", { type: "button", className: "sx-btn" + (on ? " sx-danger" : "") + (cls ? " " + cls : ""), disabled: busy === id,
+          onClick: function () { if (on) run(); else { setSure(id); setTimeout(function () { setSure(function (v) { return v === id ? null : v; }); }, 6000); } } }, on ? sureLabel : label);
       }
 
       if (!d && !err) return h("div", { className: "sx-wrap" }, h("div", { className: "sx-dim" }, "Loading…"));
@@ -77,6 +183,23 @@
       var ready = d.linked && d.accounts.length > 0;
       var showSetup = !ready || setupOpen;
       var https = /^https:/.test(d.public_url || "");
+      var cal = d.calendar || [];
+      var upcoming = cal.filter(function (c) { return c.state === "scheduled"; });
+      var went = cal.filter(function (c) { return c.state !== "scheduled"; }).reverse();
+      var who = d.agent || { name: "Your agent", role: "general" };
+
+      var lines = [];
+      if (!d.running) lines.push("Social posting is still starting on this server.");
+      else if (!d.linked) lines.push("Finish the setup below and I can start posting for you.");
+      else if (!d.accounts.length) lines.push("Connect your first account below and I will get to work.");
+      else {
+        if (d.drafts.length) lines.push(d.drafts.length === 1 ? "I wrote a post. It is waiting for your approval." : "I have " + d.drafts.length + " posts waiting for your approval.");
+        if (upcoming.length) lines.push("Next one goes out " + when(upcoming[0].at) + " on " + plat(upcoming[0].platform) + ".");
+        var bad = d.accounts.filter(function (a) { return a.disabled; });
+        if (bad.length) lines.push(bad[0].name + " needs reconnecting before I can post there.");
+        if (!d.drafts.length && !upcoming.length) lines.push("Nothing is lined up. Tell me what you would like posted.");
+        lines.push("Nothing goes out until you approve it.");
+      }
 
       function step(n, title, done, body) {
         return h("div", { className: "sx-step" + (done ? " sx-done" : "") },
@@ -107,36 +230,99 @@
             h("div", { className: "sx-acts" }, h("button", { type: "button", className: "sx-btn sx-primary", disabled: busy === "plat" || d.applying,
               onClick: function () { call("plat", "/social/platform", { id: p.id, keys: pk }).then(function (x) { if (x) { setOpen(null); setPk({}); } }); } }, busy === "plat" ? "Saving…" : "Save keys"))) : null);
       }
+      function fact(label, body) { return h("div", { className: "sx-fact" }, h("span", { className: "sx-fact-l" }, label), h("div", { className: "sx-fact-b" }, body)); }
       function draftCard(x) {
-        var ed = edit && edit.id === x.id;
-        return h("div", { key: x.id, className: "sx-card" },
-          h("div", { className: "sx-row" },
-            h("div", { className: "sx-chips" }, x.accounts.map(function (a) { return h("span", { key: a.id, className: "sx-chip" }, plat(a.platform) + " · " + a.name); })),
-            h("span", { className: "sx-dim" }, x.run_at ? "For " + when(x.run_at) : "Posts when you approve")),
+        var ed = edit && edit.id === x.id, mine = x.agent === "You";
+        return h("article", { key: x.id, className: "sx-card sx-draft" },
+          h("div", { className: "sx-draft-h" },
+            mine ? h("span", { className: "sx-you", "aria-hidden": "true" }, "You") : h(Droid, { agent: Object.assign({}, who, { name: x.agent }), big: true }),
+            h("div", null, h("div", { className: "sx-name" }, mine ? "Your post" : x.agent), h("div", { className: "sx-wait" }, "Waiting for your approval"))),
           ed ? h("textarea", { className: "sx-in sx-text", rows: 5, "aria-label": "Post text", value: edit.text, onChange: function (e) { setEdit(Object.assign({}, edit, { text: e.target.value })); } })
              : h("div", { className: "sx-post" }, x.text),
-          ed ? h("label", { className: "sx-field" }, h("span", null, "Publish at (leave empty to post when approved)"),
-            h("input", { className: "sx-in sx-when", type: "datetime-local", value: edit.when, onChange: function (e) { setEdit(Object.assign({}, edit, { when: e.target.value })); } })) : null,
-          x.image_url ? h("a", { className: "sx-link", href: x.image_url, target: "_blank", rel: "noopener noreferrer" }, "View the picture") : null,
-          h("div", { className: "sx-dim" }, (x.agent === "You" ? "Written by you" : "From " + x.agent) + (x.why ? " · " + x.why : "")),
+          x.image_view ? h("a", { href: x.image_view, target: "_blank", rel: "noopener noreferrer" }, h("img", { className: "sx-pic", src: x.image_view, alt: "Picture attached to this post", loading: "lazy" })) : null,
+          h("div", { className: "sx-facts" },
+            fact("For", h("div", { className: "sx-chips" }, x.accounts.map(function (a) { return h("span", { key: a.id, className: "sx-chip", title: a.name }, plat(a.platform)); }))),
+            fact("Goes out", ed ? h("input", { className: "sx-in sx-when", type: "datetime-local", "aria-label": "Publish at. Leave empty to post when approved.", value: edit.when, onChange: function (e) { setEdit(Object.assign({}, edit, { when: e.target.value })); } })
+              : (x.run_at ? when(x.run_at) : "As soon as you approve")),
+            x.why ? fact("Why", x.why) : null),
           x.result ? h("div", { className: "sx-msg sx-bad" }, "Last try: " + x.result) : null,
           h("div", { className: "sx-acts sx-left" },
             h("button", { type: "button", className: "sx-btn sx-primary", disabled: busy === "ok:" + x.id, onClick: function () {
-              call("ok:" + x.id, "/social/drafts/" + x.id + "/approve", ed ? { text: edit.text, when: toIso(edit.when) } : {}).then(function (r) { if (r) setEdit(null); }); } },
+              call("ok:" + x.id, "/social/drafts/" + x.id + "/approve", ed ? { text: edit.text, when: toIso(edit.when) } : {}).then(function (r) { if (r) { setEdit(null); speak(r.message || "Done.", true); } }); } },
               busy === "ok:" + x.id ? "Sending…" : (ed ? "Save and approve" : "Approve")),
             ed ? h("button", { type: "button", className: "sx-btn", onClick: function () { setEdit(null); } }, "Cancel")
-               : h("button", { type: "button", className: "sx-btn", onClick: function () { setEdit({ id: x.id, text: x.text, when: toLocal(x.run_at) }); } }, "Edit"),
+               : h("button", { type: "button", className: "sx-btn", onClick: function () { setEdit({ id: x.id, text: x.text, when: toLocal(x.run_at) }); } }, "Edit first"),
             h("button", { type: "button", className: "sx-btn", disabled: busy === "no:" + x.id, onClick: function () { call("no:" + x.id, "/social/drafts/" + x.id + "/decline"); } }, "Decline")));
+      }
+      function accountCard(a) {
+        var isOpen = acct === a.id, r = res && res.id === a.id ? res : null;
+        return h("div", { key: a.id, className: "sx-acct" + (a.disabled ? " sx-acct-bad" : "") },
+          h("div", { className: "sx-row" },
+            h("div", { className: "sx-grow" }, h("div", { className: "sx-name" }, a.name), h("div", { className: "sx-dim" }, plat(a.platform) + (a.handle ? " · @" + a.handle : "") + (a.disabled ? " · needs reconnecting" : ""))),
+            h("div", { className: "sx-acts" },
+              a.disabled ? h("button", { type: "button", className: "sx-btn sx-primary", disabled: busy === "con:" + a.platform, onClick: function () { connect(a.platform); } }, "Reconnect") : null,
+              h("button", { type: "button", className: "sx-btn", "aria-expanded": isOpen, onClick: function () { if (isOpen) setAcct(null); else { setAcct(a.id); results(a.id, 30); } } }, isOpen ? "Close" : "Results"),
+              confirmBtn("rm:" + a.id, "Remove", "Press again to remove", function () { call("rm:" + a.id, "/social/accounts/" + encodeURIComponent(a.id), undefined, "DELETE"); }))),
+          isOpen ? h("div", { className: "sx-form" },
+            !r || r.loading ? h("div", { className: "sx-dim" }, "Loading results…")
+            : r.error ? h("div", { className: "sx-dim" }, "This platform did not return results: " + r.error)
+            : (r.metrics.length ? h("div", { className: "sx-stats" }, r.metrics.map(function (m) {
+                var up = m.change !== null && m.change !== undefined && m.change >= 0;
+                return h("div", { key: m.label, className: "sx-stat" }, h("div", { className: "sx-stat-n" }, num(m.total)), h("div", { className: "sx-dim" }, m.label),
+                  m.change !== null && m.change !== undefined ? h("div", { className: "sx-stat-c " + (up ? "sx-up" : "sx-down") }, (up ? "▲ " : "▼ ") + Math.abs(Math.round(m.change * 10) / 10) + "%") : null); }))
+              : h("div", { className: "sx-dim" }, "No results yet. They appear a day or two after the first post.")),
+            r && !r.loading && !r.error ? h("div", { className: "sx-acts sx-left" },
+              h("span", { className: "sx-dim" }, "Last " + r.days + " days"),
+              h("button", { type: "button", className: "sx-btn", onClick: function () { results(a.id, r.days === 30 ? 7 : 30); } }, r.days === 30 ? "Show 7 days" : "Show 30 days")) : null) : null);
+      }
+      function postRow(c) {
+        return h("div", { key: c.id, className: "sx-item" },
+          h("div", { className: "sx-row" },
+            h("span", { className: "sx-grow sx-dim" }, h("span", { className: "sx-badge sx-b-" + c.state }, c.state === "scheduled" ? "Scheduled" : (c.state === "error" ? "Failed" : "Sent")),
+              " " + (c.at ? when(c.at) : "") + " · " + plat(c.platform) + (c.account ? " · " + c.account : "")),
+            h("div", { className: "sx-acts" },
+              c.url ? h("a", { className: "sx-btn", href: c.url, target: "_blank", rel: "noopener noreferrer" }, "View post") : null,
+              c.state === "scheduled" ? h("button", { type: "button", className: "sx-btn", disabled: busy === "mv:" + c.id, onClick: function () { call("mv:" + c.id, "/social/posts/" + encodeURIComponent(c.id) + "/cancel?back=1"); } }, "Change") : null,
+              c.state === "scheduled" ? confirmBtn("del:" + c.id, "Cancel post", "Press again to cancel", function () { call("del:" + c.id, "/social/posts/" + encodeURIComponent(c.id) + "/cancel"); }) : null)),
+          h("div", { className: "sx-post sx-clip" }, c.text));
+      }
+      function calendar() {
+        var start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+        var by = {}; cal.forEach(function (c) { if (!c.at) return; var k = dayKey(new Date(c.at)); (by[k] = by[k] || []).push(c); });
+        var today = dayKey(new Date()), cells = [];
+        for (var i = 0; i < 28; i++) {
+          (function (dt) {
+            var k = dayKey(dt), list = by[k] || [], on = day === k;
+            cells.push(h("button", { key: k, type: "button", className: "sx-day" + (k === today ? " sx-today" : "") + (on ? " sx-day-on" : "") + (list.length ? "" : " sx-day-empty"),
+              "aria-pressed": on, "aria-label": dt.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }) + ", " + list.length + (list.length === 1 ? " post" : " posts"),
+              onClick: function () { setDay(on ? null : k); } },
+              h("span", { className: "sx-day-n" }, dt.getDate() === 1 || i === 0 ? dt.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : dt.getDate()),
+              list.slice(0, 3).map(function (c) { return h("span", { key: c.id, className: "sx-dot sx-dot-" + c.state }, clock(c.at) + " " + plat(c.platform)); }),
+              list.length > 3 ? h("span", { className: "sx-dim" }, "+" + (list.length - 3) + " more") : null));
+          })(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
+        }
+        var shown = day ? (by[day] || []) : (tab === "next" ? upcoming : went);
+        return h("div", { className: "sx-col" },
+          h("div", { className: "sx-row" },
+            h("div", { className: "sx-h2 sx-grow" }, "Calendar"),
+            h("div", { className: "sx-acts", role: "group", "aria-label": "Which posts to list" },
+              h("button", { type: "button", className: "sx-btn" + (!day && tab === "next" ? " sx-on" : ""), "aria-pressed": !day && tab === "next", onClick: function () { setDay(null); setTab("next"); } }, "Coming up (" + upcoming.length + ")"),
+              h("button", { type: "button", className: "sx-btn" + (!day && tab === "sent" ? " sx-on" : ""), "aria-pressed": !day && tab === "sent", onClick: function () { setDay(null); setTab("sent"); } }, "Went out (" + went.length + ")"))),
+          h("div", { className: "sx-cal" },
+            ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(function (w) { return h("div", { key: w, className: "sx-dow", "aria-hidden": "true" }, w); }), cells),
+          shown.length ? h("div", { className: "sx-list" }, shown.map(postRow))
+            : h("div", { className: "sx-dim" }, day ? "Nothing on that day." : (tab === "next" ? "Nothing is scheduled. Approved posts with a time appear here." : "Nothing has gone out in the last two weeks.")));
       }
 
       return h("div", { className: "sx-wrap" },
         h("div", { className: "sx-top" },
           h("div", null, h("div", { className: "sx-h1" }, "Social"),
-            h("div", { className: "sx-sub" }, "Your accounts, the posts waiting for your approval, and what went out. Nothing is published until you approve it.")),
+            h("div", { className: "sx-sub" }, "Your accounts, the posts waiting for your approval, the calendar and the results. Nothing is published until you approve it.")),
           h("div", { className: "sx-acts" },
             h("button", { type: "button", className: "sx-btn", onClick: function () { load(); } }, "Refresh"),
-            ready ? h("button", { type: "button", className: "sx-btn", onClick: function () { setSetupOpen(!setupOpen); } }, setupOpen ? "Hide setup" : "Setup") : null,
-            d.public_url && d.running ? h("a", { className: "sx-btn", href: d.public_url, target: "_blank", rel: "noopener noreferrer" }, "Open the posting calendar") : null)),
+            ready ? h("button", { type: "button", className: "sx-btn", onClick: function () { setSetupOpen(!setupOpen); } }, setupOpen ? "Hide setup" : "Setup") : null)),
+        h(Stage, { agent: who, lines: lines, say: say, cheer: cheer, busy: busy === "ask",
+          onAsk: function (t) { return call("ask", "/social/ask", { text: t }).then(function (x) { if (x) { speak(x.message || "I have it."); setMsg(null); } return !!x; }); } }),
         msg ? h("div", { className: "sx-msg sx-good", role: "status" }, msg) : null,
         err ? h("div", { className: "sx-msg sx-bad", role: "alert" }, err) : null,
         d.error ? h("div", { className: "sx-msg sx-bad" }, d.error) : null,
@@ -154,13 +340,13 @@
               h("button", { type: "button", className: "sx-btn", disabled: busy === "addr" || d.applying || addr === null || addr === d.public_url,
                 onClick: function () { call("addr", "/social/address", { url: addr.trim().replace(/\/+$/, "") }).then(function (x) { if (x) setAddr(null); }); } }, "Save address")))),
           step(2, "Create your login", d.linked, h("div", { className: "sx-col" },
-            h("div", { className: "sx-dim" }, "Open the posting service and create the one account that will own your social channels. Then close sign-ups so nobody else can make one."),
+            h("div", { className: "sx-dim" }, "Once only: open the posting service and create the one account that will own your social channels. Then close sign-ups so nobody else can make one. After setup, everything is done from this page."),
             h("div", { className: "sx-acts sx-left" },
-              d.public_url ? h("a", { className: "sx-btn sx-primary", href: d.public_url, target: "_blank", rel: "noopener noreferrer" }, "Open it") : null,
+              d.public_url ? h("a", { className: "sx-btn" + (d.linked ? "" : " sx-primary"), href: d.public_url, target: "_blank", rel: "noopener noreferrer" }, "Open the posting service") : null,
               h("button", { type: "button", className: "sx-btn", disabled: busy === "lock" || d.applying, onClick: function () { call("lock", "/social/lock"); } }, "Close new sign-ups")))),
           step(3, "Link it to Agent OS", d.linked, d.linked
             ? h("div", { className: "sx-row" }, h("span", { className: "sx-dim sx-grow" }, "Linked" + (d.org ? " to " + d.org : "") + "."),
-                h("button", { type: "button", className: "sx-btn", disabled: busy === "unlink", onClick: function () { call("unlink", "/social/link", undefined, "DELETE"); } }, "Unlink"))
+                confirmBtn("unlink", "Unlink", "Press again to unlink", function () { call("unlink", "/social/link", undefined, "DELETE"); }))
             : h("div", { className: "sx-col" },
                 h("div", { className: "sx-dim" }, "In the posting service, open Settings, then Developers, then Public API, and copy the key."),
                 h("div", { className: "sx-row" },
@@ -171,14 +357,9 @@
             h("div", { className: "sx-dim" }, "Each platform needs its own free developer app, set up once. Save its keys here, then connect your account."),
             d.platforms.map(platformCard)))) : null,
 
-        d.linked ? h("div", { className: "sx-h2" }, "Accounts (" + d.accounts.length + ")") : null,
-        d.linked ? (d.accounts.length ? h("div", { className: "sx-chips" }, d.accounts.map(function (a) {
-            return h("span", { key: a.id, className: "sx-chip sx-chip-lg" + (a.disabled ? " sx-chip-bad" : "") }, plat(a.platform) + " · " + a.name + (a.disabled ? " · needs reconnecting" : "")); }))
-          : h("div", { className: "sx-dim" }, "No account is connected yet. Add a platform in step 4.")) : null,
-
         ready ? h("div", { className: "sx-row" },
           h("div", { className: "sx-h2 sx-grow" }, "Waiting for you (" + d.drafts.length + ")"),
-          draft ? null : h("button", { type: "button", className: "sx-btn", onClick: function () { setDraft({ text: "", accounts: {}, when: "" }); } }, "Write a post")) : null,
+          draft ? null : h("button", { type: "button", className: "sx-btn", onClick: function () { setDraft({ text: "", accounts: {}, when: "", image: null }); } }, "Write a post")) : null,
         draft ? h("div", { className: "sx-card" },
           h("textarea", { className: "sx-in sx-text", rows: 4, "aria-label": "Post text", placeholder: "What do you want to say?", value: draft.text, onChange: function (e) { setDraft(Object.assign({}, draft, { text: e.target.value })); } }),
           h("fieldset", { className: "sx-pick" }, h("legend", null, "Post to"), d.accounts.filter(function (a) { return !a.disabled; }).map(function (a) {
@@ -186,12 +367,24 @@
               var n = Object.assign({}, draft.accounts); n[a.id] = e.target.checked; setDraft(Object.assign({}, draft, { accounts: n })); } }), " " + plat(a.platform) + " · " + a.name); })),
           h("label", { className: "sx-field" }, h("span", null, "Publish at (leave empty to post when approved)"),
             h("input", { className: "sx-in sx-when", type: "datetime-local", value: draft.when, onChange: function (e) { setDraft(Object.assign({}, draft, { when: e.target.value })); } })),
-          h("div", { className: "sx-acts" }, h("button", { type: "button", className: "sx-btn", onClick: function () { setDraft(null); } }, "Cancel"),
-            h("button", { type: "button", className: "sx-btn sx-primary", disabled: busy === "new" || !draft.text.trim(), onClick: function () {
-              call("new", "/social/drafts", { text: draft.text, when: toIso(draft.when), accounts: Object.keys(draft.accounts).filter(function (k) { return draft.accounts[k]; }) })
-                .then(function (x) { if (x) setDraft(null); }); } }, "Add to drafts"))) : null,
+          h("div", { className: "sx-row" },
+            draft.image ? h("span", { className: "sx-dim sx-grow" }, "Picture attached: " + draft.image.name + " ",
+                h("button", { type: "button", className: "sx-btn", onClick: function () { setDraft(Object.assign({}, draft, { image: null })); } }, "Remove"))
+              : h("label", { className: "sx-btn sx-file" }, busy === "up" ? "Adding…" : "Add a picture or video",
+                  h("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp,video/mp4", disabled: busy === "up", onChange: pickFile })),
+            h("div", { className: "sx-acts" }, h("button", { type: "button", className: "sx-btn", onClick: function () { setDraft(null); } }, "Cancel"),
+              h("button", { type: "button", className: "sx-btn sx-primary", disabled: busy === "new" || busy === "up" || !draft.text.trim(), onClick: function () {
+                call("new", "/social/drafts", { text: draft.text, when: toIso(draft.when), image: draft.image ? { id: draft.image.id, path: draft.image.path } : null,
+                  accounts: Object.keys(draft.accounts).filter(function (k) { return draft.accounts[k]; }) }).then(function (x) { if (x) setDraft(null); }); } }, "Add to drafts")))) : null,
         ready ? (d.drafts.length ? d.drafts.map(draftCard)
-          : (draft ? null : h("div", { className: "sx-dim" }, "Nothing is waiting. Ask your social media agent for this week's posts, or write one yourself."))) : null,
+          : (draft ? null : h("div", { className: "sx-dim" }, "Nothing is waiting. Tell " + who.name + " what you would like posted, or write one yourself."))) : null,
+
+        d.linked ? calendar() : null,
+
+        d.linked ? h("div", { className: "sx-row" }, h("div", { className: "sx-h2 sx-grow" }, "Accounts (" + d.accounts.length + ")"),
+          ready && !setupOpen ? h("button", { type: "button", className: "sx-btn", onClick: function () { setSetupOpen(true); } }, "Add an account") : null) : null,
+        d.linked ? (d.accounts.length ? h("div", { className: "sx-col" }, d.accounts.map(accountCard))
+          : h("div", { className: "sx-dim" }, "No account is connected yet. Add a platform in step 4.")) : null,
 
         d.recent.length ? h("div", { className: "sx-h2" }, "Recently decided") : null,
         d.recent.length ? h("div", { className: "sx-list" }, d.recent.map(function (x) {
