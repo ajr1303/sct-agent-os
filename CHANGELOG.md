@@ -2,6 +2,12 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.81.1] — 2026-11-30
+
+- Social: posting to Discord, Slack or Pinterest failed with "settings.channel should not be null" because those platforms need a channel or board with every post. Each such account now has "Posts go to" under Accounts; if the account has only one channel it is used without asking. A post approved before a choice is made stays in drafts with a plain instruction.
+- Social: Instagram, YouTube and TikTok posts now carry the settings those platforms require (post type, title, visibility).
+- Social setup: the Facebook step now says to add the address's domain under App Domains, which Facebook requires before it allows the sign-in.
+
 ## [0.81.0] — 2026-11-30
 
 Social page: everything in one place

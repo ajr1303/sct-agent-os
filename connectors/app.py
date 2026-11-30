@@ -7642,7 +7642,7 @@ _SOC_CACHE = {}
 # "path" is the page name in Postiz's own setup guide, which has the click-by-click steps.
 SOCIAL_PLATFORMS = [
     {"id": "facebook", "label": "Facebook and Instagram", "portal": "https://developers.facebook.com/apps", "guide": "facebook",
-     "redirects": ["facebook", "instagram"], "note": "One Meta app covers both. Instagram must be a business account linked to a Facebook page.",
+     "redirects": ["facebook", "instagram"], "note": "One Meta app covers both. Instagram must be a business account linked to a Facebook page. In the Meta app, also add this address's domain under App settings, Basic, App Domains, or Facebook refuses the sign-in.",
      "keys": [["FACEBOOK_APP_ID", "App ID"], ["FACEBOOK_APP_SECRET", "App secret"]]},
     {"id": "linkedin", "label": "LinkedIn", "portal": "https://www.linkedin.com/developers/apps", "guide": "linkedin",
      "redirects": ["linkedin", "linkedin-page"], "note": "Posting to a company page needs LinkedIn's Community Management product on the app.",
@@ -7787,6 +7787,98 @@ def _soc_accounts(fresh=False):
     return out
 
 
+# Platforms where a post must name a place inside the account (a Discord or Slack channel, a
+# Pinterest board): setting name, the Postiz helper that lists the places, and a word for it.
+_SOC_PICK = {"discord": ("channel", "channels", "channel"), "slack": ("channel", "channels", "channel"),
+             "pinterest": ("board", "boards", "board")}
+
+
+def _soc_defaults():
+    try:
+        d = json.loads(_kv_get("social_defaults") or "{}")
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _soc_places(aid, platform):
+    """The channels or boards an account can post to, from the posting service."""
+    pick = _SOC_PICK.get(platform)
+    if not pick:
+        return []
+    hit = _SOC_CACHE.get("pl:" + aid)
+    if hit and time.time() - hit[0] < 60:
+        return hit[1]
+    res = _postiz("POST", "/integration-trigger/" + aid, {"methodName": pick[1], "data": {}}, timeout=30)
+    rows = res.get("output") if isinstance(res, dict) else res
+    out = [{"id": str(r.get("id")), "name": _rclip(r.get("name"), 80)} for r in (rows if isinstance(rows, list) else [])
+           if isinstance(r, dict) and r.get("id")]
+    _SOC_CACHE["pl:" + aid] = (time.time(), out)
+    return out
+
+
+def _soc_settings(a, text):
+    """The settings a platform insists on, so a post is not turned away for a missing choice."""
+    plat = a["platform"]
+    first = _clip((text or "").strip().splitlines()[0] if (text or "").strip() else "Post", 90)
+    st = {"__type": plat}
+    if plat == "x":
+        st["who_can_reply_post"] = "everyone"
+    elif plat == "instagram" or plat == "instagram-standalone":
+        st["post_type"] = "post"
+    elif plat == "youtube":
+        st.update({"title": first, "type": "public", "selfDeclaredMadeForKids": "no"})
+    elif plat == "tiktok":
+        st.update({"title": first, "privacy_level": "PUBLIC_TO_EVERYONE", "duet": False, "stitch": False, "comment": True, "autoAddMusic": "no",
+                   "brand_content_toggle": False, "brand_organic_toggle": False, "content_posting_method": "DIRECT_POST"})
+    pick = _SOC_PICK.get(plat)
+    if pick:
+        saved = (_soc_defaults().get(a["id"]) or {}).get("id")
+        if not saved:
+            places = _soc_places(a["id"], plat)
+            if len(places) == 1:
+                saved = places[0]["id"]
+        if not saved:
+            raise ToolError("Choose which %s %s posts go to: on the Social page, under Accounts, press \"Posts go to\" on %s. Then approve this again."
+                            % (plat.title(), pick[2], a.get("name") or "that account"))
+        st[pick[0]] = saved
+        if plat == "pinterest":
+            st["title"] = first
+    return st
+
+
+class SocialPlace(BaseModel):
+    id: str
+
+
+@app.get("/social/accounts/{aid}/places")
+def social_places(aid: str, _auth=Depends(require_auth)):
+    acc = next((a for a in _soc_accounts() if a["id"] == aid), None)
+    if not acc or acc["platform"] not in _SOC_PICK:
+        raise HTTPException(status_code=400, detail="That account has no channel or board to choose.")
+    try:
+        places = _soc_places(aid, acc["platform"])
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"word": _SOC_PICK[acc["platform"]][2], "places": places, "current": (_soc_defaults().get(aid) or {}).get("id") or ""}
+
+
+@app.post("/social/accounts/{aid}/place")
+def social_place_set(aid: str, b: SocialPlace, _auth=Depends(require_auth)):
+    acc = next((a for a in _soc_accounts() if a["id"] == aid), None)
+    if not acc or acc["platform"] not in _SOC_PICK:
+        raise HTTPException(status_code=400, detail="That account has no channel or board to choose.")
+    try:
+        place = next((x for x in _soc_places(aid, acc["platform"]) if x["id"] == b.id), None)
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if not place:
+        raise HTTPException(status_code=400, detail="That choice is no longer available. Press Refresh and pick again.")
+    d = _soc_defaults(); d[aid] = {"id": place["id"], "name": place["name"]}
+    _kv_set("social_defaults", json.dumps(d))
+    return _social_view("Posts to %s now go to %s." % (acc["name"], place["name"]))
+
+
 _SOC_COLS = ("id", "text", "accounts", "image_url", "run_at", "status", "agent", "why", "result", "postiz_id", "created_at", "decided_at")
 
 
@@ -7857,7 +7949,7 @@ def _soc_publish(rid):
     body = {"type": "schedule" if later else "now", "date": (run_at if later else _now()).astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
             "shortLink": False, "tags": [],
             "posts": [{"integration": {"id": a["id"]}, "value": [{"content": d["text"], "image": image}],
-                       "settings": dict({"__type": a["platform"]}, **({"who_can_reply_post": "everyone"} if a["platform"] == "x" else {}))}
+                       "settings": _soc_settings(a, d["text"])}
                       for a in d["accounts"]]}
     res = _postiz("POST", "/posts", body, timeout=60)
     pid = ""
@@ -8036,7 +8128,9 @@ def _social_view(message=None):
         try:
             me = _postiz("GET", "/me", timeout=8)
             out["linked"], out["org"] = True, _clip(((me.get("organization") or {}).get("name")) or "", 80)
-            out["accounts"] = _soc_accounts()
+            dflt = _soc_defaults()
+            out["accounts"] = [dict(x, pick=(_SOC_PICK[x["platform"]][2] if x["platform"] in _SOC_PICK else ""),
+                                    place=(dflt.get(x["id"]) or {}).get("name") or "") for x in _soc_accounts()]
             out["calendar"] = _soc_calendar()
         except ToolError as e:
             out["error"] = str(e)
