@@ -58,6 +58,7 @@
       s = useState(null);  var add = s[0], setAdd = s[1];        // the Add a computer form: {name, os, base}
       s = useState(null);  var inst = s[0], setInst = s[1];      // the install command, shown once
       s = useState(false); var copied = s[0], setCopied = s[1];
+      s = useState(null);  var cm = s[0], setCm = s[1];          // the Checkmk form: {url, user, secret}
       s = useState(null);  var many = s[0], setMany = s[1];      // the enrollment panel: {base, approve}
       s = useState(null);  var scripts = s[0], setScripts = s[1]; // enrollment scripts, held only until the page is left
 
@@ -126,6 +127,47 @@
             h("button", { type: "button", className: "dv-btn dv-primary", disabled: busy === "key", onClick: function () {
               if (!en.on || window.confirm("Make a new key? Scripts with the old key stop adding computers. Computers already listed keep reporting.")) makeKey(); } },
               busy === "key" ? "Working…" : (en.on ? "Make a new key" : "Create the scripts"))));
+      }
+      function monitoring() {
+        var c = d.checkmk || {}, m = c.data, SV = { critical: "failed", warning: "warn", unknown: "warn" };
+        return [
+          h("div", { key: "mh", className: "dv-bar" },
+            h("div", { className: "dv-h2 dv-h2-flat" }, "Monitoring" + (m ? " (" + m.counts.hosts + " hosts)" + ((m.counts.down + m.counts.critical) ? " · " + (m.counts.down + m.counts.critical) + " need a look" : "") : "")),
+            cm ? null : h("div", { className: "dv-acts" },
+              c.connected ? h("button", { type: "button", className: "dv-btn", disabled: busy === "cmr", onClick: function () { call("cmr", "/devices/checkmk/refresh", { method: "POST" }); } }, busy === "cmr" ? "Reading…" : "Read again") : null,
+              h("button", { type: "button", className: "dv-btn", onClick: function () { setCm({ url: c.url || "", user: c.user || "", secret: "" }); } }, c.connected ? "Change" : "Connect Checkmk"),
+              c.connected ? h("button", { type: "button", className: "dv-btn", disabled: busy === "cmx", onClick: function () {
+                if (window.confirm("Disconnect Checkmk? Agents lose sight of its alerts. Nothing changes in Checkmk.")) call("cmx", "/devices/checkmk", { method: "DELETE" }); } }, "Disconnect") : null)),
+          cm ? h("div", { key: "mf", className: "dv-card" },
+            h("div", { className: "dv-name" }, c.connected ? "Change the Checkmk connection" : "Connect Checkmk"),
+            h("div", { className: "dv-dim" }, "Agent OS reads your hosts and what is alerting, and shows it here and to your agents. It only reads: it never acknowledges or changes anything in Checkmk."),
+            h("ol", { className: "dv-steps" },
+              h("li", null, "In Checkmk, open Setup, then Users, and add a user with an automation secret and a read-only role."),
+              h("li", null, "Enter the site's address ending in the site name, the user's name and that secret."),
+              h("li", null, "If Checkmk is only reachable through a forward on this server, use http://host.docker.internal and the forward's port, and make the forward listen on the Docker address as well as on localhost.")),
+            [["url", "Site address", "http://monitor.example.com/mysite", "text"], ["user", "Automation user", "automation", "text"], ["secret", "Automation secret", c.connected ? "Leave blank to keep the saved one" : "", "password"]].map(function (f) {
+              return h("label", { key: f[0], className: "dv-field" }, h("span", null, f[1]),
+                h("input", { className: "dv-in", type: f[3], autoComplete: "off", spellCheck: false, placeholder: f[2], value: cm[f[0]],
+                  onChange: function (e) { var n = Object.assign({}, cm); n[f[0]] = e.target.value; setCm(n); } })); }),
+            h("div", { className: "dv-acts" },
+              h("button", { type: "button", className: "dv-btn", onClick: function () { setCm(null); } }, "Cancel"),
+              h("button", { type: "button", className: "dv-btn dv-primary", disabled: busy === "cm", onClick: function () {
+                call("cm", "/devices/checkmk", { method: "POST", body: JSON.stringify(cm) }).then(function (x) { if (x) setCm(null); }); } }, busy === "cm" ? "Checking…" : (c.connected ? "Save" : "Connect")))) : null,
+          !c.connected && !cm ? h("div", { key: "mn", className: "dv-dim" }, "Not connected. Connect Checkmk to see every monitored host and what is alerting.") : null,
+          m && !m.ok ? h("div", { key: "me", className: "dv-msg dv-bad" }, "The last read failed: " + m.error + (m.hosts.length ? " Showing the last good picture." : "")) : null,
+          m && m.hosts.length ? h("div", { key: "ml", className: "dv-list" }, m.hosts.map(function (x) {
+            var bad = x.state !== "up";
+            return h("div", { key: x.name, className: "dv-row dv-row-sm" + (bad ? " dv-row-bad" : "") },
+              h("div", { className: "dv-main" },
+                h("span", { className: "dv-dot" + (bad ? " dv-dot-bad" : (x.problems.length ? " dv-dot-warn" : " dv-dot-on")), "aria-hidden": "true" }),
+                h("div", { className: "dv-meta" },
+                  h("div", { className: "dv-name" }, x.name, bad ? h("span", { className: "dv-badge dv-badge-failed" }, x.state === "down" ? "Down" : "Unreachable") : null),
+                  h("div", { className: "dv-dim" }, [x.address, x.problems.length ? "" : (bad ? "" : "all checks OK")].filter(Boolean).join(" · ")),
+                  x.problems.map(function (p, i) { return h("div", { key: i, className: "dv-job" },
+                    h("span", { className: "dv-badge dv-badge-" + (SV[p.state] || "warn") }, p.state.charAt(0).toUpperCase() + p.state.slice(1)),
+                    h("span", { className: "dv-jobname" }, p.service), h("span", { className: "dv-dim" }, p.output)); })))); })) : null,
+          m ? h("div", { key: "mt", className: "dv-dim" }, "Read from Checkmk " + when(m.at) + ". Refreshes each minute while this page or an agent is looking.") : null
+        ];
       }
       function copy(text) {
         try { navigator.clipboard.writeText(text).then(function () { setCopied(true); }); } catch (e) {}
@@ -290,6 +332,7 @@
             h("button", { type: "button", className: "dv-btn", onClick: function () { setInst(null); } }, "Done"))) : null,
         comps.length ? h("div", { className: "dv-comps" }, comps.map(computer))
           : (add || inst || many ? null : h("div", { className: "dv-dim" }, "None yet. Add a computer to see its CPU, memory, disk space and Veeam backups here.")),
+        monitoring(),
         u.connected ? h("div", { className: "dv-h2" }, "Network") : null,
         (!u.connected || setup) ? form() : null,
         u.connected ? h("div", { className: "dv-stats" },

@@ -1535,6 +1535,13 @@ same run-and-verify path as agent proposals. Agents read the list with `my_devic
 list is empty or stale, press Scan now: the error from the controller is shown on the page.
 To add another source of devices, write its rows into `devices` with its own `source`.
 
+**Monitoring** reads a Checkmk site's REST API (`<site address>/check_mk/api/1.0`) with an
+automation user: hosts, and services whose state is not OK. The connection is stored encrypted
+in kv `checkmk_conf`; results are cached for a minute (`_cmk_read`). It never writes to Checkmk.
+If Checkmk only answers through an SSH forward on this server, the forward must also listen on
+the Docker bridge address (not only 127.0.0.1) and the site address is then
+`http://host.docker.internal:<port>/<site>`.
+
 **Computers and servers** report in themselves. **Add a computer** creates a row in
 `computers` (only a hash of the token is stored) and shows one install command. The
 command downloads `connectors/reporter/install.ps1` or `install.sh` from this box, which
