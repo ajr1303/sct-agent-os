@@ -7577,6 +7577,19 @@ def _soc_json(path):
         return None
 
 
+def _soc_public():
+    """Postiz's public address. The host scripts keep it in a file, because the address can
+    change (or first be set) after this service started with its environment."""
+    try:
+        with open(os.path.join(os.path.dirname(_SOC_STATE), "social-address.txt"), encoding="utf-8") as fh:
+            u = fh.read().strip().rstrip("/")
+        if re.match(r"^https?://[A-Za-z0-9.-]+(:\d{1,5})?$", u):
+            return u
+    except Exception:
+        pass
+    return (os.environ.get("POSTIZ_PUBLIC_URL") or "").rstrip("/")
+
+
 def _soc_key():
     v = _kv_get("social_key")
     try:
@@ -7719,7 +7732,7 @@ def _social_view(message=None):
     state = _soc_json(_SOC_STATE) or {}
     up = _soc_up()
     out = {"running": up, "state": state.get("state") or ("running" if up else "unknown"), "state_note": state.get("note") or "",
-           "public_url": (os.environ.get("POSTIZ_PUBLIC_URL") or "").rstrip("/"), "linked": False, "org": "", "accounts": [],
+           "public_url": _soc_public(), "linked": False, "org": "", "accounts": [],
            "platforms": [], "drafts": _soc_drafts("status='pending'"), "recent": _soc_drafts("status!='pending'")[:30],
            "applying": os.path.exists(_SOC_REQ), "apply": _soc_json(_SOC_RES), "error": ""}
     saved = set(json.loads(_kv_get("social_platforms") or "[]"))
