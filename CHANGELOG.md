@@ -2,6 +2,11 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.82.2] — 2026-12-01
+
+- Social: an approved post was marked "Sent" as soon as the posting service accepted it, even when the platform then refused it. Agent OS now reads the real outcome: a post shows "Checking it went out" until it is published, and one the platform refuses returns to the drafts with the platform's reason and what to do about it.
+- Social: the calendar reads the posting service's own state for each post (scheduled, sending, sent, failed) instead of guessing from the time.
+
 ## [0.82.1] — 2026-11-30
 
 - Docs: a build guide for installers (bare server to hand-over) and a client setup guide for owners (first sign-in to full configuration), linked from the README and the runbook.
