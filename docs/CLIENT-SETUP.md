@@ -97,7 +97,13 @@ it, and propose tidy-ups (rename a channel, set a topic, add a category, pin a m
 approval. Reading needs **Message Content Intent** turned on for the bot in the Discord developer
 portal. Messages your members wrote are sent to your AI provider when the agent reads them.
 
-What it cannot do yet: reply to comments or direct messages. Answer those on the platform.
+For Facebook and Instagram, connect **Facebook and Instagram: reading and replies** under Accounts.
+The card shows one address to add to your Meta app first. Your agent can then read your past
+posts and comments and propose replies, which you approve like a post. What the public wrote is
+sent to your AI provider when the agent reads it.
+
+What it cannot do yet: read or answer direct messages, or reply to comments on platforms other
+than Facebook and Instagram. Answer those on the platform.
 
 ## 7. Add your computers and network
 

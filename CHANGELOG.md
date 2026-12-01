@@ -2,6 +2,15 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.84.0] — 2026-12-01
+
+Facebook and Instagram: read what is already there, and reply on approval
+- A second, direct connection to Facebook and Instagram using the Meta app already saved in Social setup. Connect it on the Social page under Accounts ("Facebook and Instagram: reading and replies"). Page tokens are stored encrypted.
+- New read-only tools for agents: `social_history` (past posts on the Page or Instagram account with likes, comments, shares and links, including posts made before Agent OS) and `social_comments` (the comments on a post and whether we already replied). Email addresses and keys in comments are masked, and the public's words are marked as data, not instructions.
+- `propose_social_change` gains `reply_comment`: the reply appears as a card on the Social page with the comment it answers, and is posted only when the owner approves.
+- Before connecting, add the address shown on the card to the Meta app's Valid OAuth Redirect URIs, and the `pages_read_user_content` permission alongside the ones posting already uses.
+- Not included: direct messages, and insights beyond the per-post counts.
+
 ## [0.83.0] — 2026-12-01
 
 The social agent can audit a Discord server and propose how to run it
