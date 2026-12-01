@@ -18,7 +18,7 @@ A branded, self-hosted **agent operating system** from Suburban Cyber Technologi
 
 You need:
 
-- **A Linux server you control** (Ubuntu 22.04+ or Debian 12+), with sudo. At least 8 GB RAM, 2 CPU cores and 40 GB of disk; 16 GB / 4 cores / 80 GB recommended. See [Requirements](#requirements).
+- **A Linux server you control** (Ubuntu 22.04+ or Debian 12+), with sudo. At least 8 GB RAM, 2 CPU cores and 120 GB of disk; 16 GB / 4 cores / 250 GB recommended. See [Requirements](#requirements).
 - **An API key for the model your agents will use.** Anthropic, OpenAI, OpenRouter, MiniMax and others work; you enter it during Hermes' first-time setup.
 - **For long-term memory (optional): an OpenAI or OpenAI-compatible key.** Memory uses an embedding model, which Anthropic does not offer, so an Anthropic key alone cannot run it. The installer lets you skip memory and add it later.
 - **For a web address (optional): a Cloudflare account and a domain on it.** Without one you reach the dashboard over an SSH tunnel.
@@ -81,12 +81,13 @@ Agent OS installs the **full stack** (Hermes runtime, branded dashboard, connect
 | OS | Linux x86_64 | Ubuntu 22.04+ / Debian 12+ |
 | RAM | **8 GB** | **16 GB** |
 | CPU cores | 2 | 4 |
-| Free disk | **40 GB** (installer refuses under 30 GB) | 80 GB+ SSD |
+| Disk | **120 GB** (installer refuses under 60 GB free) | **250 GB** SSD; 500 GB if you post video or keep long backup history |
 | Network | Outbound HTTPS to Docker Hub, GitHub (incl. ghcr.io), PyPI, your LLM provider, and Cloudflare if tunnelled | |
 
 - **Minimum** is enough to try it and for a single owner with a few agents. The installer refuses below 8 GB RAM and warns below 16 GB.
 - **Recommended** is for a business that uses it every day: several agents, automations running, and backups building up.
 - **Social posting** (Postiz, with its own database, Redis and Temporal) needs about 3 GB more. It starts by itself on a server with 10 GB of RAM or more and stays off on a smaller one; plan on **12 GB** if you want it. `sudo ./scripts/social-setup.sh on|off` overrides that.
+- **Where the disk goes**, measured on a production server after its first week: the operating system about 10 GB, the container images about 30 GB, databases and agent files about 10 GB, and local backups about 2 GB a night kept for 14 days (about 30 GB, growing as your data grows). An update needs room for the new images beside the old ones, about 20 GB, before it removes the old ones. Uploaded pictures and video for social posts come on top. Container logs are capped and updates clean up after themselves, so those no longer grow without limit.
 - No GPU is needed: models run at your provider. Running models locally is a different sizing exercise.
 - The services' memory ceilings add up to about 10 GB, which is where these numbers come from. They have not been load-tested; check real use with `docker stats`.
 

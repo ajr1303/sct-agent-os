@@ -19,7 +19,7 @@ The operator runbook for standing up and looking after an Agent OS box. Two rule
 | Item | Value |
 |---|---|
 | OS | Ubuntu 22.04/24.04 LTS (or Debian) |
-| vCPU / RAM / disk | Minimum 2 vCPU / 8 GB / 40 GB. Recommended 4 vCPU / 16 GB / 80 GB+ SSD |
+| vCPU / RAM / disk | Minimum 2 vCPU / 8 GB / 120 GB. Recommended 4 vCPU / 16 GB / 250 GB SSD (500 GB with video or long backup history). See "Where the disk goes" in the README. |
 | Secure Boot | **On** (Microsoft UEFI CA template) |
 | Inbound ports | **None required** with a tunnel. |
 | Outbound | HTTPS to GitHub (incl. ghcr.io), Docker Hub, PyPI, the LLM provider, and (tunnel mode) Cloudflare |
