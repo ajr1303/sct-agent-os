@@ -247,7 +247,8 @@
             h("div", null, h("div", { className: "sx-name" }, mine ? "Your post" : x.agent), h("div", { className: "sx-wait" }, "Waiting for your approval"))),
           ed ? h("textarea", { className: "sx-in sx-text", rows: 5, "aria-label": "Post text", value: edit.text, onChange: function (e) { setEdit(Object.assign({}, edit, { text: e.target.value })); } })
              : h("div", { className: "sx-post" }, x.text),
-          x.image_view ? h("a", { href: x.image_view, target: "_blank", rel: "noopener noreferrer" }, h("img", { className: "sx-pic", src: x.image_view, alt: "Picture attached to this post", loading: "lazy" })) : null,
+          x.image_view ? h("a", { href: x.image_view, target: "_blank", rel: "noopener noreferrer" }, h("img", { className: "sx-pic", src: x.image_view, alt: "Picture attached to this post", loading: "lazy",
+            onError: function (e) { e.target.replaceWith(document.createTextNode("The picture for this post could not be loaded.")); } })) : null,
           h("div", { className: "sx-facts" },
             fact("For", h("div", { className: "sx-chips" }, x.accounts.map(function (a) { return h("span", { key: a.id, className: "sx-chip", title: a.name }, plat(a.platform) + (a.where ? " · " + a.where : "")); }))),
             fact("Goes out", ed ? h("input", { className: "sx-in sx-when", type: "datetime-local", "aria-label": "Publish at. Leave empty to post when approved.", value: edit.when, onChange: function (e) { setEdit(Object.assign({}, edit, { when: e.target.value })); } })

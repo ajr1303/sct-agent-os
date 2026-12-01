@@ -7915,9 +7915,52 @@ def _soc_drafts(where="1=1", args=()):
                 "r/" + d["extra"]["subreddit"] if acc["platform"] == "reddit" and d["extra"].get("subreddit") else "")
         d["run_at_words"] = _when_words(d["run_at"]) if d["run_at"] else ""
         img = d["image_url"] or ""
-        d["image_view"] = img.split("|", 1)[1] if img.startswith("postiz:") and "|" in img else img
+        d["image_view"] = d["extra"].get("image_view") or (img.split("|", 1)[1] if img.startswith("postiz:") and "|" in img else img)
         out.append(d)
     return out
+
+
+def _soc_upload_bytes(name, raw, ctype):
+    """Hand a picture or video to the posting service's library. Returns {"id", "path"}."""
+    key = _soc_key()
+    if not key:
+        raise ToolError("Link social posting first.")
+    try:
+        with httpx.Client(timeout=120.0) as c:
+            r = c.post(POSTIZ_URL + "/public/v1/upload", headers={"Authorization": key}, files={"file": (name, raw, ctype)})
+        j = r.json() if r.status_code < 400 else {}
+    except Exception:
+        j = {}
+    if not isinstance(j, dict) or not j.get("path"):
+        raise ToolError("The posting service did not accept that file.")
+    return {"id": str(j.get("id") or ""), "path": str(j["path"])}
+
+
+_SOC_IMG_HELP = ("For the picture, give the file number of an image made with generate_image (for example 4), or a public "
+                 "https link that ends in .png, .jpg, .jpeg, .gif, .webp or .mp4.")
+
+
+def _soc_image(ref):
+    """Turn what a draft was given for its picture into something the posting service can use.
+    Returns (stored value, address the Social page can show it from)."""
+    ref = str(ref or "").strip()
+    if not ref:
+        return "", ""
+    if ref.startswith("postiz:"):
+        if not re.match(r"^postiz:[A-Za-z0-9_-]{1,80}\|https?://[^\s\"'<>|]{4,500}$", ref):
+            raise ToolError(_SOC_IMG_HELP)
+        return ref, ""
+    m = re.match(r"^(?:.*?/chat/files/|file\s*#?\s*|#)?(\d{1,9})(?:[?#].*)?$", ref, re.I)
+    if m:      # a picture made here (generate_image) or attached in Chat: its bytes go to the posting service
+        f = _chat_get(int(m.group(1)), with_data=True)
+        if not f or not f.get("data") or not f.get("image"):
+            raise ToolError("File #%s is not a picture that is still kept. %s" % (m.group(1), _SOC_IMG_HELP))
+        kind = "jpeg" if f["image"] in ("jpg", "jpeg") else f["image"]
+        up = _soc_upload_bytes("picture-%s.%s" % (m.group(1), "jpg" if kind == "jpeg" else kind), f["data"], "image/" + kind)
+        return "postiz:%s|%s" % (re.sub(r"[^A-Za-z0-9_-]", "", up["id"])[:80] or "x", up["path"][:500]), "/api/connectors/chat/files/%s" % m.group(1)
+    if re.match(r"^https://[^\s\"'<>]{4,500}\.(png|jpe?g|gif|webp|mp4)(\?[^\s\"'<>]*)?$", ref, re.I):
+        return ref, ""
+    raise ToolError(_SOC_IMG_HELP)
 
 
 def _soc_new(text, account_ids, when, image_url, agent, why, opts=None):
@@ -7943,11 +7986,14 @@ def _soc_new(text, account_ids, when, image_url, agent, why, opts=None):
     ids = list(dict.fromkeys(ids))
     if not ids:
         raise ToolError("Choose at least one connected account.")
-    if image_url and not re.match(r"^(https://[^\s\"'<>]{4,500}|postiz:[A-Za-z0-9_-]{1,80}\|https?://[^\s\"'<>|]{4,500})$", image_url):
-        raise ToolError("image_url must be a public https link to the picture.")
+    if not image_url and any(accs[i]["platform"].startswith("instagram") for i in ids):
+        raise ToolError("An Instagram post needs a picture or video. " + _SOC_IMG_HELP)
+    image_url, image_view = _soc_image(image_url)
     run_at = _when(when)
     picked = [{"id": i, "name": accs[i]["name"], "platform": accs[i]["platform"]} for i in ids]
     opts, extra = opts or {}, {}
+    if image_view:
+        extra["image_view"] = image_view
     if opts.get("channel"):
         targets = [accs[i] for i in ids if accs[i]["platform"] in _SOC_PICK]
         if not targets:
@@ -8158,18 +8204,11 @@ async def social_upload(request: Request, _auth=Depends(require_auth)):
     raw = await request.body()
     if not raw or len(raw) > 25 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="The file is empty or larger than 25 MB.")
-    key = _soc_key()
-    if not key:
-        raise HTTPException(status_code=400, detail="Link social posting first.")
     try:
-        with httpx.Client(timeout=120.0) as c:
-            r = c.post(POSTIZ_URL + "/public/v1/upload", headers={"Authorization": key}, files={"file": (name, raw, ctype)})
-        j = r.json() if r.status_code < 400 else {}
-    except Exception:
-        j = {}
-    if not j.get("path"):
-        raise HTTPException(status_code=502, detail="The posting service did not accept that file.")
-    return {"id": str(j.get("id") or ""), "path": str(j["path"]), "name": name}
+        up = _soc_upload_bytes(name, raw, ctype)
+    except ToolError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return {"id": up["id"], "path": up["path"], "name": name}
 
 
 @app.post("/social/ask")
@@ -8412,6 +8451,13 @@ def social_change_decide(rid: int, what: str, _auth=Depends(require_auth)):
     return _social_view(result)
 
 
+def _soc_caller(a):
+    """Who a draft or change is from. A caller with no agent id is the assistant on this server."""
+    if str(a.get("agent_id") or ""):
+        return _app_caller(a)
+    return (_soc_agent() or {}).get("name") or "Your assistant"
+
+
 def t_propose_social_change(a):
     """Ask the owner to approve a change to the social accounts. Nothing happens until they do."""
     kind = str(a.get("kind") or "")
@@ -8422,7 +8468,7 @@ def t_propose_social_change(a):
         if con.execute("SELECT 1 FROM social_changes WHERE status='pending' AND summary=?", (summary,)).fetchone():
             return json.dumps({"ok": True, "status": "already waiting for the owner's approval on the Social page"})
         rid = con.execute("INSERT INTO social_changes(kind, payload, summary, agent, why, status, created_at) VALUES(?,?,?,?,?,?,?)",
-                          (kind, json.dumps(payload), summary, _clip(_app_caller(a) or "Agent", 60), _clip(str(a.get("why") or ""), 400),
+                          (kind, json.dumps(payload), summary, _clip(_soc_caller(a) or "Agent", 60), _clip(str(a.get("why") or ""), 400),
                            "pending", _now().isoformat())).lastrowid
         con.commit()
     return json.dumps({"ok": True, "change": rid, "status": "waiting for the owner's approval on the Social page",
@@ -8917,7 +8963,7 @@ def t_draft_social_post(a):
     if isinstance(accounts, str):
         accounts = [x for x in re.split(r"\s*,\s*", accounts) if x]
     rid = _soc_new(a.get("text"), accounts or [], str(a.get("when") or ""), str(a.get("image_url") or "").strip(),
-                   _app_caller(a), str(a.get("why") or ""),
+                   _soc_caller(a), str(a.get("why") or ""),
                    {"channel": a.get("channel"), "title": a.get("title"), "subreddit": a.get("subreddit")})
     return json.dumps({"ok": True, "draft": rid, "status": "waiting for the owner's approval on the Social page",
                        "note": "Do not ask the owner about it in a task as well; the Social page shows it."})
@@ -13251,8 +13297,9 @@ def t_generate_image(a):
         except (ToolError, ValueError) as e:
             saved = " It was not saved to a project: %s" % e
     return ("Image made (file #%d).%s To show it to the owner, put this line in your answer exactly as written, on "
-            "its own line:\n![%s](/api/connectors/chat/files/%d)\nIt is also saved at %s . Do not describe it as "
-            "posted or published: nothing has been posted anywhere." % (f["id"], saved, title, f["id"], f["path"]))
+            "its own line:\n![%s](/api/connectors/chat/files/%d)\nIt is also saved at %s . For a social post, pass "
+            "image_url=\"%d\" to draft_social_post. Do not describe it as "
+            "posted or published: nothing has been posted anywhere." % (f["id"], saved, title, f["id"], f["path"], f["id"]))
 
 
 def t_save_chat_file_to_project(a):
@@ -13497,7 +13544,7 @@ MCP_TOOLS = {
         _schema({"text": {"type": "string", "description": "The post exactly as it should appear"},
                  "accounts": {"type": "array", "items": {"type": "string"}, "description": "Account names, platforms or ids from social_accounts"},
                  "when": {"type": "string", "description": "When to publish, as a full time with its offset. Leave out to publish when approved."},
-                 "image_url": {"type": "string", "description": "Optional public https link to one picture"},
+                 "image_url": {"type": "string", "description": "The picture: the file number from generate_image (for example 4), or a public https link ending in .png, .jpg, .gif, .webp or .mp4. Instagram needs one. Never invent a link."},
                  "why": {"type": "string", "description": "One line for the owner: what this post is for"},
                  "channel": {"type": "string", "description": "Discord or Slack channel, or Pinterest board, for this one post (a name from social_accounts). Leave out to use the account's usual one."},
                  "subreddit": {"type": "string", "description": "Reddit only, required there: the subreddit name without r/"},
