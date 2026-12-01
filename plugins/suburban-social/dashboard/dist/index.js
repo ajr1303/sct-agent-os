@@ -458,6 +458,12 @@
                 onClick: function () { call("meta", "/social/meta/connect").then(function (x) { if (x && x.url) window.location.href = x.url; }); } }, d.meta.pages.length ? "Connect again" : "Connect"),
               d.meta.pages.length ? confirmBtn("metaoff", "Disconnect", "Press again to disconnect", function () { call("metaoff", "/social/meta", undefined, "DELETE"); }) : null)),
           d.meta.error ? h("div", { className: "sx-msg sx-bad" }, d.meta.error) : null,
+          d.meta.pages.length && d.meta.auto ? h("div", { className: "sx-row" },
+            h("div", { className: "sx-grow sx-dim" }, d.meta.auto.on
+              ? "Checking for new comments a few times a day. " + who.name + " drafts replies and each one waits here for your approval." + (d.meta.auto.note ? " Last check had a problem: " + d.meta.auto.note : "")
+              : "New comments are only read when you ask. Turn this on to have " + who.name + " draft replies as comments come in; nothing is posted without your approval."),
+            h("button", { type: "button", className: "sx-btn" + (d.meta.auto.on ? "" : " sx-primary"), "aria-pressed": !!d.meta.auto.on, disabled: busy === "auto",
+              onClick: function () { call("auto", "/social/comments/auto", { on: !d.meta.auto.on }); } }, d.meta.auto.on ? "Turn off" : "Draft replies automatically")) : null,
           !d.meta.pages.length ? h("div", { className: "sx-dim" }, !d.meta.ready
             ? "Save the Facebook app keys in Setup first, then update Agent OS."
             : h("span", null, "Before you press Connect, in your Meta app add this address under Facebook Login, Settings, Valid OAuth Redirect URIs: ",

@@ -1543,6 +1543,12 @@ kept Fernet-encrypted in kv `meta_conn`. Graph version and scopes can be overrid
 `META_GRAPH_VERSION` and `META_SCOPES`. Tools: `social_history`, `social_comments`; change kind
 `reply_comment`. A permission the app lacks comes back as a plain message naming it.
 
+Comment replies (0.85): `social_inbox` lists unanswered comments (last 8 posts per network, 14
+days); `draft_comment_reply` is `reply_comment` under a findable name. The automatic check
+(`POST /social/comments/auto`, state in kv `social_comment_check`) runs from the watch pass every
+four hours, makes one task for the social agent with up to 15 comments it has not handed over
+before, and makes none when there is nothing new.
+
 Self-healing for oversized tasks: on a run that ends at the step limit the watch nudges, then
 tells the agent to split and do nothing else, then reassigns the task to the lead to split
 (`stuck_watch` kind `autosplit`, once per task). Unnamed failures are counted in kv
