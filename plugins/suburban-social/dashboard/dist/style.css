@@ -111,3 +111,9 @@
   .sx-fact{flex-direction:column;gap:3px}
 }
 @media (prefers-reduced-motion:reduce){.sx-hop,.sx-cheer .sx-hop{animation:none}.sx-rover{transition:none}}
+
+/* media attached to a request for the social agent */
+.sx-chip-x{display:inline-flex;align-items:center;gap:6px;padding:3px 4px 3px 6px}
+.sx-thumb{width:28px;height:28px;object-fit:cover;display:block}
+.sx-x{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0 6px;font-size:16px;line-height:1}
+.sx-x:hover,.sx-x:focus-visible{color:#ff9a9a;outline:none}

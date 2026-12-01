@@ -86,6 +86,23 @@
       s = useState({ x: 6, flip: false }); var pos = s[0], setPos = s[1];
       s = useState(0); var tick = s[0], setTick = s[1];
       s = useState(""); var text = s[0], setText = s[1];
+      s = useState([]); var media = s[0], setMedia = s[1];      // [{id, name}] attached for this request
+      s = useState(""); var upErr = s[0], setUpErr = s[1];
+      s = useState(0);  var upping = s[0], setUpping = s[1];
+      function addMedia(e) {
+        var list = Array.prototype.slice.call(e.target.files || []); e.target.value = "";
+        setUpErr("");
+        list.slice(0, 6 - media.length).forEach(function (f) {
+          if (!/^image\/(png|jpeg|gif|webp)$|^video\/mp4$/.test(f.type)) { setUpErr("Attach PNG, JPG, GIF or WebP pictures, or MP4 video."); return; }
+          setUpping(function (n) { return n + 1; });
+          fetch("/api/connectors/chat/files?name=" + encodeURIComponent(f.name), { method: "POST", credentials: "same-origin",
+            headers: { "Content-Type": "application/octet-stream" }, body: f })
+            .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.detail || "That file could not be added."); return j; }); })
+            .then(function (j) { setMedia(function (m) { return m.concat([{ id: j.id, name: f.name }]); }); })
+            .catch(function (er) { setUpErr(String(er.message || er)); })
+            .then(function () { setUpping(function (n) { return n - 1; }); });
+        });
+      }
       useEffect(function () {
         if (CALM) return;
         var t = setInterval(function () {
@@ -98,7 +115,8 @@
       var lines = props.lines && props.lines.length ? props.lines : ["Tell me what you would like posted."];
       var line = props.say || lines[tick % lines.length];
       var right = pos.x > 52;
-      function send() { var t = text.trim(); if (t.length < 4 || props.busy) return; props.onAsk(t).then(function (ok) { if (ok) setText(""); }); }
+      function send() { var t = text.trim(); if (t.length < 4 || props.busy || upping) return;
+        props.onAsk(t, media.map(function (m) { return m.id; })).then(function (ok) { if (ok) { setText(""); setMedia([]); } }); }
       return h("section", { className: "sx-stage" + (props.cheer ? " sx-cheer" : ""), "aria-label": who.name + ", your social media agent" },
         h("div", { className: "sx-track" },
           h("div", { className: "sx-rover", style: { left: pos.x + "%" } },
@@ -109,7 +127,15 @@
         h("form", { className: "sx-ask", onSubmit: function (e) { e.preventDefault(); send(); } },
           h("input", { className: "sx-in sx-grow", type: "text", maxLength: 2000, "aria-label": "Tell " + who.name + " what to post", value: text,
             placeholder: "Tell " + who.name + " what to post. For example: three posts about our holiday hours", onChange: function (e) { setText(e.target.value); } }),
-          h("button", { type: "submit", className: "sx-btn sx-primary", disabled: props.busy || text.trim().length < 4 }, props.busy ? "Sending…" : "Send")));
+          h("label", { className: "sx-btn sx-file" }, upping ? "Adding…" : "Add media",
+            h("input", { type: "file", multiple: true, accept: "image/png,image/jpeg,image/gif,image/webp,video/mp4", disabled: !!upping || media.length >= 6,
+              "aria-label": "Add pictures or video for " + who.name + " to use", onChange: addMedia })),
+          h("button", { type: "submit", className: "sx-btn sx-primary", disabled: props.busy || !!upping || text.trim().length < 4 }, props.busy ? "Sending…" : "Send")),
+        media.length || upErr ? h("div", { className: "sx-chips" },
+          media.map(function (m) { return h("span", { key: m.id, className: "sx-chip sx-chip-x" },
+            /\.mp4$/i.test(m.name) ? null : h("img", { className: "sx-thumb", src: "/api/connectors/chat/files/" + m.id, alt: "" }), m.name,
+            h("button", { type: "button", className: "sx-x", "aria-label": "Remove " + m.name, onClick: function () { setMedia(media.filter(function (y) { return y.id !== m.id; })); } }, "×")); }),
+          upErr ? h("span", { className: "sx-dim", role: "alert" }, upErr) : null) : null);
     }
     function dayKey(dt) { return dt.getFullYear() + "-" + (dt.getMonth() + 1) + "-" + dt.getDate(); }
     function clock(iso) { try { return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); } catch (e) { return ""; } }
@@ -356,7 +382,7 @@
             h("button", { type: "button", className: "sx-btn", onClick: function () { load(); } }, "Refresh"),
             ready ? h("button", { type: "button", className: "sx-btn", onClick: function () { setSetupOpen(!setupOpen); } }, setupOpen ? "Hide setup" : "Setup") : null)),
         h(Stage, { agent: who, lines: lines, say: say, cheer: cheer, busy: busy === "ask",
-          onAsk: function (t) { return call("ask", "/social/ask", { text: t }).then(function (x) { if (x) { speak(x.message || "I have it."); setMsg(null); } return !!x; }); } }),
+          onAsk: function (t, files) { return call("ask", "/social/ask", { text: t, files: files || [] }).then(function (x) { if (x) { speak(x.message || "I have it."); setMsg(null); } return !!x; }); } }),
         msg ? h("div", { className: "sx-msg sx-good", role: "status" }, msg) : null,
         err ? h("div", { className: "sx-msg sx-bad", role: "alert" }, err) : null,
         d.error ? h("div", { className: "sx-msg sx-bad" }, d.error) : null,

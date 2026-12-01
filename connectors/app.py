@@ -7953,8 +7953,12 @@ def _soc_image(ref):
     m = re.match(r"^(?:.*?/chat/files/|file\s*#?\s*|#)?(\d{1,9})(?:[?#].*)?$", ref, re.I)
     if m:      # a picture made here (generate_image) or attached in Chat: its bytes go to the posting service
         f = _chat_get(int(m.group(1)), with_data=True)
-        if not f or not f.get("data") or not f.get("image"):
-            raise ToolError("File #%s is not a picture that is still kept. %s" % (m.group(1), _SOC_IMG_HELP))
+        video = bool(f) and not f.get("image") and str(f.get("name") or "").lower().endswith(".mp4")
+        if not f or not f.get("data") or not (f.get("image") or video):
+            raise ToolError("File #%s is not a picture or video that is still kept. %s" % (m.group(1), _SOC_IMG_HELP))
+        if video:
+            up = _soc_upload_bytes("video-%s.mp4" % m.group(1), f["data"], "video/mp4")
+            return "postiz:%s|%s" % (re.sub(r"[^A-Za-z0-9_-]", "", up["id"])[:80] or "x", up["path"][:500]), ""
         kind = "jpeg" if f["image"] in ("jpg", "jpeg") else f["image"]
         up = _soc_upload_bytes("picture-%s.%s" % (m.group(1), "jpg" if kind == "jpeg" else kind), f["data"], "image/" + kind)
         return "postiz:%s|%s" % (re.sub(r"[^A-Za-z0-9_-]", "", up["id"])[:80] or "x", up["path"][:500]), "/api/connectors/chat/files/%s" % m.group(1)
@@ -8087,6 +8091,7 @@ def _soc_reconcile(cal):
 # has to open the posting service's own screens for day-to-day work.
 class SocialAsk(BaseModel):
     text: str
+    files: list[int] = []      # pictures or videos the owner attached (chat file numbers)
 
 
 def _soc_text(html):
@@ -8221,10 +8226,20 @@ def social_ask(b: SocialAsk, _auth=Depends(require_auth)):
     if not who:
         raise HTTPException(status_code=400, detail="There is no agent on the team yet to hand this to.")
     cid = _pc_company_id()
+    media = []
+    for fid in list(b.files)[:6]:
+        f = _chat_get(int(fid))
+        if not f or not (f.get("image") or str(f.get("name") or "").lower().endswith(".mp4")):
+            raise HTTPException(status_code=400, detail="One of the attached files is not a picture or an MP4 video.")
+        media.append("- file #%d: %s (%s), saved at %s" % (f["id"], _rclip(f["name"], 80), "picture" if f.get("image") else "video", f["path"]))
+    attached = ("\n\nThe owner attached %d file%s for these posts:\n%s\nLook at each picture before you write about it. To put one on "
+                "a post, pass its file number as image_url to draft_social_post (for example image_url=\"%s\"). Use the owner's media, "
+                "not a generated picture, unless they ask for one." % (len(media), "" if len(media) == 1 else "s", "\n".join(media),
+                                                                     re.search(r"#(\d+)", media[0]).group(1))) if media else ""
     body = {"title": _clip("Social posts: " + text.splitlines()[0], 120), "status": "todo", "assigneeAgentId": who["id"], "allowDuplicate": True,
-            "description": "From the owner, on the Social page:\n\n%s\n\nCall social_accounts to see the connected accounts, then write each "
+            "description": "From the owner, on the Social page:\n\n%s%s\n\nCall social_accounts to see the connected accounts, then write each "
                            "post with draft_social_post (one call per post, with a one-line why). The owner approves them on the Social "
-                           "page, so do not ask for approval in this task. Finish with complete_task." % text}
+                           "page, so do not ask for approval in this task. Finish with complete_task." % (text, attached)}
     try:
         _pc_send("POST", "/api/companies/" + _safe_id(str(cid)) + "/issues", body, what="create the task")
     except HTTPException as e:

@@ -7,6 +7,7 @@ All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 - Social: an agent can attach a picture it made. `draft_social_post` takes the file number from `generate_image` (or a chat picture's address) and hands the picture itself to the posting service, so the draft shows it and the platform receives it. Before, an agent could only give a web link, and a made-up one failed at approval.
 - Social: a draft with a link that is not a picture, or an Instagram draft with no picture, is refused when the agent writes it, with what to do, instead of failing after the owner approves.
 - Social: drafts written by the assistant on this server are shown under the social agent's name instead of "Chat or an agent on this box".
+- Social: **Add media** beside the box where you tell the social agent what to post. Attach up to six pictures or MP4 videos (20 MB each); the agent is told to look at them and use them on the posts.
 
 ## [0.84.0] — 2026-12-01
 
