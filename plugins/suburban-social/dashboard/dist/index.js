@@ -420,6 +420,22 @@
         d.linked ? (d.accounts.length ? h("div", { className: "sx-col" }, d.accounts.map(accountCard))
           : h("div", { className: "sx-dim" }, "No account is connected yet. Add a platform in step 4.")) : null,
 
+        d.linked && d.meta ? h("div", { className: "sx-acct" + (d.meta.error ? " sx-acct-bad" : "") },
+          h("div", { className: "sx-row" },
+            h("div", { className: "sx-grow" }, h("div", { className: "sx-name" }, "Facebook and Instagram: reading and replies"),
+              h("div", { className: "sx-dim" }, d.meta.pages.length
+                ? "Connected: " + d.meta.pages.map(function (p) { return p.name + (p.instagram ? " and @" + p.instagram : ""); }).join(", ") + ". " + who.name + " can read past posts and comments, and propose replies for your approval."
+                : "Lets " + who.name + " read what is already on your Page and Instagram, and propose replies to comments. Nothing is posted without your approval.")),
+            h("div", { className: "sx-acts" },
+              h("button", { type: "button", className: "sx-btn" + (d.meta.pages.length ? "" : " sx-primary"), disabled: busy === "meta" || !d.meta.ready,
+                onClick: function () { call("meta", "/social/meta/connect").then(function (x) { if (x && x.url) window.location.href = x.url; }); } }, d.meta.pages.length ? "Connect again" : "Connect"),
+              d.meta.pages.length ? confirmBtn("metaoff", "Disconnect", "Press again to disconnect", function () { call("metaoff", "/social/meta", undefined, "DELETE"); }) : null)),
+          d.meta.error ? h("div", { className: "sx-msg sx-bad" }, d.meta.error) : null,
+          !d.meta.pages.length ? h("div", { className: "sx-dim" }, !d.meta.ready
+            ? "Save the Facebook app keys in Setup first, then update Agent OS."
+            : h("span", null, "Before you press Connect, in your Meta app add this address under Facebook Login, Settings, Valid OAuth Redirect URIs: ",
+                h("code", { className: "sx-code" }, d.meta.redirect), " and make sure the app has these permissions: " + d.meta.scopes.join(", ") + ".")) : null) : null,
+
         d.recent.length ? h("div", { className: "sx-h2" }, "Recently decided") : null,
         d.recent.length ? h("div", { className: "sx-list" }, d.recent.map(function (x) {
           return h("div", { key: x.id, className: "sx-item" },

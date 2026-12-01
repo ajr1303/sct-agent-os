@@ -1535,6 +1535,14 @@ token, read only, capped at 50 messages a call with keys and email addresses mas
 needs the bot's Message Content Intent. Further approval-gated kinds: `rename_channel`,
 `set_topic`, `create_category`, `move_channel`, `pin_message`. There is no delete.
 
+Facebook and Instagram reading (0.84): connectors gets the Meta app as `META_APP_ID` /
+`META_APP_SECRET` (from `SOCIAL_FACEBOOK_APP_ID` / `_SECRET`). `POST /social/meta/connect` returns
+the Facebook sign-in address; Facebook returns to `/api/connectors/social/meta/callback` on the
+dashboard host, which is trusted by a one-time state (10 minutes). The long-lived Page tokens are
+kept Fernet-encrypted in kv `meta_conn`. Graph version and scopes can be overridden with
+`META_GRAPH_VERSION` and `META_SCOPES`. Tools: `social_history`, `social_comments`; change kind
+`reply_comment`. A permission the app lacks comes back as a plain message naming it.
+
 Self-healing for oversized tasks: on a run that ends at the step limit the watch nudges, then
 tells the agent to split and do nothing else, then reassigns the task to the lead to split
 (`stuck_watch` kind `autosplit`, once per task). Unnamed failures are counted in kv

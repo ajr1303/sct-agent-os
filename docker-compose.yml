@@ -123,6 +123,9 @@ services:
       POSTIZ_PUBLIC_URL: "${POSTIZ_PUBLIC_URL:-}"
       # The Discord bot, so an approved "create a channel" can be carried out.
       SOCIAL_DISCORD_BOT_TOKEN: "${SOCIAL_DISCORD_BOT_TOKEN_ID:-}"
+      # The owner's Meta app, for reading their Page and Instagram and replying on approval.
+      META_APP_ID: "${SOCIAL_FACEBOOK_APP_ID:-}"
+      META_APP_SECRET: "${SOCIAL_FACEBOOK_APP_SECRET:-}"
       # Orchestration bridge target. Bundled Paperclip by default; for the
       # connect-to-existing path, override PAPERCLIP_URL (+ PAPERCLIP_API_KEY,
       # PAPERCLIP_COMPANY_ID) in .env. The bridge is read-only (GET) by design.
