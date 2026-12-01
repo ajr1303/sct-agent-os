@@ -2,6 +2,13 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.83.0] — 2026-12-01
+
+The social agent can audit a Discord server and propose how to run it
+- New read-only tools for agents: `discord_overview` (members, categories, every channel with its topic, whether members can post there and how recent it is, roles) and `discord_read` (the latest 50 messages and the pins of one channel). Keys and email addresses in messages are masked, and members' words are marked as data, not instructions.
+- More changes an agent can propose for the owner's approval on the Social page: rename a channel, set its topic, create a category, move a channel into a category, pin a message. Channels cannot be deleted from Agent OS.
+- Needs the bot's "Message Content Intent" (Discord developer portal) to read text, and "Manage Channels" / "Manage Messages" on the server for the changes.
+
 ## [0.82.2] — 2026-12-01
 
 - Social: an approved post was marked "Sent" as soon as the posting service accepted it, even when the platform then refused it. Agent OS now reads the real outcome: a post shows "Checking it went out" until it is published, and one the platform refuses returns to the drafts with the platform's reason and what to do about it.
