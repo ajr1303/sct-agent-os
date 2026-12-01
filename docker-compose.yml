@@ -1,4 +1,11 @@
 name: agent-os
+# Every container's log is capped (3 files of 20 MB), so logs cannot fill the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
 services:
   hermes:
     # Pinned by digest so every install runs the build this release was tested on
@@ -7,6 +14,7 @@ services:
     # Override per box with HERMES_IMAGE in .env.
     image: ${HERMES_IMAGE:-nousresearch/hermes-agent@sha256:276d44685c65c0cb2a25f190b63c65c8906f9dc76486fb1c05ae71b5826bda08}
     container_name: agent-os-hermes
+    logging: *logging
     restart: unless-stopped
     command: gateway run
     ports:
@@ -34,6 +42,7 @@ services:
   proxy:
     image: nginx:1.27-alpine
     container_name: agent-os-proxy
+    logging: *logging
     restart: unless-stopped
     depends_on: [hermes]
     ports:
@@ -66,6 +75,7 @@ services:
     profiles: ["tunnel"]
     image: cloudflare/cloudflared:${CLOUDFLARED_TAG:-2026.7.3}
     container_name: agent-os-cloudflared
+    logging: *logging
     restart: unless-stopped
     depends_on: [proxy]
     command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:-}
@@ -84,6 +94,7 @@ services:
     profiles: ["control-plane"]
     image: nginx:1.27-alpine
     container_name: agent-os-gateway-tls
+    logging: *logging
     restart: unless-stopped
     depends_on: [hermes]
     volumes:
@@ -107,6 +118,7 @@ services:
     build: ./connectors
     image: agent-os/connectors:0.1
     container_name: agent-os-connectors
+    logging: *logging
     restart: unless-stopped
     depends_on: [hermes]
     # Lets the service reach something that listens on this server itself, such as an SSH
@@ -192,6 +204,7 @@ services:
     # Pinned by digest: n8n 2.47.5. Upgrade the same way as Hermes above.
     image: ${N8N_IMAGE:-n8nio/n8n@sha256:e29e9cc965a16d07d989f115f729f8a1c7aff58688d4850247fa495d4d7aae2f}
     container_name: agent-os-n8n
+    logging: *logging
     restart: unless-stopped
     ports:
       # Loopback-only, never the LAN: reached through the dashboard / tunnel / SSH
@@ -243,6 +256,7 @@ services:
     # builds it from the pinned upstream commit above instead.
     image: ${PAPERCLIP_IMAGE:-ghcr.io/ajr1303/agent-os-paperclip:253bf07}
     container_name: agent-os-paperclip
+    logging: *logging
     restart: unless-stopped
     pids_limit: 2048
     stop_grace_period: 90s
@@ -292,6 +306,7 @@ services:
     profiles: ["memory"]
     image: pgvector/pgvector:pg16
     container_name: agent-os-honcho-db
+    logging: *logging
     restart: unless-stopped
     environment:
       POSTGRES_DB: honcho
@@ -319,6 +334,7 @@ services:
       dockerfile: Dockerfile
     image: ${HONCHO_IMAGE:-ghcr.io/ajr1303/agent-os-honcho:70c6762}
     container_name: agent-os-honcho-api
+    logging: *logging
     restart: unless-stopped
     entrypoint: ["sh", "docker/entrypoint.sh"]
     depends_on:
@@ -345,6 +361,7 @@ services:
       dockerfile: Dockerfile
     image: ${HONCHO_IMAGE:-ghcr.io/ajr1303/agent-os-honcho:70c6762}
     container_name: agent-os-honcho-deriver
+    logging: *logging
     restart: unless-stopped
     entrypoint: ["/app/.venv/bin/python", "-m", "src.deriver"]
     depends_on:
@@ -363,6 +380,7 @@ services:
     profiles: ["social"]
     image: ${POSTIZ_IMAGE:-ghcr.io/gitroomhq/postiz-app:latest}
     container_name: agent-os-postiz
+    logging: *logging
     restart: unless-stopped
     ports:
       - "${INTERNAL_BIND:-127.0.0.1}:4007:5000"
@@ -426,6 +444,7 @@ services:
     profiles: ["social"]
     image: postgres:17-alpine
     container_name: agent-os-postiz-db
+    logging: *logging
     restart: unless-stopped
     environment:
       POSTGRES_USER: postiz
@@ -445,6 +464,7 @@ services:
     profiles: ["social"]
     image: redis:7.2
     container_name: agent-os-postiz-redis
+    logging: *logging
     restart: unless-stopped
     volumes:
       - postiz-redis:/data
@@ -461,6 +481,7 @@ services:
     profiles: ["social"]
     image: elasticsearch:7.17.27
     container_name: agent-os-temporal-es
+    logging: *logging
     restart: unless-stopped
     environment:
       - cluster.routing.allocation.disk.threshold_enabled=true
@@ -484,6 +505,7 @@ services:
     profiles: ["social"]
     image: postgres:16
     container_name: agent-os-temporal-db
+    logging: *logging
     restart: unless-stopped
     environment:
       POSTGRES_USER: temporal
@@ -502,6 +524,7 @@ services:
     profiles: ["social"]
     image: temporalio/auto-setup:1.28.1
     container_name: agent-os-temporal
+    logging: *logging
     restart: unless-stopped
     depends_on:
       temporal-db: { condition: service_healthy }
