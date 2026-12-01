@@ -92,6 +92,11 @@ Then use it:
 - **Calendar** shows what is coming up and what went out. **Results** on each account shows how
   it is doing.
 
+For Discord, your agent can also read the server's layout and recent messages to plan how to run
+it, and propose tidy-ups (rename a channel, set a topic, add a category, pin a message) for your
+approval. Reading needs **Message Content Intent** turned on for the bot in the Discord developer
+portal. Messages your members wrote are sent to your AI provider when the agent reads them.
+
 What it cannot do yet: reply to comments or direct messages. Answer those on the platform.
 
 ## 7. Add your computers and network

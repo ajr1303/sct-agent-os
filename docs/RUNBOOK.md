@@ -1530,6 +1530,11 @@ approves or declines on the Social page (`POST /social/changes/{id}/approve|decl
 account by name), `cancel_post`, `set_destination`. Per-post channel, subreddit and title are
 kept in `social_posts.extra`.
 
+Discord audit (0.83): `discord_overview` and `discord_read` call Discord's REST API with the bot
+token, read only, capped at 50 messages a call with keys and email addresses masked. Reading text
+needs the bot's Message Content Intent. Further approval-gated kinds: `rename_channel`,
+`set_topic`, `create_category`, `move_channel`, `pin_message`. There is no delete.
+
 Self-healing for oversized tasks: on a run that ends at the step limit the watch nudges, then
 tells the agent to split and do nothing else, then reassigns the task to the lead to split
 (`stuck_watch` kind `autosplit`, once per task). Unnamed failures are counted in kv
