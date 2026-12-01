@@ -2,6 +2,11 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.82.1] — 2026-11-30
+
+- Docs: a build guide for installers (bare server to hand-over) and a client setup guide for owners (first sign-in to full configuration), linked from the README and the runbook.
+- Help now lists Live, Social, Automations, My devices and Connections.
+
 ## [0.82.0] — 2026-11-30
 
 The social agent can manage the accounts, with every change approved by the owner

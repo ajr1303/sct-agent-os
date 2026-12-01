@@ -13,14 +13,19 @@
     var PAGES = [
       ["/overview", "Overview", "Today at a glance: a short summary, today's idea, decisions waiting on you, your team and a security check."],
       ["/sc-chat", "Chat", "Talk to your assistant. Ask it for anything; it hands work to the right agent."],
+      ["/live", "Live", "Who is working on what right now, and what just came in."],
       ["/tasks", "Tasks", "Everything the team is working on. Decisions that need you are at the top, with buttons to approve or decline."],
+      ["/social", "Social", "Your social accounts, posts waiting for your approval, the calendar and results."],
       ["/plan", "Plan", "The one-page business plan your team works from. Ask your lead agent to change it, or edit it yourself."],
       ["/team-files", "Files", "Reports, drafts and lists your agents have handed over."],
       ["/projects", "Projects", "Keep the files, notes and tasks for one piece of work together."],
       ["/memory", "Memory", "What your assistant has learned about you, and a way to remove anything that is wrong."],
       ["/team", "Agents", "Your agents: what each one does, its instructions and its AI model."],
+      ["/automations", "Automations", "Scheduled jobs that run without an agent, and the automatic check that unsticks work."],
       ["/usage", "Usage", "How much AI each provider and agent has used, and what it cost."],
       ["/ai-models", "AI models", "Choose the AI model, connect providers, and see advice on cheaper or stronger models."],
+      ["/devices", "My devices", "Your computers, network and monitoring, and the backups running on each machine."],
+      ["/connections", "Connections", "Connect the business apps, mailboxes and booking tools your agents may use."],
       ["/backups", "Backups", "Nightly copies of everything, and how to keep one off this server."],
       ["/security", "Account", "Your name and password, two-step sign-in, and a few switches for how the team behaves."]
     ];
