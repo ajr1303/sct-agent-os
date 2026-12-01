@@ -2,6 +2,13 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.85.0] — 2026-12-01
+
+Comments on Facebook and Instagram: an inbox, reply drafts, and an automatic check
+- `social_inbox` for agents: comments from the public on recent posts that have no answer from us yet.
+- `draft_comment_reply` for agents: saves a reply as a card on the Social page, posted only when the owner approves. (This was possible through `propose_social_change`, but the assistant could not find it under that name.)
+- "Draft replies automatically" on the Facebook and Instagram card: every four hours Agent OS looks for new unanswered comments without using a model, and only when there are some does it give the social agent one task to draft replies. Each comment is handed over once. Replies still wait for approval.
+
 ## [0.84.1] — 2026-12-01
 
 - Social: an agent can attach a picture it made. `draft_social_post` takes the file number from `generate_image` (or a chat picture's address) and hands the picture itself to the posting service, so the draft shows it and the platform receives it. Before, an agent could only give a web link, and a made-up one failed at approval.
