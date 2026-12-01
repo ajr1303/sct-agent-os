@@ -35,7 +35,7 @@
     var PLAT = { facebook: "Facebook", instagram: "Instagram", "instagram-standalone": "Instagram", x: "X", linkedin: "LinkedIn", "linkedin-page": "LinkedIn page",
       reddit: "Reddit", discord: "Discord", youtube: "YouTube", tiktok: "TikTok", threads: "Threads", pinterest: "Pinterest", bluesky: "Bluesky", mastodon: "Mastodon" };
     function plat(id) { return PLAT[id] || id; }
-    var STATUS = { scheduled: "Scheduled", sent: "Sent", declined: "Declined", sending: "Sending", cancelled: "Cancelled" };
+    var STATUS = { scheduled: "Scheduled", sent: "Sent", declined: "Declined", sending: "Sending", queued: "Checking it went out", cancelled: "Cancelled" };
 
     var DROIDS = {
       commander: "<ellipse cx=\"32\" cy=\"61\" rx=\"13\" ry=\"2\" fill=\"@C@\" opacity=\".25\"/><rect x=\"30\" y=\"2\" width=\"4\" height=\"10\" rx=\"2\" fill=\"@C@\"/><rect x=\"23.5\" y=\"5\" width=\"3\" height=\"7\" rx=\"1.5\" fill=\"@C@\" opacity=\".7\"/><rect x=\"37.5\" y=\"5\" width=\"3\" height=\"7\" rx=\"1.5\" fill=\"@C@\" opacity=\".7\"/><rect x=\"6\" y=\"32\" width=\"8\" height=\"15\" rx=\"4\" fill=\"@C@\" opacity=\".55\"/><rect x=\"50\" y=\"32\" width=\"8\" height=\"15\" rx=\"4\" fill=\"@C@\" opacity=\".55\"/><rect x=\"13\" y=\"10\" width=\"38\" height=\"46\" rx=\"19\" fill=\"@C@\"/><path d=\"M13 29a19 19 0 0 1 38 0v1H13z\" fill=\"#FFFFFF\" opacity=\".26\"/><rect x=\"16\" y=\"23\" width=\"32\" height=\"13\" rx=\"6.5\" fill=\"@K@\"/><circle cx=\"25\" cy=\"29.5\" r=\"2.8\" fill=\"@C@\"/><circle cx=\"39\" cy=\"29.5\" r=\"2.8\" fill=\"@C@\"/><path d=\"M25 43l7 3 7-3\" fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M25 48l7 3 7-3\" fill=\"none\" stroke=\"@K@\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" opacity=\".55\"/>",
@@ -256,7 +256,9 @@
           x.result ? h("div", { className: "sx-msg sx-bad" }, "Last try: " + x.result) : null,
           h("div", { className: "sx-acts sx-left" },
             h("button", { type: "button", className: "sx-btn sx-primary", disabled: busy === "ok:" + x.id, onClick: function () {
-              call("ok:" + x.id, "/social/drafts/" + x.id + "/approve", ed ? { text: edit.text, when: toIso(edit.when) } : {}).then(function (r) { if (r) { setEdit(null); speak(r.message || "Done.", true); } }); } },
+              call("ok:" + x.id, "/social/drafts/" + x.id + "/approve", ed ? { text: edit.text, when: toIso(edit.when) } : {}).then(function (r) { if (r) { setEdit(null); speak(r.message || "Done.", true);
+                // The platform answers a little later; look again so a refusal shows up here.
+                [15000, 45000, 120000].forEach(function (ms) { setTimeout(function () { load(true); }, ms); }); } }); } },
               busy === "ok:" + x.id ? "Sending…" : (ed ? "Save and approve" : "Approve")),
             ed ? h("button", { type: "button", className: "sx-btn", onClick: function () { setEdit(null); } }, "Cancel")
                : h("button", { type: "button", className: "sx-btn", onClick: function () { setEdit({ id: x.id, text: x.text, when: toLocal(x.run_at) }); } }, "Edit first"),
@@ -309,7 +311,7 @@
       function postRow(c) {
         return h("div", { key: c.id, className: "sx-item" },
           h("div", { className: "sx-row" },
-            h("span", { className: "sx-grow sx-dim" }, h("span", { className: "sx-badge sx-b-" + c.state }, c.state === "scheduled" ? "Scheduled" : (c.state === "error" ? "Failed" : "Sent")),
+            h("span", { className: "sx-grow sx-dim" }, h("span", { className: "sx-badge sx-b-" + c.state }, c.state === "scheduled" ? "Scheduled" : (c.state === "error" ? "Failed" : (c.state === "sending" ? "Sending" : "Sent"))),
               " " + (c.at ? when(c.at) : "") + " · " + plat(c.platform) + (c.account ? " · " + c.account : "")),
             h("div", { className: "sx-acts" },
               c.url ? h("a", { className: "sx-btn", href: c.url, target: "_blank", rel: "noopener noreferrer" }, "View post") : null,

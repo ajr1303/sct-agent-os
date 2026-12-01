@@ -7988,11 +7988,52 @@ def _soc_publish(rid):
                        "settings": _soc_settings(a, d["text"], d.get("extra"))}
                       for a in d["accounts"]]}
     res = _postiz("POST", "/posts", body, timeout=60)
-    pid = ""
-    if isinstance(res, list) and res and isinstance(res[0], dict):
-        pid = str(res[0].get("postId") or res[0].get("id") or "")
-    return ("scheduled" if later else "sent",
-            ("Scheduled for " + _when_words(d["run_at"])) if later else "Sent to publish.", pid)
+    pid = ",".join(str(r.get("postId") or r.get("id") or "") for r in (res if isinstance(res, list) else []) if isinstance(r, dict))[:600]
+    # Accepted is not published: the platform answers later. "queued" until the calendar shows
+    # what really happened (_soc_reconcile).
+    return ("scheduled" if later else "queued",
+            ("Scheduled for " + _when_words(d["run_at"])) if later else "Handed over. Checking that it went out.", pid)
+
+
+_SOC_FAIL_HINTS = (
+    (r"lacks permission to send messages", "In Discord, open that channel's settings, Permissions, and allow the bot's role to View Channel and Send Messages."),
+    (r"missing (access|permissions)", "The app or bot is not allowed to post there. Check its permissions on the platform."),
+    (r"token|unauthori[sz]ed|expired|reconnect", "The account needs reconnecting: press Reconnect under Accounts."),
+    (r"rate limit|too many", "The platform is limiting posts for now. Try again later."),
+)
+
+
+def _soc_fail_reason(raw):
+    """A platform's refusal, in words the owner can act on."""
+    t = str(raw or "").strip()
+    try:
+        j = json.loads(t)
+        t = str((j.get("message") or j.get("error") or t) if isinstance(j, dict) else j)
+    except Exception:
+        pass
+    t = _rclip(_scrub_secrets(t), 200) or "The platform did not say why."
+    hint = next((h for rx, h in _SOC_FAIL_HINTS if re.search(rx, t, re.I)), "")
+    return "It did not go out. The platform said: %s%s" % (t.rstrip(".") + ".", " " + hint if hint else "")
+
+
+def _soc_reconcile(cal):
+    """Bring our record in line with what the posting service says really happened. A post that
+    failed returns to the drafts with the reason, so it can be fixed and approved again."""
+    by = {c["id"]: c for c in cal}
+    cutoff = (_now() - datetime.timedelta(days=13)).isoformat()
+    with closing(get_db()) as con:
+        rows = con.execute("SELECT id, status, postiz_id FROM social_posts WHERE status IN ('queued','scheduled','sent') "
+                           "AND postiz_id != '' AND decided_at > ?", (cutoff,)).fetchall()
+        for rid, status, pids in rows:
+            found = [by[x] for x in str(pids).split(",") if x in by]
+            bad = [c for c in found if c["state"] == "error"]
+            if bad:
+                names = ", ".join(sorted({c["platform"].title() for c in bad}))
+                con.execute("UPDATE social_posts SET status='pending', result=?, postiz_id='' WHERE id=?",
+                            ((("%s: " % names) if len(found) > 1 else "") + _soc_fail_reason(bad[0].get("error")), rid))
+            elif status == "queued" and found and all(c["state"] == "sent" for c in found):
+                con.execute("UPDATE social_posts SET status='sent', result='Published.' WHERE id=?", (rid,))
+        con.commit()
 
 
 # ---- Social, part 2: the calendar, results, pictures and channel removal, so the owner never
@@ -8024,11 +8065,14 @@ def _soc_calendar(fresh=False):
         acc = p.get("integration") or {}
         at = _ts(p.get("publishDate"))
         url = p.get("releaseURL") or ""
-        status = str(p.get("status") or "").lower()
-        done = bool(url) or status in ("published", "success") or bool(at and at < now and status not in ("draft", "error"))
+        status = str(p.get("state") or p.get("status") or "").lower()      # QUEUE | PUBLISHED | ERROR | DRAFT
+        if status == "draft":
+            continue
+        done = bool(url) or status in ("published", "success")
         out.append({"id": str(p.get("id")), "at": at.isoformat() if at else None, "text": _clip(_soc_text(p.get("content")), 600),
                     "account": _rclip(acc.get("name"), 80), "account_id": str(acc.get("id") or ""), "platform": str(acc.get("providerIdentifier") or acc.get("identifier") or ""),
-                    "state": "error" if status == "error" else ("sent" if done else "scheduled"),
+                    "state": "error" if status == "error" else ("sent" if done else ("scheduled" if (at and at > now) else "sending")),
+                    "error": str(p.get("error") or "")[:600] if status == "error" else "",
                     "url": url if str(url).startswith("https://") else ""})
     out.sort(key=lambda x: x["at"] or "")
     _SOC_CACHE["cal"] = (time.time(), out)
@@ -8060,12 +8104,12 @@ def social_post_cancel(pid: str, back: int = 0, _auth=Depends(require_auth)):
         _postiz("DELETE", "/posts/" + pid)
         if old:
             with closing(get_db()) as con:
-                row = con.execute("SELECT image_url FROM social_posts WHERE postiz_id=?", (pid,)).fetchone()
+                row = con.execute("SELECT image_url FROM social_posts WHERE instr(postiz_id, ?) > 0", (pid,)).fetchone()
             _soc_new(old["text"], [old["account_id"]], old["at"] or "", (row[0] if row else "") or "", "You", "Moved back from the calendar to change it.")
     except ToolError as e:
         raise HTTPException(status_code=400, detail=str(e))
     with closing(get_db()) as con:
-        con.execute("UPDATE social_posts SET status='cancelled', result='Cancelled before it went out.' WHERE postiz_id=? AND status='scheduled'", (pid,))
+        con.execute("UPDATE social_posts SET status='cancelled', result='Cancelled before it went out.' WHERE instr(postiz_id, ?) > 0 AND status='scheduled'", (pid,))
         con.commit()
     _SOC_CACHE.pop("cal", None)
     return _social_view("It is back in your drafts. Change it, then approve it again." if back else "Cancelled. That post will not go out.")
@@ -8252,7 +8296,7 @@ def _soc_change_run(kind, p):
     if kind == "cancel_post":
         _postiz("DELETE", "/posts/" + p["post"])
         with closing(get_db()) as con:
-            con.execute("UPDATE social_posts SET status='cancelled', result='Cancelled before it went out.' WHERE postiz_id=? AND status='scheduled'", (p["post"],))
+            con.execute("UPDATE social_posts SET status='cancelled', result='Cancelled before it went out.' WHERE instr(postiz_id, ?) > 0 AND status='scheduled'", (p["post"],))
             con.commit()
         _SOC_CACHE.pop("cal", None)
         return "Cancelled. That post will not go out."
@@ -8318,7 +8362,7 @@ def t_social_calendar(a):
     keep = lambda c: {"id": c["id"], "when": c["at"], "account": c["account"], "platform": c["platform"], "text": _clip(c["text"], 280), "link": c["url"]}
     return json.dumps({"scheduled": [keep(c) for c in cal if c["state"] == "scheduled"][:60],
                        "went_out_last_14_days": [keep(c) for c in cal if c["state"] == "sent"][-40:],
-                       "failed": [keep(c) for c in cal if c["state"] == "error"][-10:],
+                       "failed": [dict(keep(c), reason=_soc_fail_reason(c.get("error"))) for c in cal if c["state"] == "error"][-10:],
                        "waiting_for_owner": [{"draft": d["id"], "text": _clip(d["text"], 200), "problem": d["result"] or ""} for d in _soc_drafts("status='pending'")][:40]})
 
 
@@ -8357,6 +8401,8 @@ def _social_view(message=None):
             out["accounts"] = [dict(x, pick=(_SOC_PICK[x["platform"]][2] if x["platform"] in _SOC_PICK else ""),
                                     place=(dflt.get(x["id"]) or {}).get("name") or "") for x in _soc_accounts()]
             out["calendar"] = _soc_calendar()
+            _soc_reconcile(out["calendar"])
+            out["drafts"], out["recent"] = _soc_drafts("status='pending'"), _soc_drafts("status!='pending'")[:30]
         except ToolError as e:
             out["error"] = str(e)
     if message:
