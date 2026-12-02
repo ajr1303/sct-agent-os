@@ -2,6 +2,19 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.85.2] — 2026-12-02
+
+- Chat: a message with line breaks (a pasted brief, a list, anything written with Shift+Enter) was typed into the assistant but never sent, and was lost when you left the page. The assistant's terminal read the line breaks as Enter presses and then treated the final Enter as one more line break. Such messages now go in as a single paste followed by Enter.
+- Chat: a message that was not confirmed as received is put back in the box when you return, with a note, instead of disappearing.
+
+## [0.85.1] — 2026-12-01
+
+Disk use
+- Updates now remove the container images and build leftovers they replaced. On a production server that had been updated often, these had grown to 25 GB.
+- Every container's log is capped at 60 MB. Logs had no limit before.
+- Disk requirements raised from measurements on a production server: minimum 120 GB, recommended 250 GB, 500 GB with video or long backup history. The installer now refuses under 60 GB free and warns under 200 GB. The README says where the space goes.
+- Build guide: how to grow the disk on a VM, and a reminder that a fresh Ubuntu Server install does not give the root volume the whole disk.
+
 ## [0.85.0] — 2026-12-01
 
 Comments on Facebook and Instagram: an inbox, reply drafts, and an automatic check

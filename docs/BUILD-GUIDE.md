@@ -13,7 +13,7 @@ Allow about an hour for a first build. Most of it is waiting.
 | You need | Why | Notes |
 |---|---|---|
 | A Linux server with sudo | Runs everything | Ubuntu 22.04 or 24.04, or Debian 12. x86_64. |
-| 16 GB RAM, 4 cores, 80 GB SSD | Daily business use with social posting | 8 GB / 2 cores / 40 GB is the floor. Social posting stays off under 10 GB. |
+| 16 GB RAM, 4 cores, 250 GB SSD | Daily business use with social posting | 8 GB / 2 cores / 120 GB is the floor. Use 500 GB if they post video or want long backup history. Social posting stays off under 10 GB of RAM. |
 | Outbound HTTPS only | Pulls images, reaches the AI provider | No inbound ports are needed with a tunnel. |
 | A Cloudflare account with a domain on it | The web address | Yours, not the client's. One tunnel per server. |
 | An AI provider key | The agents' model | Anthropic, OpenAI, OpenRouter and others. |
@@ -133,6 +133,7 @@ in the nightly backup yet. After a restore, the owner reconnects their social ac
 
 ## 9. Verify
 
+- `df -h /` shows the disk size you provisioned. On a VM whose virtual disk was enlarged after install, the new space is not used until the partition and volume are grown (see "Growing the disk" below).
 - The tunnel shows HEALTHY in Cloudflare.
 - The dashboard loads over https and Overview shows the business name and a backup line.
 - `sudo docker compose ps` shows every service healthy.
@@ -162,6 +163,23 @@ cd /opt/sct-agent-os && sudo ./scripts/update.sh
 
 The owner can also press **Check for updates** then **Update now** on Overview. An update waits
 for running tasks before it restarts anything (§6, §39).
+
+## Growing the disk
+
+After enlarging the virtual disk in the hypervisor, tell Linux to use it. On the default Ubuntu
+layout (LVM on the third partition), with the server running:
+
+```bash
+lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS   # confirm the disk shows the new size and which partition holds LVM
+sudo growpart /dev/sda 3
+sudo pvresize /dev/sda3
+sudo lvextend -l +100%FREE -r /dev/ubuntu-vg/ubuntu-lv
+df -h /
+```
+
+Take a checkpoint or backup first. If `lsblk` shows a different layout, do not copy these as
+written. A fresh Ubuntu Server install gives the root volume only part of the disk (100 GB on a
+larger disk), so run the last command above once after installing the operating system too.
 
 ## When something is wrong
 

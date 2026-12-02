@@ -172,6 +172,16 @@ if [ -f data/backup/memory-upgrade.state ]; then
   ./scripts/upgrade-memory.sh verify || echo "  ! memory upgrade check reported problems"
 fi
 docker compose up -d
+# Each update leaves the images it replaced behind, and they add up to tens of GB. Remove what no
+# container uses any more, and build leftovers older than a day. Running services keep theirs.
+tidy_images() {
+  local before after
+  before=$(df -Pk . | awk 'NR==2{print $4}')
+  docker image prune -af --filter "until=24h" >/dev/null 2>&1 || true
+  docker builder prune -af --filter "until=24h" >/dev/null 2>&1 || true
+  after=$(df -Pk . | awk 'NR==2{print $4}')
+  [ "$((after - before))" -gt 1048576 ] && echo "  freed $(( (after - before) / 1048576 )) GB of images from earlier versions" || true
+}
 # Social posting runs beside the main stack and never holds it up (scripts/social-setup.sh).
 ./scripts/social-setup.sh || true
 docker compose restart hermes
@@ -191,6 +201,7 @@ mkdir -p backups data/backup && chmod 700 backups data/backup
 ./scripts/host-requests.sh || true   # keeps the two-step sign-in switch in step after the proxy was recreated
 ./scripts/agent-models.sh || echo "  ! could not read agent models; the Agents page will show them as not checked"
 ./scripts/check-updates.sh 2>/dev/null || true   # refresh update status (clears the banner)
+tidy_images
 rm -f data/.install-incomplete
 echo "Updated to $(cat VERSION 2>/dev/null). Hard-refresh the dashboard (Ctrl+Shift+R)."
 echo "Forgotten dashboard password with no reset code: sudo ./scripts/dashboard-password.sh"
