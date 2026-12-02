@@ -2,6 +2,11 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.85.2] — 2026-12-02
+
+- Chat: a message with line breaks (a pasted brief, a list, anything written with Shift+Enter) was typed into the assistant but never sent, and was lost when you left the page. The assistant's terminal read the line breaks as Enter presses and then treated the final Enter as one more line break. Such messages now go in as a single paste followed by Enter.
+- Chat: a message that was not confirmed as received is put back in the box when you return, with a note, instead of disappearing.
+
 ## [0.85.1] — 2026-12-01
 
 Disk use

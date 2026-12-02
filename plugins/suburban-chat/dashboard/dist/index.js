@@ -229,6 +229,18 @@
       }
 
       useEffect(function () { newChat(); return function () { try { wsRef.current && wsRef.current.close(); } catch (e) {} }; }, []);
+      // A message that was never confirmed as received (the page was left, or it did not go
+      // through) is put back in the box once, so it is not lost.
+      useEffect(function () {
+        try {
+          var kept = JSON.parse(localStorage.getItem("scc-unsent") || "null");
+          localStorage.removeItem("scc-unsent");
+          if (kept && kept.text && Date.now() - kept.at < 12 * 3600 * 1000 && Date.now() - kept.at > 4000) {
+            setInput(String(kept.text));
+            setAttErr("Your last message was not confirmed as received, so it is back in the box. Check it and press Send.");
+          }
+        } catch (e) {}
+      }, []);
 
       // Checking for new messages. Quick while an answer is on its way, relaxed when
       // nothing is happening, and nearly idle when the tab is in the background. The
@@ -321,6 +333,18 @@
       var uploading = atts.some(function (x) { return x.state === "up"; });
       var ready = atts.filter(function (x) { return x.state === "ok"; });
 
+      // The assistant runs in a terminal session, so a message is typed into it. A message with
+      // line breaks typed as plain keys looks like many Enter presses: the assistant's terminal
+      // then treats the final Enter as one more line break and never sends it. Such a message goes
+      // in as one paste (the terminal's own paste markers), and Enter follows as a separate key.
+      function typeInto(ws, text) {
+        var clean = String(text).replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
+        if (clean.indexOf("\n") === -1 && clean.length <= 400) { ws.send(clean + "\r"); return; }
+        ws.send("\u001b[200~" + clean + "\u001b[201~");
+        setTimeout(function () { try { if (ws.readyState === 1) ws.send("\r"); } catch (e) {} }, 500);
+      }
+      function remember(text) { try { localStorage.setItem("scc-unsent", JSON.stringify({ text: text, at: Date.now(), n: (messages || []).length })); } catch (e) {} }
+
       function send(say) {
         if (uploading) return;
         var own = typeof say === "string";
@@ -329,8 +353,9 @@
         if (!text) text = ready.some(function (x) { return x.image; }) ? "Please look at this." : "Please read this.";
         if (ready.length) text += " " + ready.map(marker).join(" ");
         var ws = wsRef.current;
-        if (ws && ws.readyState === 1) { try { ws.send(text + "\r"); } catch (e) {} }
-        else { openPty(activeRef.current); setTimeout(function () { try { wsRef.current && wsRef.current.readyState === 1 && wsRef.current.send(text + "\r"); } catch (e) {} }, 900); }
+        remember(text);
+        if (ws && ws.readyState === 1) { try { typeInto(ws, text); } catch (e) {} }
+        else { openPty(activeRef.current); setTimeout(function () { try { wsRef.current && wsRef.current.readyState === 1 && typeInto(wsRef.current, text); } catch (e) {} }, 900); }
         setPending(function (p) { return p.concat([text]); }); if (!own) setInput(""); setAtts([]); setAttErr(""); atBottomRef.current = true; setAtBottom(true);
         sinceRef.current = Date.now(); waitingRef.current = true;
         if (pollNowRef.current) setTimeout(pollNowRef.current, 250);
@@ -413,6 +438,11 @@
       });
       var serverUser = all.filter(function (x) { return x.role === "user"; }).map(function (x) { return extractText(x.content).trim(); });
       var unsent = (pending || []).some(function (t) { return serverUser.indexOf(t.trim()) === -1; });
+      try {
+        var kept = JSON.parse(localStorage.getItem("scc-unsent") || "null");
+        // Received: the conversation shows it, or has moved on since it was sent.
+        if (kept && (serverUser.indexOf(String(kept.text).trim()) !== -1 || all.length > (kept.n || 0))) localStorage.removeItem("scc-unsent");
+      } catch (e) {}
       // The newest turn is finished when the last thing in the conversation is the
       // assistant speaking without asking for another tool.
       var lastMsg = all.length ? all[all.length - 1] : null;
