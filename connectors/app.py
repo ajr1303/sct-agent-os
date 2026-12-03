@@ -13755,7 +13755,7 @@ def _vid_watch(jid):
 def _render_run(jid, html, shape, secs):
     """Background: hand the page to the renderer and file what comes back."""
     try:
-        r = httpx.post(RENDER_URL + "/render", json={"html": html, "shape": shape, "seconds": secs}, timeout=600.0)
+        r = httpx.post(RENDER_URL + "/render", json={"html": html, "shape": shape, "seconds": secs}, timeout=900.0)
         if r.status_code != 200:
             try:
                 why = str(r.json().get("detail") or "")
@@ -13777,7 +13777,8 @@ def _vid_answer(row):
                 "Do not describe it as posted or published: nothing has been posted anywhere."
                 % (row["file_id"], row["seconds"], f.get("name") or "video.mp4", row["file_id"], row["file_id"]))
     if row["status"] == "failed":
-        return "The video was not made: %s Say so plainly; do not offer a picture as if it were the video." % (row["error"] or "it failed.")
+        return ("The video was not made: %s If the page itself was at fault, fix it and try again; otherwise say so plainly. Do "
+                "not offer a picture as if it were the video." % (row["error"] or "it failed."))
     return ("The video is still rendering (job %d). Call video_status with job %d in about a minute. It is filed automatically "
             "when ready, so you can also tell the owner it is on its way and finish." % (row["id"], row["id"]))
 
@@ -13861,12 +13862,13 @@ def t_render_video(a):
     if len(html) < 200 or "<" not in html:
         raise ToolError(_RENDER_HELP % size)
     secs = int(_num(a.get("seconds"), 3) or 8)
-    if secs > 20:
-        raise ToolError("seconds can be 3 to 20.")
+    if secs > 60:
+        raise ToolError("seconds can be 3 to 60. Make a 60 second video, or split it into parts.")
     if re.search(r"""(?:src|href)\s*=\s*["']?\s*(?:https?:)?//|url\(\s*["']?\s*(?:https?:)?//|@import""", html, re.I):
         raise ToolError("The page links to something on the internet, which cannot be loaded. " + _RENDER_HELP % size)
     if not _render_ready():
-        raise ToolError("The video renderer is not running on this install. Tell the owner to run the update; it is added then.")
+        raise ToolError("The video maker is not running on this install, so no video can be made right now. Tell the owner exactly "
+                        "that, and that running the update starts it. Do not make a picture in its place: tell the owner the video could not be made, and why.")
 
     def embed(m):       # pictures from Chat travel inside the page
         f = _chat_get(int(m.group(2)), with_data=True)
@@ -14302,7 +14304,7 @@ MCP_TOOLS = {
         _schema({"file": {"type": "string", "description": "The number N from [attached file #N ...]"},
                  "start": {"type": "integer", "description": "Character to start from (default 0)"}}, ("file",))),
     "render_video": (t_render_video, "all",
-        "Make a short video (3 to 20 seconds, silent) by writing it as an animated web page, which is then filmed frame by frame "
+        "Make a short video (3 to 60 seconds, silent) by writing it as an animated web page, which is then filmed frame by frame "
         "into an MP4. Best for branded reels, announcements, tips, quotes, statistics, and slideshows of the owner's pictures: "
         "moving text, shapes, colours and pictures. It costs nothing per video. Pass the whole page as html: one complete page "
         "that plays by itself from the moment it loads, sized with vw and vh, with nothing loaded from the internet. A picture "
@@ -14310,7 +14312,7 @@ MCP_TOOLS = {
         "the default, for reels. If the answer says it is still rendering, call video_status. It cannot make realistic footage "
         "of people, places or products: use generate_video for that.",
         _schema({"html": {"type": "string", "description": "The complete animated page, starting with <!doctype html>"},
-                 "seconds": {"type": "integer", "description": "3 to 20. Default 8."},
+                 "seconds": {"type": "integer", "description": "3 to 60. Default 8. Use the length the owner asked for."},
                  "shape": {"type": "string", "enum": ["tall", "wide", "square"], "description": "tall for reels and stories (the default)"},
                  "title": {"type": "string", "description": "Two or three words to name the file"},
                  "about": {"type": "string", "description": "One line on what the video shows"},
@@ -14334,7 +14336,7 @@ MCP_TOOLS = {
         "Check a video that was still rendering when generate_video answered. Gives the file when it is ready.",
         _schema({"job": {"type": "integer"}, "agent_id": {"type": "string"}}, ("job",))),
     "generate_image": (t_generate_image, "all",
-        "Make one picture from a description, for example for a social media post. For a video, reel or clip use generate_video instead. Write a full prompt: "
+        "Make one picture from a description, for example for a social media post. For a video, reel or clip use render_video or generate_video instead; if a video was asked for and could not be made, say so and never send a picture in its place. Write a full prompt: "
         "subject, setting, style, colours, mood, and any exact words that must appear in the picture. "
         "Costs money per image, so make one, show it, and ask before making variations. Never make a "
         "picture of a real, named person, or one meant to pass as a real photo of a real event.",

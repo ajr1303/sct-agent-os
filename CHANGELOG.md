@@ -2,6 +2,13 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.87.1] — 2026-12-03
+
+Video follow-up
+- Built-in videos can now be up to 60 seconds (was 20). A request for a 30 second video was over the limit, and the agent sent a picture instead.
+- When a video cannot be made, the tools now tell the agent to say so and why, and not to send a picture in its place.
+- `scripts/video-renderer.sh` keeps the output of its last run in `data/video-renderer.log` and reports whether the renderer is actually running after it starts, so a failed build or start can be seen afterwards.
+
 ## [0.87.0] — 2026-12-03
 
 Video for the assistant and every agent
