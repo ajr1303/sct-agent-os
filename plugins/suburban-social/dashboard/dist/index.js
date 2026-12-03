@@ -283,6 +283,8 @@
           ed ? h("textarea", { className: "sx-in sx-text", rows: 5, "aria-label": "Post text", value: edit.text, onChange: function (e) { setEdit(Object.assign({}, edit, { text: e.target.value })); } })
              : h("div", { className: "sx-post" }, x.text),
           (x.image_views || []).length ? h("div", { className: "sx-pics" }, x.image_views.map(function (v, i) {
+            if (/#video$|\.mp4$/i.test(v)) return h("video", { key: v + i, className: "sx-pic sx-vid", controls: true, preload: "metadata", playsInline: true,
+              src: v.replace(/#video$/, ""), "aria-label": "Video " + (i + 1) + " of " + x.image_views.length + " on this post" });
             return h("a", { key: v + i, href: v, target: "_blank", rel: "noopener noreferrer" },
               h("img", { className: "sx-pic", src: v, alt: "Picture " + (i + 1) + " of " + x.image_views.length + " on this post", loading: "lazy",
                 onError: function (e) { e.target.replaceWith(document.createTextNode("Picture " + (i + 1) + " could not be loaded. ")); } })); })) : null,

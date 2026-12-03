@@ -60,6 +60,12 @@
         + '<button type="button" class="scc-picbtn" data-scc-say="Please make a different version of that image.">Try another version</button>'
         + '<button type="button" class="scc-picbtn" data-scc-fill="Change that image: ">Change something</button></div></div>';
     }
+    function vidHtml(url, name) {
+      return '<div class="scc-picwrap"><video class="scc-pic scc-vid" controls preload="metadata" playsinline src="' + url + '" aria-label="' + name + '"></video>'
+        + '<div class="scc-picacts"><a class="scc-picbtn" href="' + url + '?download=1" download>Download</a>'
+        + '<button type="button" class="scc-picbtn" data-scc-say="Please make a different version of that video.">Try another version</button>'
+        + '<button type="button" class="scc-picbtn" data-scc-fill="Change that video: ">Change something</button></div></div>';
+    }
     function mdRender(src) {
       var text = String(src), blocks = [], pics = [];
       text = text.replace(/```[a-zA-Z0-9]*\n?([\s\S]*?)```/g, function (_, code) { blocks.push(code.replace(/\n$/, "")); return "\u0000C" + (blocks.length - 1) + "\u0000"; });
@@ -79,7 +85,7 @@
       // Pictures the assistant made or was given. Only this install's own chat-file
       // address is ever drawn as an image; any host written in front of it is dropped.
       text = text.replace(/!?\[([^\]]*)\]\((?:https?:\/\/[^\s)\/]+)?\/api\/connectors\/chat\/files\/(\d{1,12})(?:\?[^\s)]*)?\)/g, function (_, alt, id) {
-        pics.push(picHtml(FILE_PATH + id, alt));
+        pics.push(/\.mp4$/i.test(alt) ? vidHtml(FILE_PATH + id, alt) : picHtml(FILE_PATH + id, alt));
         return "\n\u0000P" + (pics.length - 1) + "\u0000\n";
       });
       text = text.replace(/`([^`\n]+)`/g, function (_, c) { return "<code>" + c + "</code>"; });

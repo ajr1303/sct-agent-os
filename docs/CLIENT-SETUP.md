@@ -114,6 +114,13 @@ agents look after IT.
    It reports health, disk space and backup results. It does not give remote control.
 2. **Network** and **Monitoring**: connect your UniFi controller or Checkmk site if you have one.
 
+### Pictures and video
+
+On **Account**, **Image generation** and **Video generation** let your assistant and agents make
+pictures and short videos (reels) when you ask. Each needs an API key from the service and is
+billed by that service: pictures each, video by the second. Video uses MiniMax; if your image
+service is already MiniMax, video works with the same key.
+
 ## 8. Keep costs in view
 
 1. Open **AI models**. Under **Model advice**, see whether a cheaper model would do for agents on

@@ -2,6 +2,15 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.87.0] — 2026-12-03
+
+Video generation
+- New tool for the assistant and every agent: `generate_video` makes a short video (4 to 15 seconds, with sound; tall for reels by default) from a description, or brings a picture to life from its file number. Before this, a request for a reel could only be answered with a picture.
+- A video takes a minute or more to render, so it runs as a job. The tool waits up to about 100 seconds; if the video is not ready it gives a job number for `video_status`, and the video is filed automatically when it finishes.
+- Videos play in Chat and on the Social approval card, and can be attached to a post by file number like a picture.
+- Account has a Video generation card. It uses MiniMax (model MiniMax-H3). If image generation already uses a MiniMax key, video works with no further setup; otherwise paste a MiniMax key there. OpenAI withdrew its video API in September 2026, so an OpenAI key cannot make video.
+- At most 6 videos a day by default (`VIDEOS_PER_DAY`), because each is billed by the second.
+
 ## [0.86.0] — 2026-12-03
 
 - Social: a post can carry up to 10 pictures, for carousels. "Write a post" takes several files at once and keeps them in the order chosen; each can be removed before saving. The approval card shows every picture.

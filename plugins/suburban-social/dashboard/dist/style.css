@@ -121,3 +121,5 @@
 /* several pictures on one post */
 .sx-pics{display:flex;flex-wrap:wrap;gap:8px}
 .sx-pics .sx-pic{max-width:150px;max-height:150px}
+
+.sx-pics .sx-vid{max-width:220px;max-height:320px;background:#000}

@@ -1547,6 +1547,14 @@ days); `draft_comment_reply` is `reply_comment` under a findable name. The autom
 four hours, makes one task for the social agent with up to 15 comments it has not handed over
 before, and makes none when there is nothing new.
 
+Video generation (0.87): `generate_video` posts to MiniMax `/v2/video_generation` (model from
+`VIDEO_MODEL`, default `MiniMax-H3`; 768P; ratio 9:16, 16:9 or 1:1, or `adaptive` with a first-frame
+picture sent as a data URI), records a row in `video_jobs`, and a background thread polls
+`/v2/query/video_generation/{task_id}` every 10 seconds for up to 20 minutes, then stores the MP4
+with the chat files. The key is `video_key` inside kv `image_gen` (Fernet), falling back to the
+image key when the image provider is MiniMax. `/chat/files/{id}` serves a real MP4 as `video/mp4`
+with byte ranges so phones can play it. Limit: `VIDEOS_PER_DAY` (6).
+
 Self-healing for oversized tasks: on a run that ends at the step limit the watch nudges, then
 tells the agent to split and do nothing else, then reassigns the task to the lead to split
 (`stuck_watch` kind `autosplit`, once per task). Unnamed failures are counted in kv

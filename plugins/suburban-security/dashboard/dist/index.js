@@ -166,6 +166,47 @@
         !open && err ? h("div", { className: "ss-msg" }, err) : null);
     }
 
+    function VideoCard() {
+      var s;
+      s = useState(null);  var d = s[0], setD = s[1];
+      s = useState(false); var open = s[0], setOpen = s[1];
+      s = useState("");    var key = s[0], setKey = s[1];
+      s = useState("");    var busy = s[0], setBusy = s[1];
+      s = useState(null);  var err = s[0], setErr = s[1];
+      s = useState(false); var sure = s[0], setSure = s[1];
+      useEffect(function () { api("/chat/video/settings").then(setD).catch(function () {}); }, []);
+      if (!d) return null;
+      function save() {
+        setBusy("save"); setErr(null);
+        api("/chat/video/settings", { method: "POST", body: JSON.stringify({ key: key }) })
+          .then(function (x) { setBusy(""); setD(x); setOpen(false); setKey(""); })
+          .catch(function (e) { setBusy(""); setErr(String(e.message || e)); });
+      }
+      function off() {
+        if (!sure) { setSure(true); setTimeout(function () { setSure(false); }, 6000); return; }
+        setBusy("off");
+        api("/chat/video/settings", { method: "DELETE" }).then(function (x) { setBusy(""); setSure(false); setD(x); }).catch(function (e) { setBusy(""); setErr(String(e.message || e)); });
+      }
+      return h("div", { className: "ss-card" },
+        h("div", { className: "ss-head" },
+          h("div", { className: "ss-name" }, "Video generation"),
+          h("span", { className: "ss-state" + (d.ready ? " ss-on" : "") }, d.ready ? "On" : "Off")),
+        h("div", { className: "ss-p" }, d.ready
+          ? "Your assistant and agents can make short videos (4 to 15 seconds, with sound) using MiniMax (" + d.model + ")" + (d.own_key ? "" : ", with the key saved for image generation") + ". Each video is billed by the second to that account. At most " + d.per_day + " a day."
+          : "Let your assistant make short videos when you ask, for example a reel for social media. It needs a MiniMax account and its API key; an OpenAI key cannot make video. Each video is billed by the second."),
+        open ? h("div", { className: "ss-ask" },
+          h("label", { className: "ss-field" }, h("span", null, "MiniMax API key"),
+            h("input", { className: "ss-in", type: "password", autoComplete: "off", value: key, onChange: function (e) { setKey(e.target.value); } })),
+          err ? h("div", { className: "ss-msg" }, err) : null,
+          h("div", { className: "ss-acts ss-left" },
+            h("button", { type: "button", className: "ss-btn ss-primary", disabled: busy === "save" || !key.trim(), onClick: save }, busy === "save" ? "Saving…" : "Save"),
+            h("button", { type: "button", className: "ss-btn", onClick: function () { setOpen(false); } }, "Cancel")))
+        : h("div", { className: "ss-acts ss-left" },
+            h("button", { type: "button", className: "ss-btn" + (d.ready ? "" : " ss-primary"), onClick: function () { setErr(null); setOpen(true); } }, d.own_key ? "Change key" : (d.ready ? "Use a different key" : "Set up")),
+            d.own_key ? h("button", { type: "button", className: "ss-btn", disabled: busy === "off", onClick: off }, sure ? "Press again to remove" : "Remove key") : null),
+        !open && err ? h("div", { className: "ss-msg" }, err) : null);
+    }
+
     function PasswordCard() {
       var s;
       s = useState(null);  var info = s[0], setInfo = s[1];
@@ -393,7 +434,8 @@
         h(AccountCard),
         h(PasswordCard),
         body,
-        h(ImageCard));
+        h(ImageCard),
+        h(VideoCard));
     }
     try { PLUGINS.register("suburban-security", Security); console.info(TAG, "registered"); }
     catch (e) { try { console.error(TAG, "register failed", e); } catch (e2) {} }
