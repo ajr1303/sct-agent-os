@@ -6060,11 +6060,15 @@ def orchestration_summary(since: float = 0, until: float = 0, label: str = "toda
     done_plus = len(done) == len(done_rows) == 200
     prog = issues("?status=in_progress&sortField=updated&sortDir=desc&limit=200")
     titles = {i.get("id"): (i.get("title") or "", i.get("identifier") or "") for i in done_rows + prog}
-    need, oldest_wait = 0, None
+    need, oldest_wait, notices = 0, None, 0
     try:
         dec = _decisions()
         if dec.get("ok"):
-            cards = list(dec.get("decisions") or []) + list(dec.get("alerts") or [])
+            # Only cards the owner can answer count as "need you". Alerts (a failed run, an agent
+            # error the system is already retrying) have no button and cannot be cleared by the
+            # owner, so counting them left the number stuck above zero.
+            cards = list(dec.get("decisions") or [])
+            notices = len(dec.get("alerts") or [])
             need = len(cards)
             for c in cards:
                 d = _ts(c.get("at") or c.get("createdAt") or c.get("since"))
@@ -6139,6 +6143,9 @@ def orchestration_summary(since: float = 0, until: float = 0, label: str = "toda
     if need and oldest_wait and now - oldest_wait >= datetime.timedelta(hours=24):
         n = (now - oldest_wait).days
         day.append({"kind": "alert", "text": "A decision has been waiting on you for %s." % _plural(n, "day"), "href": "/tasks"})
+    if notices:
+        day.append({"kind": "info", "text": "%s listed under Tasks (failed runs, agent errors). They need no decision from you."
+                    % _plural(notices, "notice is", "notices are"), "href": "/tasks"})
     if stalled:
         day.append({"kind": "warn", "text": "%s had no progress for over a day." % _plural(len(stalled), "task has", "tasks have"),
                     "href": "/tasks"})

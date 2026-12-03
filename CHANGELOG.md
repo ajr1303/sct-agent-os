@@ -2,6 +2,10 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.85.4] — 2026-12-03
+
+- Overview: "Need you" counted alerts (failed runs, agent errors the system is already retrying) as decisions. Those have no button and cannot be cleared, so the number stayed above zero after every decision was answered, and "a decision has been waiting N days" could be timing an alert. Only cards the owner can answer are counted now; alerts appear as a separate notice line.
+
 ## [0.85.3] — 2026-12-03
 
 - The profile dropdown at the top of the menu is hidden for everyone. It used to come back when Operator tools was switched on. It is now hidden by a style rule as well as by script, with a fallback if the underlying dashboard renames it.
