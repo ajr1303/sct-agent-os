@@ -170,40 +170,74 @@
       var s;
       s = useState(null);  var d = s[0], setD = s[1];
       s = useState(false); var open = s[0], setOpen = s[1];
+      s = useState("");    var svc = s[0], setSvc = s[1];
+      s = useState("");    var model = s[0], setModel = s[1];
+      s = useState("");    var other = s[0], setOther = s[1];
       s = useState("");    var key = s[0], setKey = s[1];
       s = useState("");    var busy = s[0], setBusy = s[1];
       s = useState(null);  var err = s[0], setErr = s[1];
       s = useState(false); var sure = s[0], setSure = s[1];
       useEffect(function () { api("/chat/video/settings").then(setD).catch(function () {}); }, []);
       if (!d) return null;
+      function find(id) { return (d.services || []).filter(function (x) { return x.id === id; })[0] || null; }
+      function listed(x, m) { return !!x && x.models.some(function (y) { return y.id === m; }); }
+      function start() {
+        var id = d.service || (d.services[0] || {}).id || "", x = find(id);
+        setSvc(id); setKey(""); setErr(null);
+        if (x && d.service === id && d.model && !listed(x, d.model)) { setModel("other"); setOther(d.model); }
+        else { setModel(d.service === id && d.model ? d.model : (x ? x.models[0].id : "")); setOther(""); }
+        setOpen(true);
+      }
+      function pick(id) { var x = find(id); setSvc(id); setModel(x ? x.models[0].id : ""); setOther(""); setKey(""); setErr(null); }
+      var cur = find(svc), live = find(d.service);
+      var liveModel = live ? ((live.models.filter(function (y) { return y.id === d.model; })[0] || {}).name || d.model) : "";
+      var hasKey = !!cur && (cur.has_key || cur.shared_key);
       function save() {
+        var m = model === "other" ? other.trim() : model;
+        if (model === "other" && !m) { setErr("Paste the model's name from the service's model page."); return; }
         setBusy("save"); setErr(null);
-        api("/chat/video/settings", { method: "POST", body: JSON.stringify({ key: key }) })
+        api("/chat/video/settings", { method: "POST", body: JSON.stringify({ service: svc, model: cur && m === cur.models[0].id ? "" : m, key: key.trim() }) })
           .then(function (x) { setBusy(""); setD(x); setOpen(false); setKey(""); })
           .catch(function (e) { setBusy(""); setErr(String(e.message || e)); });
       }
       function off() {
         if (!sure) { setSure(true); setTimeout(function () { setSure(false); }, 6000); return; }
         setBusy("off");
-        api("/chat/video/settings", { method: "DELETE" }).then(function (x) { setBusy(""); setSure(false); setD(x); }).catch(function (e) { setBusy(""); setErr(String(e.message || e)); });
+        api("/chat/video/settings?service=" + encodeURIComponent(d.service), { method: "DELETE" })
+          .then(function (x) { setBusy(""); setSure(false); setD(x); }).catch(function (e) { setBusy(""); setErr(String(e.message || e)); });
       }
       return h("div", { className: "ss-card" },
         h("div", { className: "ss-head" },
           h("div", { className: "ss-name" }, "Video generation"),
-          h("span", { className: "ss-state" + (d.ready ? " ss-on" : "") }, d.ready ? "On" : "Off")),
+          h("span", { className: "ss-state" + (d.ready || d.built_in ? " ss-on" : "") }, d.ready ? "On" : (d.built_in ? "Built-in only" : "Off"))),
+        h("div", { className: "ss-p" }, d.built_in
+          ? "Built in: your assistant and agents can make animated videos of text, graphics and your pictures (up to 20 seconds, silent) at no cost per video."
+          : "The built-in video maker is not running yet. It is added the next time this install is updated."),
         h("div", { className: "ss-p" }, d.ready
-          ? "Your assistant and agents can make short videos (4 to 15 seconds, with sound) using MiniMax (" + d.model + ")" + (d.own_key ? "" : ", with the key saved for image generation") + ". Each video is billed by the second to that account. At most " + d.per_day + " a day."
-          : "Let your assistant make short videos when you ask, for example a reel for social media. It needs a MiniMax account and its API key; an OpenAI key cannot make video. Each video is billed by the second."),
+          ? "Filmed footage: on, using " + live.name.replace(/ \(.*$/, "") + " (" + liveModel + "). Each video is billed by that service. At most " + d.per_day + " a day."
+          : "Filmed footage: off. For realistic footage with sound, choose a video service and paste its API key. Each video is billed by that service."),
         open ? h("div", { className: "ss-ask" },
-          h("label", { className: "ss-field" }, h("span", null, "MiniMax API key"),
-            h("input", { className: "ss-in", type: "password", autoComplete: "off", value: key, onChange: function (e) { setKey(e.target.value); } })),
+          h("label", { className: "ss-field" }, h("span", null, "Video service"),
+            h("select", { className: "ss-in", value: svc, onChange: function (e) { pick(e.target.value); } },
+              d.services.map(function (x) { return h("option", { key: x.id, value: x.id }, x.name); }))),
+          cur ? h("label", { className: "ss-field" }, h("span", null, "Model"),
+            h("select", { className: "ss-in", value: model, onChange: function (e) { setModel(e.target.value); } },
+              cur.models.map(function (y) { return h("option", { key: y.id, value: y.id }, y.name); }).concat(
+                svc === "fal" ? [h("option", { key: "other", value: "other" }, "Another model…")] : []))) : null,
+          model === "other" ? h("label", { className: "ss-field" }, h("span", null, "Model name, as shown on its fal.ai page"),
+            h("input", { className: "ss-in", type: "text", autoComplete: "off", spellCheck: false, placeholder: "for example fal-ai/kling-video/v3/pro/text-to-video",
+              value: other, onChange: function (e) { setOther(e.target.value); } })) : null,
+          model === "other" ? h("div", { className: "ss-hint" }, "Other models make the video at their own default length.") : null,
+          cur ? h("label", { className: "ss-field" }, h("span", null, cur.key_label + (hasKey ? " (saved; leave empty to keep it)" : "")),
+            h("input", { className: "ss-in", type: "password", autoComplete: "off", value: key, onChange: function (e) { setKey(e.target.value); } })) : null,
+          cur && cur.shared_key ? h("div", { className: "ss-hint" }, "Using the key saved for image generation.") : null,
           err ? h("div", { className: "ss-msg" }, err) : null,
           h("div", { className: "ss-acts ss-left" },
-            h("button", { type: "button", className: "ss-btn ss-primary", disabled: busy === "save" || !key.trim(), onClick: save }, busy === "save" ? "Saving…" : "Save"),
+            h("button", { type: "button", className: "ss-btn ss-primary", disabled: busy === "save" || (!hasKey && !key.trim()), onClick: save }, busy === "save" ? "Saving…" : "Save"),
             h("button", { type: "button", className: "ss-btn", onClick: function () { setOpen(false); } }, "Cancel")))
         : h("div", { className: "ss-acts ss-left" },
-            h("button", { type: "button", className: "ss-btn" + (d.ready ? "" : " ss-primary"), onClick: function () { setErr(null); setOpen(true); } }, d.own_key ? "Change key" : (d.ready ? "Use a different key" : "Set up")),
-            d.own_key ? h("button", { type: "button", className: "ss-btn", disabled: busy === "off", onClick: off }, sure ? "Press again to remove" : "Remove key") : null),
+            h("button", { type: "button", className: "ss-btn" + (d.ready ? "" : " ss-primary"), onClick: start }, d.ready ? "Change service or model" : "Set up filmed footage"),
+            d.ready && live && live.has_key ? h("button", { type: "button", className: "ss-btn", disabled: busy === "off", onClick: off }, sure ? "Press again to remove" : "Remove key") : null),
         !open && err ? h("div", { className: "ss-msg" }, err) : null);
     }
 

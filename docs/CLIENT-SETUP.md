@@ -116,10 +116,15 @@ agents look after IT.
 
 ### Pictures and video
 
-On **Account**, **Image generation** and **Video generation** let your assistant and agents make
-pictures and short videos (reels) when you ask. Each needs an API key from the service and is
-billed by that service: pictures each, video by the second. Video uses MiniMax; if your image
-service is already MiniMax, video works with the same key.
+Ask for a video, reel or clip in Chat or on the Social page and you get one.
+
+- **Built in, no setup:** animated videos of text, graphics and your own pictures, up to 20
+  seconds, silent. Good for announcements, tips and branded reels. No cost per video.
+- **Filmed footage:** realistic clips with sound. On **Account**, open **Video generation**, choose
+  a service (MiniMax, or fal.ai for a choice of models), pick the model and paste the API key from
+  that service. Each video is billed by that service, by the second.
+
+**Image generation**, also on Account, works the same way for pictures.
 
 ## 8. Keep costs in view
 

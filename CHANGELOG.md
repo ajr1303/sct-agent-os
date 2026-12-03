@@ -4,12 +4,14 @@ All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
 ## [0.87.0] — 2026-12-03
 
-Video generation
-- New tool for the assistant and every agent: `generate_video` makes a short video (4 to 15 seconds, with sound; tall for reels by default) from a description, or brings a picture to life from its file number. Before this, a request for a reel could only be answered with a picture.
-- A video takes a minute or more to render, so it runs as a job. The tool waits up to about 100 seconds; if the video is not ready it gives a job number for `video_status`, and the video is filed automatically when it finishes.
-- Videos play in Chat and on the Social approval card, and can be attached to a post by file number like a picture.
-- Account has a Video generation card. It uses MiniMax (model MiniMax-H3). If image generation already uses a MiniMax key, video works with no further setup; otherwise paste a MiniMax key there. OpenAI withdrew its video API in September 2026, so an OpenAI key cannot make video.
-- At most 6 videos a day by default (`VIDEOS_PER_DAY`), because each is billed by the second.
+Video for the assistant and every agent
+- Before this, a request for a reel could only be answered with a picture. There are now two ways to make a video, and the assistant picks by what was asked for.
+- Built in, no cost per video: `render_video`. The agent writes the video as an animated web page (moving text, shapes, colours, your pictures) and a new renderer service films it frame by frame into an MP4, up to 20 seconds, silent, tall for reels by default. It works with whichever model the agent runs on.
+- Filmed footage, from a service you choose: `generate_video`. Account has a Video generation card to pick the service and model and save its key: MiniMax (H3), or fal.ai, which gives Seedance 2.5, Seedance 2.5 Flash, MiniMax H3 Max and any other fal video model by name with one key. 4 to 15 seconds, with sound, from a description or from a picture. At most 6 a day by default (`VIDEOS_PER_DAY`), because each is billed by the second.
+- Both run as jobs: the tool waits up to about 100 seconds, then gives a job number for `video_status`, and the video is filed automatically when it finishes.
+- Videos play in Chat and on the Social approval card, and attach to a post by file number like a picture.
+- The renderer is a new, optional container (`renderer`, about 1.5 GB). It is shut in: a network with no way out, shared only with the connectors service; no secrets; read-only filesystem. `scripts/video-renderer.sh` builds and starts it at the end of install and update, and a failed build never stops the rest.
+- OpenAI withdrew its video API in September 2026 and Google its Veo preview models in October 2026, so neither is offered directly.
 
 ## [0.86.0] — 2026-12-03
 

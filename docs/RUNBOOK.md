@@ -1547,13 +1547,22 @@ days); `draft_comment_reply` is `reply_comment` under a findable name. The autom
 four hours, makes one task for the social agent with up to 15 comments it has not handed over
 before, and makes none when there is nothing new.
 
-Video generation (0.87): `generate_video` posts to MiniMax `/v2/video_generation` (model from
-`VIDEO_MODEL`, default `MiniMax-H3`; 768P; ratio 9:16, 16:9 or 1:1, or `adaptive` with a first-frame
-picture sent as a data URI), records a row in `video_jobs`, and a background thread polls
-`/v2/query/video_generation/{task_id}` every 10 seconds for up to 20 minutes, then stores the MP4
-with the chat files. The key is `video_key` inside kv `image_gen` (Fernet), falling back to the
-image key when the image provider is MiniMax. `/chat/files/{id}` serves a real MP4 as `video/mp4`
-with byte ranges so phones can play it. Limit: `VIDEOS_PER_DAY` (6).
+Video (0.87). Two tools, one job table (`video_jobs`, column `provider`):
+- `render_video` (provider `code`): connectors posts the agent's page to `http://renderer:8010/render`
+  (`RENDER_URL`). The renderer loads it in headless Chromium with the page's clock replaced, steps
+  30 frames a second, and pipes screenshots to ffmpeg (H.264, silent AAC track, 1080 wide for tall).
+  Every request from the page except `data:` is refused, and pictures from Chat are put inside the
+  page as data before it is sent. Limit `RENDERS_PER_DAY` (40). A render takes about three times
+  the video's length. Check it: `docker compose --profile video ps renderer` and
+  `docker compose --profile video logs renderer`; start it: `./scripts/video-renderer.sh`.
+- `generate_video`: the service, model and keys are in kv `video_gen` (keys Fernet-encrypted; a
+  MiniMax image key is reused when no video key is saved). MiniMax: `POST /v2/video_generation`,
+  poll `/v2/query/video_generation/{task_id}`. fal.ai: `POST https://queue.fal.run/{model}` with
+  `Authorization: Key`, poll the returned `status_url`, read `video.url` from `response_url`; a
+  picture switches `text-to-video` to `image-to-video` in the model name. Seedance models are sent
+  length, resolution and sound; any other fal model gets only the description and shape. A
+  background thread polls every 10 seconds for up to 20 minutes. Limit `VIDEOS_PER_DAY` (6).
+- `/chat/files/{id}` serves a real MP4 as `video/mp4` with byte ranges so phones can play it.
 
 Self-healing for oversized tasks: on a run that ends at the step limit the watch nudges, then
 tells the agent to split and do nothing else, then reassigns the task to the lead to split
