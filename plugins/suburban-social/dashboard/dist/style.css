@@ -117,3 +117,7 @@
 .sx-thumb{width:28px;height:28px;object-fit:cover;display:block}
 .sx-x{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0 6px;font-size:16px;line-height:1}
 .sx-x:hover,.sx-x:focus-visible{color:#ff9a9a;outline:none}
+
+/* several pictures on one post */
+.sx-pics{display:flex;flex-wrap:wrap;gap:8px}
+.sx-pics .sx-pic{max-width:150px;max-height:150px}

@@ -7714,6 +7714,7 @@ class SocialDraft(BaseModel):
     when: str = ""
     image_url: str = ""
     image: dict | None = None      # {"id", "path"} from /social/upload
+    images: list = []              # several of the same, in carousel order
 
 
 class SocialDecide(BaseModel):
@@ -7924,8 +7925,12 @@ def _soc_drafts(where="1=1", args=()):
         d["run_at_words"] = _when_words(d["run_at"]) if d["run_at"] else ""
         img = d["image_url"] or ""
         d["image_view"] = d["extra"].get("image_view") or (img.split("|", 1)[1] if img.startswith("postiz:") and "|" in img else img)
+        d["image_views"] = [m.get("view") for m in d["extra"].get("images") or [] if m.get("view")] or ([d["image_view"]] if d["image_view"] else [])
         out.append(d)
     return out
+
+
+SOC_MAX_IMAGES = 10      # a carousel: the most the main platforms take in one post
 
 
 def _soc_upload_bytes(name, raw, ctype):
@@ -7998,14 +8003,25 @@ def _soc_new(text, account_ids, when, image_url, agent, why, opts=None):
     ids = list(dict.fromkeys(ids))
     if not ids:
         raise ToolError("Choose at least one connected account.")
-    if not image_url and any(accs[i]["platform"].startswith("instagram") for i in ids):
+    refs = ([image_url] if image_url else []) + [str(x).strip() for x in ((opts or {}).get("images") or []) if str(x).strip()]
+    if len(refs) > SOC_MAX_IMAGES:
+        raise ToolError("A post can carry up to %d pictures." % SOC_MAX_IMAGES)
+    if not refs and any(accs[i]["platform"].startswith("instagram") for i in ids):
         raise ToolError("An Instagram post needs a picture or video. " + _SOC_IMG_HELP)
-    image_url, image_view = _soc_image(image_url)
+    if len(refs) > 4 and any(accs[i]["platform"] == "x" for i in ids):
+        raise ToolError("X takes at most 4 pictures on a post. Write the X post separately with 4 or fewer.")
+    media = []
+    for ref in refs:        # in the order given: that is the order of a carousel
+        stored, view = _soc_image(ref)
+        media.append({"ref": stored, "view": view or (stored.split("|", 1)[1] if stored.startswith("postiz:") and "|" in stored else stored)})
+    image_url, image_view = (media[0]["ref"], media[0]["view"]) if media else ("", "")
     run_at = _when(when)
     picked = [{"id": i, "name": accs[i]["name"], "platform": accs[i]["platform"]} for i in ids]
     opts, extra = opts or {}, {}
     if image_view:
         extra["image_view"] = image_view
+    if len(media) > 1:
+        extra["images"] = media
     if opts.get("channel"):
         targets = [accs[i] for i in ids if accs[i]["platform"] in _SOC_PICK]
         if not targets:
@@ -8030,15 +8046,16 @@ def _soc_publish(rid):
     """Send an approved draft to Postiz. Returns the row's new (status, result)."""
     d = _soc_drafts("id=?", (rid,))[0]
     image = []
-    d["image_url"] = d["image_url"] or ""
-    if d["image_url"].startswith("postiz:"):          # already in the posting service's library
-        mid, mpath = d["image_url"][7:].split("|", 1)
-        image = [{"id": mid, "path": mpath}]
-    elif d["image_url"]:
-        up = _postiz("POST", "/upload-from-url", {"url": d["image_url"]}, timeout=60)
-        if not up.get("path"):
-            raise ToolError("The picture could not be fetched from its link.")
-        image = [{"id": up.get("id"), "path": up["path"]}]
+    refs = [m.get("ref") for m in (d.get("extra") or {}).get("images") or [] if m.get("ref")] or ([d["image_url"]] if d["image_url"] else [])
+    for ref in refs:
+        if ref.startswith("postiz:"):          # already in the posting service's library
+            mid, mpath = ref[7:].split("|", 1)
+            image.append({"id": mid, "path": mpath})
+        else:
+            up = _postiz("POST", "/upload-from-url", {"url": ref}, timeout=60)
+            if not up.get("path"):
+                raise ToolError("A picture could not be fetched from its link.")
+            image.append({"id": up.get("id"), "path": up["path"]})
     run_at = _ts(d["run_at"]) if d["run_at"] else None
     later = bool(run_at and run_at > _now() + datetime.timedelta(minutes=1))
     body = {"type": "schedule" if later else "now", "date": (run_at if later else _now()).astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
@@ -8235,13 +8252,14 @@ def social_ask(b: SocialAsk, _auth=Depends(require_auth)):
         raise HTTPException(status_code=400, detail="There is no agent on the team yet to hand this to.")
     cid = _pc_company_id()
     media = []
-    for fid in list(b.files)[:6]:
+    for fid in list(b.files)[:SOC_MAX_IMAGES]:
         f = _chat_get(int(fid))
         if not f or not (f.get("image") or str(f.get("name") or "").lower().endswith(".mp4")):
             raise HTTPException(status_code=400, detail="One of the attached files is not a picture or an MP4 video.")
         media.append("- file #%d: %s (%s), saved at %s" % (f["id"], _rclip(f["name"], 80), "picture" if f.get("image") else "video", f["path"]))
     attached = ("\n\nThe owner attached %d file%s for these posts:\n%s\nLook at each picture before you write about it. To put one on "
-                "a post, pass its file number as image_url to draft_social_post (for example image_url=\"%s\"). Use the owner's media, "
+                "a post, pass its file number as image_url to draft_social_post (for example image_url=\"%s\"); for a carousel, pass "
+                "the file numbers in order as images. Use the owner's media, "
                 "not a generated picture, unless they ask for one." % (len(media), "" if len(media) == 1 else "s", "\n".join(media),
                                                                      re.search(r"#(\d+)", media[0]).group(1))) if media else ""
     body = {"title": _clip("Social posts: " + text.splitlines()[0], 120), "status": "todo", "assigneeAgentId": who["id"], "allowDuplicate": True,
@@ -9032,7 +9050,9 @@ def social_draft_add(b: SocialDraft, _auth=Depends(require_auth)):
         img = b.image_url.strip()
         if b.image and b.image.get("path"):
             img = "postiz:%s|%s" % (re.sub(r"[^A-Za-z0-9_-]", "", str(b.image.get("id") or "x"))[:80] or "x", str(b.image["path"])[:500])
-        _soc_new(b.text, b.accounts, b.when, img, "You", "")
+        more = ["postiz:%s|%s" % (re.sub(r"[^A-Za-z0-9_-]", "", str(x.get("id") or "x"))[:80] or "x", str(x["path"])[:500])
+                for x in b.images if isinstance(x, dict) and x.get("path")]
+        _soc_new(b.text, b.accounts, b.when, img, "You", "", {"images": more})
     except ToolError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return _social_view("Draft added. Approve it when you are ready.")
@@ -9113,7 +9133,8 @@ def t_draft_social_post(a):
         accounts = [x for x in re.split(r"\s*,\s*", accounts) if x]
     rid = _soc_new(a.get("text"), accounts or [], str(a.get("when") or ""), str(a.get("image_url") or "").strip(),
                    _soc_caller(a), str(a.get("why") or ""),
-                   {"channel": a.get("channel"), "title": a.get("title"), "subreddit": a.get("subreddit")})
+                   {"channel": a.get("channel"), "title": a.get("title"), "subreddit": a.get("subreddit"),
+                    "images": a.get("images") if isinstance(a.get("images"), list) else []})
     return json.dumps({"ok": True, "draft": rid, "status": "waiting for the owner's approval on the Social page",
                        "note": "Do not ask the owner about it in a task as well; the Social page shows it."})
 
@@ -13694,6 +13715,7 @@ MCP_TOOLS = {
                  "accounts": {"type": "array", "items": {"type": "string"}, "description": "Account names, platforms or ids from social_accounts"},
                  "when": {"type": "string", "description": "When to publish, as a full time with its offset. Leave out to publish when approved."},
                  "image_url": {"type": "string", "description": "The picture: the file number from generate_image (for example 4), or a public https link ending in .png, .jpg, .gif, .webp or .mp4. Instagram needs one. Never invent a link."},
+                 "images": {"type": "array", "items": {"type": "string"}, "description": "For a carousel: up to 10 pictures in order, each a file number or a public https link, like image_url. Use this instead of image_url when there is more than one."},
                  "why": {"type": "string", "description": "One line for the owner: what this post is for"},
                  "channel": {"type": "string", "description": "Discord or Slack channel, or Pinterest board, for this one post (a name from social_accounts). Leave out to use the account's usual one."},
                  "subreddit": {"type": "string", "description": "Reddit only, required there: the subreddit name without r/"},

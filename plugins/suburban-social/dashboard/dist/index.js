@@ -92,7 +92,7 @@
       function addMedia(e) {
         var list = Array.prototype.slice.call(e.target.files || []); e.target.value = "";
         setUpErr("");
-        list.slice(0, 6 - media.length).forEach(function (f) {
+        list.slice(0, 10 - media.length).forEach(function (f) {
           if (!/^image\/(png|jpeg|gif|webp)$|^video\/mp4$/.test(f.type)) { setUpErr("Attach PNG, JPG, GIF or WebP pictures, or MP4 video."); return; }
           setUpping(function (n) { return n + 1; });
           fetch("/api/connectors/chat/files?name=" + encodeURIComponent(f.name), { method: "POST", credentials: "same-origin",
@@ -128,7 +128,7 @@
           h("input", { className: "sx-in sx-grow", type: "text", maxLength: 2000, "aria-label": "Tell " + who.name + " what to post", value: text,
             placeholder: "Tell " + who.name + " what to post. For example: three posts about our holiday hours", onChange: function (e) { setText(e.target.value); } }),
           h("label", { className: "sx-btn sx-file" }, upping ? "Adding…" : "Add media",
-            h("input", { type: "file", multiple: true, accept: "image/png,image/jpeg,image/gif,image/webp,video/mp4", disabled: !!upping || media.length >= 6,
+            h("input", { type: "file", multiple: true, accept: "image/png,image/jpeg,image/gif,image/webp,video/mp4", disabled: !!upping || media.length >= 10,
               "aria-label": "Add pictures or video for " + who.name + " to use", onChange: addMedia })),
           h("button", { type: "submit", className: "sx-btn sx-primary", disabled: props.busy || !!upping || text.trim().length < 4 }, props.busy ? "Sending…" : "Send")),
         media.length || upErr ? h("div", { className: "sx-chips" },
@@ -193,14 +193,23 @@
           .catch(function (e) { setPlaces({ id: id, error: String(e.message || e) }); });
       }
       function pickFile(e) {
-        var f = e.target.files && e.target.files[0]; e.target.value = "";
-        if (!f) return;
-        if (f.size > 25 * 1024 * 1024) { setErr("That file is larger than 25 MB."); return; }
+        var files = Array.prototype.slice.call(e.target.files || []); e.target.value = "";
+        if (!files.length) return;
+        var have = (draft && draft.images ? draft.images.length : 0);
+        if (have + files.length > 10) { setErr("A post can carry up to 10 pictures. Add " + Math.max(0, 10 - have) + " or fewer."); return; }
+        var big = files.filter(function (f) { return f.size > 25 * 1024 * 1024; })[0];
+        if (big) { setErr(big.name + " is larger than 25 MB."); return; }
         setBusy("up"); setErr(null);
-        fetch("/api/connectors/social/upload", { method: "POST", credentials: "same-origin", headers: { "Content-Type": f.type || "application/octet-stream", "X-Filename": f.name.replace(/[^A-Za-z0-9._-]/g, "_") }, body: f })
-          .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.detail || "The picture could not be added."); return j; }); })
-          .then(function (j) { setBusy(""); setDraft(function (x) { return x ? Object.assign({}, x, { image: j }) : x; }); })
-          .catch(function (er) { setBusy(""); setErr(String(er.message || er)); });
+        // One after another, so the pictures stay in the order they were chosen (a carousel's order).
+        var chain = Promise.resolve();
+        files.forEach(function (f) {
+          chain = chain.then(function () {
+            return fetch("/api/connectors/social/upload", { method: "POST", credentials: "same-origin", headers: { "Content-Type": f.type || "application/octet-stream", "X-Filename": f.name.replace(/[^A-Za-z0-9._-]/g, "_") }, body: f })
+              .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(f.name + ": " + (j.detail || "could not be added.")); return j; }); })
+              .then(function (j) { setDraft(function (x) { return x ? Object.assign({}, x, { images: (x.images || []).concat([j]) }) : x; }); });
+          });
+        });
+        chain.then(function () { setBusy(""); }).catch(function (er) { setBusy(""); setErr(String(er.message || er)); });
       }
       // A second press confirms; no pop-up boxes.
       function confirmBtn(id, label, sureLabel, run, cls) {
@@ -273,8 +282,10 @@
             h("div", null, h("div", { className: "sx-name" }, mine ? "Your post" : x.agent), h("div", { className: "sx-wait" }, "Waiting for your approval"))),
           ed ? h("textarea", { className: "sx-in sx-text", rows: 5, "aria-label": "Post text", value: edit.text, onChange: function (e) { setEdit(Object.assign({}, edit, { text: e.target.value })); } })
              : h("div", { className: "sx-post" }, x.text),
-          x.image_view ? h("a", { href: x.image_view, target: "_blank", rel: "noopener noreferrer" }, h("img", { className: "sx-pic", src: x.image_view, alt: "Picture attached to this post", loading: "lazy",
-            onError: function (e) { e.target.replaceWith(document.createTextNode("The picture for this post could not be loaded.")); } })) : null,
+          (x.image_views || []).length ? h("div", { className: "sx-pics" }, x.image_views.map(function (v, i) {
+            return h("a", { key: v + i, href: v, target: "_blank", rel: "noopener noreferrer" },
+              h("img", { className: "sx-pic", src: v, alt: "Picture " + (i + 1) + " of " + x.image_views.length + " on this post", loading: "lazy",
+                onError: function (e) { e.target.replaceWith(document.createTextNode("Picture " + (i + 1) + " could not be loaded. ")); } })); })) : null,
           h("div", { className: "sx-facts" },
             fact("For", h("div", { className: "sx-chips" }, x.accounts.map(function (a) { return h("span", { key: a.id, className: "sx-chip", title: a.name }, plat(a.platform) + (a.where ? " · " + a.where : "")); }))),
             fact("Goes out", ed ? h("input", { className: "sx-in sx-when", type: "datetime-local", "aria-label": "Publish at. Leave empty to post when approved.", value: edit.when, onChange: function (e) { setEdit(Object.assign({}, edit, { when: e.target.value })); } })
@@ -419,7 +430,7 @@
 
         ready ? h("div", { className: "sx-row" },
           h("div", { className: "sx-h2 sx-grow" }, "Waiting for you (" + (d.drafts.length + changes.length) + ")"),
-          draft ? null : h("button", { type: "button", className: "sx-btn", onClick: function () { setDraft({ text: "", accounts: {}, when: "", image: null }); } }, "Write a post")) : null,
+          draft ? null : h("button", { type: "button", className: "sx-btn", onClick: function () { setDraft({ text: "", accounts: {}, when: "", images: [] }); } }, "Write a post")) : null,
         draft ? h("div", { className: "sx-card" },
           h("textarea", { className: "sx-in sx-text", rows: 4, "aria-label": "Post text", placeholder: "What do you want to say?", value: draft.text, onChange: function (e) { setDraft(Object.assign({}, draft, { text: e.target.value })); } }),
           h("fieldset", { className: "sx-pick" }, h("legend", null, "Post to"), d.accounts.filter(function (a) { return !a.disabled; }).map(function (a) {
@@ -428,13 +439,19 @@
           h("label", { className: "sx-field" }, h("span", null, "Publish at (leave empty to post when approved)"),
             h("input", { className: "sx-in sx-when", type: "datetime-local", value: draft.when, onChange: function (e) { setDraft(Object.assign({}, draft, { when: e.target.value })); } })),
           h("div", { className: "sx-row" },
-            draft.image ? h("span", { className: "sx-dim sx-grow" }, "Picture attached: " + draft.image.name + " ",
-                h("button", { type: "button", className: "sx-btn", onClick: function () { setDraft(Object.assign({}, draft, { image: null })); } }, "Remove"))
-              : h("label", { className: "sx-btn sx-file" }, busy === "up" ? "Adding…" : "Add a picture or video",
-                  h("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp,video/mp4", disabled: busy === "up", onChange: pickFile })),
+            h("div", { className: "sx-grow sx-col" },
+              (draft.images || []).length ? h("div", { className: "sx-chips" }, draft.images.map(function (m, i) {
+                return h("span", { key: m.path, className: "sx-chip sx-chip-x" }, (i + 1) + ". ",
+                  /\.mp4$/i.test(m.name) ? null : h("img", { className: "sx-thumb", src: m.path, alt: "" }), m.name,
+                  h("button", { type: "button", className: "sx-x", "aria-label": "Remove " + m.name, onClick: function () {
+                    setDraft(Object.assign({}, draft, { images: draft.images.filter(function (y) { return y.path !== m.path; }) })); } }, "×")); })) : null,
+              h("div", { className: "sx-acts sx-left" },
+                (draft.images || []).length < 10 ? h("label", { className: "sx-btn sx-file" }, busy === "up" ? "Adding…" : ((draft.images || []).length ? "Add more" : "Add pictures or video"),
+                  h("input", { type: "file", multiple: true, accept: "image/png,image/jpeg,image/gif,image/webp,video/mp4", disabled: busy === "up", onChange: pickFile })) : null,
+                (draft.images || []).length > 1 ? h("span", { className: "sx-dim" }, "They post in this order, as a carousel where the platform has one.") : null)),
             h("div", { className: "sx-acts" }, h("button", { type: "button", className: "sx-btn", onClick: function () { setDraft(null); } }, "Cancel"),
               h("button", { type: "button", className: "sx-btn sx-primary", disabled: busy === "new" || busy === "up" || !draft.text.trim(), onClick: function () {
-                call("new", "/social/drafts", { text: draft.text, when: toIso(draft.when), image: draft.image ? { id: draft.image.id, path: draft.image.path } : null,
+                call("new", "/social/drafts", { text: draft.text, when: toIso(draft.when), images: (draft.images || []).map(function (m) { return { id: m.id, path: m.path }; }),
                   accounts: Object.keys(draft.accounts).filter(function (k) { return draft.accounts[k]; }) }).then(function (x) { if (x) setDraft(null); }); } }, "Add to drafts")))) : null,
         d.linked ? changes.map(changeCard) : null,
         ready ? (d.drafts.length || changes.length ? d.drafts.map(draftCard)
