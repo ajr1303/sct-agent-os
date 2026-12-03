@@ -2,6 +2,16 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.86.0] — 2026-12-03
+
+- Social: a post can carry up to 10 pictures, for carousels. "Write a post" takes several files at once and keeps them in the order chosen; each can be removed before saving. The approval card shows every picture.
+- Social: agents can attach several pictures to a draft, in order (`images` on `draft_social_post`). The box for asking the social agent now takes up to 10 files.
+- X takes at most 4 pictures, so a draft for X with more is refused with that reason.
+
+## [0.85.4] — 2026-12-03
+
+- Overview: "Need you" counted alerts (failed runs, agent errors the system is already retrying) as decisions. Those have no button and cannot be cleared, so the number stayed above zero after every decision was answered, and "a decision has been waiting N days" could be timing an alert. Only cards the owner can answer are counted now; alerts appear as a separate notice line.
+
 ## [0.85.3] — 2026-12-03
 
 - The profile dropdown at the top of the menu is hidden for everyone. It used to come back when Operator tools was switched on. It is now hidden by a style rule as well as by script, with a fallback if the underlying dashboard renames it.
