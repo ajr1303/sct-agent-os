@@ -1,15 +1,20 @@
-# Renders an animated web page to MP4 for the assistant's code-built videos.
+# Renders an animated web page to MP4 for the assistant's built-in videos.
+# Each step is separate so that a failed build names the step that failed. The browser is
+# Debian's own Chromium package, so everything here comes from pip and apt alone.
 FROM python:3.12-slim-bookworm
+ENV DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends chromium ffmpeg fonts-liberation fonts-dejavu-core fonts-noto-color-emoji \
+ && rm -rf /var/lib/apt/lists/*
+# Inter is the font most pages ask for. It is a separate step and optional: without it pages fall back to Liberation Sans.
+RUN (apt-get update && apt-get install -y --no-install-recommends fonts-inter; rm -rf /var/lib/apt/lists/*) || true
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt \
- && apt-get update -qq \
- && apt-get install -y -qq --no-install-recommends ffmpeg fonts-inter fonts-liberation fonts-dejavu-core fonts-noto-color-emoji \
- && PLAYWRIGHT_BROWSERS_PATH=/ms-playwright playwright install --with-deps chromium \
- && rm -rf /var/lib/apt/lists/* \
- && useradd -m -u 10001 render && chmod -R a+rX /ms-playwright
-ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN python -m pip install --no-cache-dir -r requirements.txt
+RUN /usr/sbin/useradd --create-home --uid 10001 render
+RUN /usr/bin/chromium --version && ffmpeg -version | head -1 && python -c "import playwright, fastapi, uvicorn"
+ENV CHROME_PATH=/usr/bin/chromium
 COPY app.py .
 USER render
 EXPOSE 8010
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8010"]
+CMD ["python", "-m", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8010"]
