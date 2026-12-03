@@ -2,6 +2,13 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.87.3] — 2026-12-03
+
+A video that is still rendering no longer turns into a picture
+- A footage video can take five minutes, longer than an agent waits. The social agent was told the video was on its way, made a picture and drafted the post with that. Now `draft_social_post` takes `video_job`: the post is drafted straight away and the video is attached to it when it finishes.
+- On the Social page such a draft says the video is still being made and cannot be approved until it is there. If the video fails, the draft says why.
+- The "still rendering" answer now tells the agent plainly not to make a picture in the video's place.
+
 ## [0.87.2] — 2026-12-03
 
 Video renderer image

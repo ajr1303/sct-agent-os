@@ -7932,6 +7932,11 @@ def _soc_drafts(where="1=1", args=()):
         img = d["image_url"] or ""
         d["image_view"] = d["extra"].get("image_view") or (img.split("|", 1)[1] if img.startswith("postiz:") and "|" in img else img)
         d["image_views"] = [m.get("view") for m in d["extra"].get("images") or [] if m.get("view")] or ([d["image_view"]] if d["image_view"] else [])
+        d["video_wait"] = ""
+        if d["extra"].get("video_job") and not d["image_url"]:      # a video that was still rendering when the post was written
+            j = _vid_row(int(d["extra"]["video_job"])) or {"status": "failed", "error": "the video job no longer exists."}
+            d["video_wait"] = ("The video for this post is still being made. It is added here when it is ready." if j["status"] != "failed"
+                               else "The video for this post could not be made: %s Decline this post, or ask for it again." % (j.get("error") or "it failed."))
         out.append(d)
     return out
 
@@ -8012,7 +8017,8 @@ def _soc_new(text, account_ids, when, image_url, agent, why, opts=None):
     refs = ([image_url] if image_url else []) + [str(x).strip() for x in ((opts or {}).get("images") or []) if str(x).strip()]
     if len(refs) > SOC_MAX_IMAGES:
         raise ToolError("A post can carry up to %d pictures." % SOC_MAX_IMAGES)
-    if not refs and any(accs[i]["platform"].startswith("instagram") for i in ids):
+    vjob = int((opts or {}).get("video_job") or 0)
+    if not refs and not vjob and any(accs[i]["platform"].startswith("instagram") for i in ids):
         raise ToolError("An Instagram post needs a picture or video. " + _SOC_IMG_HELP)
     if len(refs) > 4 and any(accs[i]["platform"] == "x" for i in ids):
         raise ToolError("X takes at most 4 pictures on a post. Write the X post separately with 4 or fewer.")
@@ -8024,6 +8030,8 @@ def _soc_new(text, account_ids, when, image_url, agent, why, opts=None):
     run_at = _when(when)
     picked = [{"id": i, "name": accs[i]["name"], "platform": accs[i]["platform"]} for i in ids]
     opts, extra = opts or {}, {}
+    if vjob and not media:
+        extra["video_job"] = vjob
     if image_view:
         extra["image_view"] = image_view
     if len(media) > 1:
@@ -8048,9 +8056,32 @@ def _soc_new(text, account_ids, when, image_url, agent, why, opts=None):
     return rid
 
 
+def _soc_attach_video(jid):
+    """Put a finished video on the drafts that were written while it was still rendering."""
+    row = _vid_row(jid)
+    if not row or row["status"] != "done" or not row["file_id"]:
+        return 0
+    n = 0
+    for d in _soc_drafts("status='pending' AND image_url='' AND extra LIKE ?", ('%"video_job"%',)):
+        if int(d["extra"].get("video_job") or 0) != jid:
+            continue
+        stored, view = _soc_image(str(row["file_id"]))
+        extra = dict(d["extra"], image_view=view)
+        with closing(get_db()) as con:
+            con.execute("UPDATE social_posts SET image_url=?, extra=? WHERE id=? AND image_url=''", (stored, json.dumps(extra), d["id"]))
+            con.commit()
+        n += 1
+    return n
+
+
 def _soc_publish(rid):
     """Send an approved draft to Postiz. Returns the row's new (status, result)."""
     d = _soc_drafts("id=?", (rid,))[0]
+    if d["extra"].get("video_job") and not d["image_url"]:
+        _soc_attach_video(int(d["extra"]["video_job"]))        # ready but not attached yet, for example after a restart
+        d = _soc_drafts("id=?", (rid,))[0]
+        if not d["image_url"]:
+            raise ToolError(d["video_wait"] or "The video for this post is not ready yet.")
     image = []
     refs = [m.get("ref") for m in (d.get("extra") or {}).get("images") or [] if m.get("ref")] or ([d["image_url"]] if d["image_url"] else [])
     for ref in refs:
@@ -9137,11 +9168,22 @@ def t_draft_social_post(a):
     accounts = a.get("accounts")
     if isinstance(accounts, str):
         accounts = [x for x in re.split(r"\s*,\s*", accounts) if x]
-    rid = _soc_new(a.get("text"), accounts or [], str(a.get("when") or ""), str(a.get("image_url") or "").strip(),
+    image_url, vjob, note = str(a.get("image_url") or "").strip(), int(_num(a.get("video_job"), 1) or 0), ""
+    if vjob:
+        row = _vid_row(vjob)
+        if not row:
+            raise ToolError("There is no video job %d." % vjob)
+        if row["status"] == "failed":
+            raise ToolError("Video job %d failed: %s Make the video again before drafting the post." % (vjob, row["error"] or "it failed."))
+        if row["status"] == "done":
+            image_url, vjob = str(row["file_id"]), 0
+        else:
+            image_url, note = "", " The video is still being made and is added to this draft when it is ready; the owner cannot approve it before then."
+    rid = _soc_new(a.get("text"), accounts or [], str(a.get("when") or ""), image_url,
                    _soc_caller(a), str(a.get("why") or ""),
-                   {"channel": a.get("channel"), "title": a.get("title"), "subreddit": a.get("subreddit"),
-                    "images": a.get("images") if isinstance(a.get("images"), list) else []})
-    return json.dumps({"ok": True, "draft": rid, "status": "waiting for the owner's approval on the Social page",
+                   {"channel": a.get("channel"), "title": a.get("title"), "subreddit": a.get("subreddit"), "video_job": vjob,
+                    "images": a.get("images") if isinstance(a.get("images"), list) and not vjob else []})
+    return json.dumps({"ok": True, "draft": rid, "status": "waiting for the owner's approval on the Social page." + note,
                        "note": "Do not ask the owner about it in a task as well; the Social page shows it."})
 
 
@@ -13708,6 +13750,10 @@ def _vid_file(jid, row, data):
         raise ValueError("What came back is not an MP4 video.")
     f = _chat_add("%s.mp4" % (row["title"] or "video"), data, kind="generated", prompt="video job %d" % jid)
     _vid_set(jid, status="done", file_id=f["id"])
+    try:
+        _soc_attach_video(jid)
+    except Exception:
+        pass        # tried again when the owner approves the post
 
 
 def _vid_finish(jid):
@@ -13779,8 +13825,10 @@ def _vid_answer(row):
     if row["status"] == "failed":
         return ("The video was not made: %s If the page itself was at fault, fix it and try again; otherwise say so plainly. Do "
                 "not offer a picture as if it were the video." % (row["error"] or "it failed."))
-    return ("The video is still rendering (job %d). Call video_status with job %d in about a minute. It is filed automatically "
-            "when ready, so you can also tell the owner it is on its way and finish." % (row["id"], row["id"]))
+    return ("The video is still rendering (job %d) and can take several minutes. It is being made: do NOT make a picture in its "
+            "place. If it is for a social post, draft the post now with draft_social_post and video_job=%d (no image_url): the "
+            "video is attached to the draft when it is ready. Otherwise call video_status with job %d in a minute or two, or tell "
+            "the owner it is on its way; it is filed with their files automatically." % (row["id"], row["id"], row["id"]))
 
 
 def _vid_job(provider, ref, a, prompt, secs, limit, what):
@@ -14140,6 +14188,7 @@ MCP_TOOLS = {
                  "when": {"type": "string", "description": "When to publish, as a full time with its offset. Leave out to publish when approved."},
                  "image_url": {"type": "string", "description": "The picture: the file number from generate_image (for example 4), or a public https link ending in .png, .jpg, .gif, .webp or .mp4. Instagram needs one. Never invent a link."},
                  "images": {"type": "array", "items": {"type": "string"}, "description": "For a carousel: up to 10 pictures in order, each a file number or a public https link, like image_url. Use this instead of image_url when there is more than one."},
+                 "video_job": {"type": "integer", "description": "For a post that carries a video which is still rendering: the job number generate_video or render_video gave. The video is attached to the draft when it is ready. Use this instead of image_url; never put a picture on the post in the video's place."},
                  "why": {"type": "string", "description": "One line for the owner: what this post is for"},
                  "channel": {"type": "string", "description": "Discord or Slack channel, or Pinterest board, for this one post (a name from social_accounts). Leave out to use the account's usual one."},
                  "subreddit": {"type": "string", "description": "Reddit only, required there: the subreddit name without r/"},
