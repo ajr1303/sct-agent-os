@@ -109,3 +109,6 @@ html[data-sct-page="/channels"] p.text-xs.text-muted-foreground code.font-courie
   content:"its settings file";
   font-size:13.5px!important;color:var(--color-foreground,#eaf4fb);opacity:.72}
 
+
+/* The profile switcher at the top of the menu: hidden for everyone (nav.js has the fallback). */
+div[title]:has(#hermes-profile-switcher), div:has(> #hermes-profile-switcher), #hermes-profile-switcher { display: none !important; }

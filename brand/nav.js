@@ -156,15 +156,24 @@
   }, true);
 
   // Owners stay with the main assistant, which hands work to the others, so the
-  // "switch profile" box at the top of the menu is hidden. It comes back with
-  // Operator tools switched on (Account), for whoever maintains the server.
+  // "switch profile" box at the top of the menu is hidden for everyone, Operator tools on or
+  // off (it used to return with Operator tools, and owners who maintain their own server kept
+  // seeing it). sct.css hides it by id; this also catches it if Hermes renames the element.
   // No page reload here. Hermes puts "?profile=<name>" back on the address by itself
   // on every load, so removing it and reloading (0.55.0) reloaded the page forever.
   function oneProfile() {
-    var op = operatorOn(), sw = document.getElementById("hermes-profile-switcher");
+    var sw = document.getElementById("hermes-profile-switcher");
+    if (!sw) {
+      var side = document.querySelector("aside") || document.querySelector("nav");
+      var cands = side ? side.querySelectorAll('select, [role="combobox"], button[aria-haspopup]') : [];
+      for (var i = 0; i < cands.length; i++) {
+        var t = (cands[i].textContent || cands[i].value || "").trim();
+        if (/^(this dashboard\b|default$|.*\(default\)$)/i.test(t) && cands[i].getBoundingClientRect().top < 220) { sw = cands[i]; break; }
+      }
+    }
     if (sw) {
       var box = sw.closest("div[title]") || sw.parentElement;
-      if (box) box.style.display = op ? "" : "none";
+      if (box && box.style.display !== "none") box.style.display = "none";
     }
   }
 
