@@ -2,6 +2,11 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.87.2] — 2026-12-03
+
+Video renderer image
+- The renderer image failed to build on a production server (a command in its single large build step was not found). It now uses Debian's own Chromium package instead of a browser downloaded during the build, and each step runs separately and checks its result, so a failure names the step.
+
 ## [0.87.1] — 2026-12-03
 
 Video follow-up
