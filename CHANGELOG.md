@@ -2,6 +2,10 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.85.3] — 2026-12-03
+
+- The profile dropdown at the top of the menu is hidden for everyone. It used to come back when Operator tools was switched on. It is now hidden by a style rule as well as by script, with a fallback if the underlying dashboard renames it.
+
 ## [0.85.2] — 2026-12-02
 
 - Chat: a message with line breaks (a pasted brief, a list, anything written with Shift+Enter) was typed into the assistant but never sent, and was lost when you left the page. The assistant's terminal read the line breaks as Enter presses and then treated the final Enter as one more line break. Such messages now go in as a single paste followed by Enter.

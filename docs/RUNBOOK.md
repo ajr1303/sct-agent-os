@@ -1159,11 +1159,9 @@ Hermes's own Models page in the menu.
 - Hermes's page (helper-task models, mixture of agents, custom endpoints) is under
   **Operator tools > Advanced models**.
 
-**Profile switcher.** The "managing profile" box at the top of the menu is hidden.
-Owners stay with the main assistant, which hands work to the others. With **Operator
-tools** switched on (Account), the box comes back. Addresses that carry `?profile=`
-are left alone: Hermes adds that itself on every page (0.55.0 removed it and
-reloaded, which looped; fixed in 0.55.1).
+**Profile switcher.** The "managing profile" box at the top of the menu is hidden for everyone,
+Operator tools on or off (from 0.85.3). Owners stay with the main assistant, which hands work
+to the others. An operator who needs another profile adds `?profile=<name>` to the address.
 
 ## 34. The Overview summary card
 
