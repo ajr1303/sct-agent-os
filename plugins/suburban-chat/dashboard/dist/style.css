@@ -142,3 +142,6 @@
 .scc-md .scc-picbtn,.scc-picbtn{font:inherit;font-size:12px;line-height:1;padding:7px 12px;border-radius:8px;color:inherit!important;text-decoration:none!important;background:transparent;border:1px solid var(--color-border,rgba(255,255,255,.22));cursor:pointer}
 .scc-picbtn:hover{border-color:var(--color-primary,#25c9ee);color:var(--color-primary,#25c9ee)!important}
 .scc-picbtn:focus-visible{outline:2px solid var(--color-primary,#25c9ee);outline-offset:2px}
+
+/* a generated video plays in the conversation */
+.scc-vid{max-height:520px;background:#000}

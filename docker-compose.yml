@@ -170,10 +170,15 @@ services:
       PAPERCLIP_PUBLIC_URL: "${PAPERCLIP_PUBLIC_URL:-}"
       N8N_PUBLIC_URL: "${N8N_PUBLIC_URL:-}"
       CHAT_TASKS_PER_HOUR: "${CHAT_TASKS_PER_HOUR:-20}"
+      # Where code-built videos are rendered (the renderer service below).
+      RENDER_URL: "http://renderer:8010"
+      VIDEOS_PER_DAY: "${VIDEOS_PER_DAY:-6}"
       N8N_TOOLS_PROFILES: "${N8N_TOOLS_PROFILES:-}"
       # Optional second key that can open this install's backups (public half only).
       # Lets whoever manages the install restore it if the owner loses the recovery kit.
       OPERATOR_BACKUP_PUBKEY: "${OPERATOR_BACKUP_PUBKEY:-}"
+    # "render" is a closed network shared only with the video renderer.
+    networks: [default, render]
     volumes:
       - connectors-data:/data
       # Optional SSH key + host list for changing an agent's model on its own machine.
@@ -193,6 +198,29 @@ services:
     expose:
       - "8000"
     mem_limit: 256M
+
+  # Films an animated web page, written by the assistant, into an MP4 (render_video).
+  # It runs a browser on pages an agent wrote, so it is shut in: its only network has no
+  # way out and is shared with nothing but the connectors service, it holds no secrets,
+  # and its filesystem is read-only. Started by scripts/video-renderer.sh, so a failed
+  # build of this large image never stops the rest of an update.
+  renderer:
+    build: ./renderer
+    image: agent-os/renderer:0.1
+    container_name: agent-os-renderer
+    profiles: ["video"]
+    logging: *logging
+    restart: unless-stopped
+    networks: [render]
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m
+      - /home/render:size=64m,uid=10001,gid=10001
+    shm_size: 512m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536M
+    pids_limit: 400
 
   # Bundled automation engine (our own fresh n8n — never a migration of anyone's).
   # Runs under the "automation" profile. Reached directly on :5678 for the editor
@@ -552,6 +580,8 @@ services:
 
 networks:
   edge: {}
+  render:
+    internal: true
 
 volumes:
   honcho-pgdata:

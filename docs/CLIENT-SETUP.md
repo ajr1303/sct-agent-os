@@ -114,6 +114,18 @@ agents look after IT.
    It reports health, disk space and backup results. It does not give remote control.
 2. **Network** and **Monitoring**: connect your UniFi controller or Checkmk site if you have one.
 
+### Pictures and video
+
+Ask for a video, reel or clip in Chat or on the Social page and you get one.
+
+- **Built in, no setup:** animated videos of text, graphics and your own pictures, up to 20
+  seconds, silent. Good for announcements, tips and branded reels. No cost per video.
+- **Filmed footage:** realistic clips with sound. On **Account**, open **Video generation**, choose
+  a service (MiniMax, or fal.ai for a choice of models), pick the model and paste the API key from
+  that service. Each video is billed by that service, by the second.
+
+**Image generation**, also on Account, works the same way for pictures.
+
 ## 8. Keep costs in view
 
 1. Open **AI models**. Under **Model advice**, see whether a cheaper model would do for agents on
