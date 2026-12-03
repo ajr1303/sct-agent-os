@@ -15,7 +15,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from playwright.sync_api import sync_playwright
 
-MAX_SECONDS = 20
+MAX_SECONDS = 60
 FPS = 30
 MAX_HTML = 12 * 1024 * 1024
 _SIZES = {"tall": (540, 960), "wide": (960, 540), "square": (540, 540)}     # drawn at 2x: 1080 wide for tall
@@ -123,7 +123,7 @@ def health():
 def render_route(b: RenderIn):
     if not b.html.strip() or len(b.html.encode("utf-8", "ignore")) > MAX_HTML:
         raise HTTPException(status_code=400, detail="The page is empty or too large.")
-    if not _lock.acquire(timeout=300):          # one render at a time keeps memory bounded
+    if not _lock.acquire(timeout=400):          # one render at a time keeps memory bounded
         raise HTTPException(status_code=503, detail="Another video is still rendering. Try again in a minute.")
     try:
         data = render(b.html, b.shape, b.seconds)
