@@ -13601,6 +13601,40 @@ def t_generate_image(a):
             "posted or published: nothing has been posted anywhere." % (f["id"], saved, title, f["id"], f["path"], f["id"]))
 
 
+# ---- Chat's list of conversations. The assistant keeps every conversation in one store: the
+# owner's own chats and the working sessions the team's agents open for each task. Agents open
+# far more, so in a single newest-first list the owner's chats were pushed out of sight. This
+# reads the store (read-only) and returns the two kinds separately.
+_CHAT_TEAM_SQL = "(coalesce(source,'') IN ('api_server','cron') OR id LIKE 'paperclip:%')"
+
+
+def _chat_sessions(limit=80):
+    path = os.path.join(HERMES_HOME_RO, "state.db")
+    cols = "id, title, message_count, started_at, coalesce(last_activity_at, started_at), source, last_activity_description"
+    last = None
+    for uri in ("file:%s?mode=ro" % path, "file:%s?mode=ro&immutable=1" % path):
+        try:
+            with closing(sqlite3.connect(uri, uri=True, timeout=3)) as con:
+                out = {}
+                for kind, cond in (("mine", "NOT " + _CHAT_TEAM_SQL), ("team", _CHAT_TEAM_SQL)):
+                    # A chat the owner has just opened has no messages yet; Chat needs to see it to follow it.
+                    fresh = (" OR started_at > %d" % int(time.time() - 600)) if kind == "mine" else ""
+                    where = "parent_session_id IS NULL AND (coalesce(message_count,0) > 0%s) AND %s" % (fresh, cond)
+                    rows = con.execute("SELECT %s FROM sessions WHERE %s ORDER BY 5 DESC LIMIT ?" % (cols, where), (limit,)).fetchall()
+                    out[kind] = [{"id": r[0], "title": r[1] or "", "message_count": r[2] or 0, "started_at": r[3], "last_activity_at": r[4],
+                                  "source": r[5] or "", "last_activity_description": r[6] or ""} for r in rows]
+                    out[kind + "_total"] = con.execute("SELECT count(*) FROM sessions WHERE " + where).fetchone()[0]
+                return out
+        except sqlite3.Error as e:
+            last = e
+    raise HTTPException(status_code=503, detail="The list of conversations could not be read just now.") from last
+
+
+@app.get("/chat/sessions")
+def chat_sessions(_auth=Depends(require_auth)):
+    return _chat_sessions()
+
+
 # ---- Voice. The Chat page records the owner speaking; the voice service (its own container,
 # local models, no internet) turns the recording into text. The text goes into the message box
 # for the owner to check and send, so a voice message is an ordinary chat message once sent and

@@ -205,6 +205,24 @@
     function ChatPage() {
       var m0 = useState([]), messages = m0[0], setMessages = m0[1];
       var se0 = useState([]), sessions = se0[0], setSessions = se0[1];
+      // The team's agents open a working conversation for every task. Those are listed apart
+      // from the owner's own chats, and are opened to read, not to type into.
+      var te0 = useState({ list: [], total: 0 }), team = te0[0], setTeam = te0[1];
+      var te1 = useState(function () { try { return localStorage.getItem("scc-rail") === "team" ? "team" : "mine"; } catch (e) { return "mine"; } }), railTab = te1[0], setRailTab = te1[1];
+      var te2 = useState(false), viewOnly = te2[0], setViewOnly = te2[1];
+      function isTeam(x) { return !!x && (x.source === "api_server" || x.source === "cron" || String(x.id || "").indexOf("paperclip:") === 0); }
+      function loadLists() {
+        return fetch("/api/connectors/chat/sessions", { credentials: "same-origin" })
+          .then(function (r) { if (!r.ok) throw new Error("x"); return r.json(); })
+          .then(function (j) { return { mine: arr(j.mine), team: arr(j.team), teamTotal: j.team_total || arr(j.team).length }; })
+          .catch(function () {
+            return Promise.resolve(api.getSessions()).then(function (ss) {
+              var all = arr(ss); var t = all.filter(isTeam);
+              return { mine: all.filter(function (x) { return !isTeam(x); }), team: t, teamTotal: t.length };
+            });
+          });
+      }
+      function pickRail(tab) { setRailTab(tab); try { localStorage.setItem("scc-rail", tab); } catch (e) {} }
       // On a phone there is room for the list of chats or the conversation, not both.
       var sm0 = useState("chat"), phoneView = sm0[0], setPhoneView = sm0[1];
       var a0 = useState(null), activeSid = a0[0], setActiveSid = a0[1];
@@ -224,6 +242,8 @@
       var mc2 = useState(0), micSecs = mc2[0], setMicSecs = mc2[1];
       var mc3 = useState(false), canListen = mc3[0], setCanListen = mc3[1];
       var recRef = useRef(null), spokenRef = useRef(false);
+      var cv0 = useState(""), conv = cv0[0], setConv = cv0[1];               // "" | "listen" | "busy"
+      var convRef = useRef(null), sendRef = useRef(null);
       var vc0 = useState(false), canSpeak = vc0[0], setCanSpeak = vc0[1];
       var vc1 = useState(function () { try { return localStorage.getItem("scc-speak") !== "off"; } catch (e) { return true; } }), speakOn = vc1[0], setSpeakOn = vc1[1];
       var vc2 = useState(""), saying = vc2[0], setSaying = vc2[1];           // "" | "loading" | "playing"
@@ -275,7 +295,7 @@
       }
       useEffect(function () {
         voiceStatus();
-        return function () { sayStop(); try { var r = recRef.current; if (r && r.rec.state !== "inactive") { r.rec.onstop = null; r.rec.stop(); r.rec.stream.getTracks().forEach(function (t) { t.stop(); }); } } catch (e) {} };
+        return function () { sayStop(); convEnd(); try { var r = recRef.current; if (r && r.rec.state !== "inactive") { r.rec.onstop = null; r.rec.stop(); r.rec.stream.getTracks().forEach(function (t) { t.stop(); }); } } catch (e) {} };
       }, []);
       var ed0 = useState(null), editingId = ed0[0], setEditingId = ed0[1];
       var et0 = useState(""), editTitle = et0[0], setEditTitle = et0[1];
@@ -339,7 +359,8 @@
       function newChat() {
         setPhoneView("chat");
         setMessages([]); setPending([]); setActiveSid(null); activeRef.current = null; setConfirmId(null); setEditingId(null);
-        Promise.resolve(api.getSessions()).then(function (ss) { baseRef.current = {}; arr(ss).forEach(function (s) { baseRef.current[s.id] = 1; }); })
+        setViewOnly(false); pickRail("mine");
+        loadLists().then(function (l) { baseRef.current = {}; l.mine.forEach(function (s) { baseRef.current[s.id] = 1; }); })
           .catch(function () { baseRef.current = {}; }).then(function () { openPty(null); });
       }
       function openSession(s) {
@@ -347,6 +368,14 @@
         if (activeRef.current === s.id) return;
         setMessages([]); setPending([]); baseRef.current = null; setConfirmId(null); setEditingId(null);
         setActiveSid(s.id); activeRef.current = s.id; atBottomRef.current = true; setAtBottom(true);
+        if (isTeam(s)) {            // an agent's working session: read it, do not type into it
+          setViewOnly(true); convEnd();
+          try { if (wsRef.current) wsRef.current.close(); } catch (e) {}
+          wsRef.current = null; setStatus("ready");
+          if (pollNowRef.current) setTimeout(pollNowRef.current, 50);
+          return;
+        }
+        setViewOnly(false);
         openPty(s.id);
       }
 
@@ -368,7 +397,7 @@
       // nothing is happening, and nearly idle when the tab is in the background. The
       // page is only redrawn when something actually changed.
       useEffect(function () {
-        var alive = true, timer = null, n = 0, sessSig = "", msgSig = "";
+        var alive = true, timer = null, n = 0, sessSig = "", msgSig = "", teamSig = "";
         function sig(mm) {
           var last = mm.length ? mm[mm.length - 1] : null;
           return activeRef.current + ":" + mm.length + ":" + (last ? (last.role + ":" + extractText(last.content || last.api_content).length + ":" + (last.timestamp || "")) : "");
@@ -383,9 +412,12 @@
           });
         }
         function getSessions() {
-          return Promise.resolve(api.getSessions()).then(function (ss) {
+          return loadLists().then(function (l) {
             if (!alive) return;
-            var list = arr(ss).slice().sort(function (a, b) { return ts(b) - ts(a); });
+            var list = l.mine.slice().sort(function (a, b) { return ts(b) - ts(a); });
+            var tl = l.team.slice().sort(function (a, b) { return ts(b) - ts(a); });
+            var tg = l.teamTotal + ":" + tl.slice(0, 80).map(function (x) { return x.id + "|" + (x.title || "") + "|" + (x.message_count || 0); }).join(";");
+            if (tg !== teamSig) { teamSig = tg; setTeam({ list: tl, total: l.teamTotal }); }
             var g = list.slice(0, 80).map(function (x) { return x.id + "|" + (x.title || "") + "|" + (x.message_count || 0) + "|" + (x.last_activity_description || ""); }).join(";");
             if (g !== sessSig) { sessSig = g; setSessions(list); }
             if (!activeRef.current) {
@@ -497,6 +529,90 @@
       }
       function micTap() { if (mic === "rec") micStop(); else if (mic === "idle") micStart(); }
 
+      // ---- Conversation: hands-free, back and forth. The microphone stays open; when you stop
+      // talking your words are sent, the answer is spoken, and it listens again. It ends when you
+      // tap the button, say "stop listening", or say nothing for a while. Your words are sent as
+      // heard, without the check-and-fix step, which is why this is a separate button.
+      var CONV_END = /^\W*(stop listening|stop the conversation|end (the )?conversation|good ?bye|that'?s all|that is all|we'?re done)\W*$/i;
+      function convEnd(note) {
+        var c = convRef.current; convRef.current = null;
+        if (c) {
+          try { clearInterval(c.timer); } catch (e) {}
+          try { if (c.rec && c.rec.state !== "inactive") { c.rec.onstop = null; c.rec.stop(); } } catch (e) {}
+          try { c.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+          try { c.ctx.close(); } catch (e) {}
+        }
+        setConv(""); if (typeof note === "string" && note) setMicErr(note);
+      }
+      function convListen() {
+        var c = convRef.current; if (!c || (c.rec && c.rec.state !== "inactive")) return;
+        var type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].filter(function (t) {
+          try { return MediaRecorder.isTypeSupported(t); } catch (e) { return false; } })[0];
+        var rec, chunks = [], t0 = Date.now(), buf = new Float32Array(c.an.fftSize);
+        var floor = 0, nFloor = 0, heard = 0, lastVoice = 0, started = false;
+        try { rec = type ? new MediaRecorder(c.stream, { mimeType: type }) : new MediaRecorder(c.stream); }
+        catch (e) { convEnd("This browser could not start recording."); return; }
+        rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+        rec.onerror = function () { convEnd("Recording stopped unexpectedly. Tap Conversation to start again."); };
+        rec.onstop = function () {
+          clearInterval(c.timer);
+          if (convRef.current !== c) return;
+          if (!started) { convEnd("I stopped listening because it was quiet. Tap Conversation to start again."); return; }
+          var blob = new Blob(chunks, { type: (rec.mimeType || type || "audio/webm").split(";")[0] });
+          setConv("busy"); c.sending = true;
+          fetch("/api/connectors/chat/voice/transcribe", { method: "POST", credentials: "same-origin", body: blob, headers: { "Content-Type": blob.type || "application/octet-stream" } })
+            .then(function (r) { return r.text().then(function (t) { var j = {}; try { j = JSON.parse(t); } catch (e) {}
+              if (!r.ok) { var er = new Error(j.detail || j.error || "Your words could not be turned into text."); er.quiet = r.status === 422; throw er; }
+              return j; }); })
+            .then(function (j) {
+              c.sending = false; if (convRef.current !== c) return;
+              if (CONV_END.test(j.text)) { convEnd(); return; }
+              c.misses = 0; sendRef.current(j.text, true);
+            })
+            .catch(function (e) {
+              c.sending = false; if (convRef.current !== c) return;
+              c.misses = (c.misses || 0) + 1;
+              if (!e.quiet || c.misses >= 3) convEnd(String(e.message || e) + " The conversation was ended."); else convListen();
+            });
+        };
+        c.rec = rec;
+        try { rec.start(); } catch (e) { convEnd("This browser could not start recording."); return; }
+        setConv("listen");
+        c.timer = setInterval(function () {
+          var now = Date.now(), el = now - t0, sum = 0, i;
+          try { c.an.getFloatTimeDomainData(buf); } catch (e) { return; }
+          for (i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+          var rms = Math.sqrt(sum / buf.length);
+          if (el < 400) { floor += rms; nFloor++; return; }             // learn the room's background level first
+          var thr = Math.min(0.06, Math.max(0.012, (nFloor ? floor / nFloor : 0) * 3));
+          if (rms > thr) { heard += 80; lastVoice = now; if (heard >= 240) started = true; }
+          if ((started && now - lastVoice > 1300) || (!started && el > 20000) || el > 90000) { try { rec.stop(); } catch (e) {} }
+        }, 80);
+      }
+      function convStart() {
+        setMicErr("");
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          micFail(window.isSecureContext ? "This browser cannot record sound." : "The microphone only works on a secure (https) address. Open the dashboard with its https address."); return;
+        }
+        if (typeof MediaRecorder === "undefined" || !AC) { micFail("This browser cannot hold a spoken conversation. Try Chrome, Edge or Safari."); return; }
+        if (!speakOn) toggleSpeak();
+        sayStop(); sayUnlock(); setConv("busy");
+        navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (stream) {
+          var ctx = new AC(), an = ctx.createAnalyser(); an.fftSize = 1024;
+          ctx.createMediaStreamSource(stream).connect(an);
+          try { if (ctx.state === "suspended") ctx.resume(); } catch (e) {}
+          convRef.current = { stream: stream, ctx: ctx, an: an, misses: 0, sending: false };
+          convListen();
+        }).catch(function (e) {
+          var n = (e && e.name) || ""; setConv("");
+          micFail(n === "NotAllowedError" || n === "SecurityError" ? "The microphone is blocked for this site. Allow it in your browser's site settings (the padlock by the address), then try again."
+            : n === "NotFoundError" || n === "OverconstrainedError" ? "No microphone was found on this device."
+            : n === "NotReadableError" ? "The microphone is in use by another app. Close that app and try again."
+            : "The microphone could not be started. Try again.");
+        });
+      }
+
       function dropAtt(key) { setAtts(function (list) { return list.filter(function (x) { return x.key !== key; }); }); }
       function onPaste(e) {
         try { var f = e.clipboardData && e.clipboardData.files; if (f && f.length) { e.preventDefault(); attach(f); } } catch (x) {}
@@ -539,6 +655,7 @@
         sinceRef.current = Date.now(); waitingRef.current = true;
         if (pollNowRef.current) setTimeout(pollNowRef.current, 250);
       }
+      sendRef.current = send;
       // Buttons drawn inside an answer (under a picture).
       function onAnswerClick(e) {
         var t = e.target;
@@ -655,6 +772,12 @@
         saidRef.current[finKey] = 1; armRef.current = null;
         if (speakOn && canSpeak) say(textOf(finLast.m));
       }, [finKey]);
+      // In a conversation: once the answer has been given (and spoken), listen again.
+      useEffect(function () {
+        if (conv !== "busy" || waiting || saying) return;
+        var t = setTimeout(function () { var c = convRef.current; if (c && !c.sending && !waitingRef.current) convListen(); }, 1200);
+        return function () { clearTimeout(t); };
+      }, [conv, waiting, saying]);
       waitingRef.current = !!waiting;
       if (waiting && !sinceRef.current) sinceRef.current = Date.now();
       if (!waiting) sinceRef.current = 0;
@@ -666,7 +789,14 @@
 
       var connLabel = status === "ready" ? "Connected" : status === "connecting" ? "Connecting…" : status === "closed" ? "Reconnect" : status === "error" ? "Offline" : "Ready";
 
-      var railItems = (sessions || []).filter(function (s) { return (s.message_count || 0) > 0 || s.id === activeSid; }).slice(0, 80).map(function (s) {
+      var railSrc = railTab === "team" ? team.list : (sessions || []);
+      var railItems = railSrc.filter(function (s) { return (s.message_count || 0) > 0 || s.id === activeSid; }).slice(0, 80).map(function (s) {
+        if (railTab === "team") {
+          return h("div", { key: s.id, className: "scc-sess" + (s.id === activeSid ? " scc-sess-active" : "") },
+            h("button", { className: "scc-sess-open", onClick: function () { openSession(s); } },
+              h("div", { className: "scc-sess-t" }, sessTitle(s)),
+              h("div", { className: "scc-sess-m" }, (s.message_count || 0) + " msgs · " + (when(s.last_activity_at) || ""))));
+        }
         if (editingId === s.id) {
           return h("div", { key: s.id, className: "scc-sess scc-sess-edit" },
             h("input", { className: "scc-renameinput", autoFocus: true, value: editTitle,
@@ -693,7 +823,13 @@
       return h("div", { className: "scc-wrap scc-phone-" + phoneView },
         h("div", { className: "scc-rail" },
           h("button", { className: "scc-newbtn", onClick: newChat }, "+  New chat"),
-          h("div", { className: "scc-sesslist" }, railItems.length ? railItems : h("div", { className: "scc-railempty" }, "No conversations yet"))),
+          h("div", { className: "scc-railtabs", role: "tablist", "aria-label": "Which conversations to show" },
+            h("button", { type: "button", role: "tab", "aria-selected": railTab === "mine", className: "scc-railtab" + (railTab === "mine" ? " scc-railtab-on" : ""), onClick: function () { pickRail("mine"); } }, "My chats"),
+            h("button", { type: "button", role: "tab", "aria-selected": railTab === "team", className: "scc-railtab" + (railTab === "team" ? " scc-railtab-on" : ""), onClick: function () { pickRail("team"); },
+              title: "Working conversations your agents opened while doing their tasks" }, "Team's work" + (team.total ? " (" + team.total + ")" : ""))),
+          h("div", { className: "scc-sesslist" }, railItems.length ? railItems
+            : h("div", { className: "scc-railempty" }, railTab === "team" ? "Your agents have not opened any working conversations yet." : "No conversations yet. Press New chat to start one."),
+            railTab === "team" && team.total > railItems.length ? h("div", { className: "scc-railempty" }, "Showing the newest " + railItems.length + " of " + team.total + ".") : null)),
         h("div", { className: "scc-main" + (dragging ? " scc-dragging" : ""),
             onDragOver: function (e) { try { if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") !== -1) { e.preventDefault(); setDragging(true); } } catch (x) {} },
             onDragLeave: function (e) { if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget)) setDragging(false); },
@@ -728,7 +864,16 @@
                       h("div", { className: "scc-empty-s" }, "Ask a question or pick a past conversation on the left."))
                   : rows)),
             atBottom ? null : h("button", { className: "scc-jump", onClick: toBottom }, "↓ Latest")),
-          h("div", { className: "scc-inputbar" },
+          viewOnly ? h("div", { className: "scc-inputbar" },
+            h("div", { className: "scc-micbar" },
+              h("span", null, "This is a working conversation one of your agents opened for a task. You can read it here. To ask about it, start a chat of your own."),
+              h("button", { type: "button", className: "scc-saystop", onClick: newChat }, "New chat")))
+          : h("div", { className: "scc-inputbar" },
+            conv ? h("div", { className: "scc-micbar", role: "status" },
+              h("span", null, conv === "listen" ? h("span", { className: "scc-recdot", "aria-hidden": "true" }) : null,
+                conv === "listen" ? "Conversation is on. Listening… just talk, and pause when you are done."
+                  : saying ? "Conversation is on." : waiting ? "Conversation is on. " + agentName + " is thinking…" : "Conversation is on. One moment…"),
+              h("button", { type: "button", className: "scc-saystop", onClick: function () { sayStop(); convEnd(); } }, "End")) : null,
             mic !== "idle" || micErr ? h("div", { className: "scc-micbar" + (micErr ? " scc-micbar-err" : ""), role: micErr ? "alert" : "status" },
               micErr ? micErr
                 : mic === "asking" ? "Waiting for permission to use the microphone…"
@@ -751,7 +896,13 @@
                 onChange: function (e) { attach(e.target.files); e.target.value = ""; } }),
               h("button", { type: "button", className: "scc-attach", title: "Attach photos or files", "aria-label": "Attach photos or files",
                 onClick: function () { if (fileRef.current) fileRef.current.click(); } }, "+"),
-              canListen ? h("button", { type: "button", className: "scc-mic" + (mic === "rec" ? " scc-mic-on" : ""), disabled: mic === "asking" || mic === "working",
+              canListen && canSpeak ? h("button", { type: "button", className: "scc-mic scc-convbtn" + (conv ? " scc-mic-on" : ""), disabled: mic !== "idle" || uploading,
+                title: conv ? "End the conversation" : "Have a spoken conversation, hands-free", "aria-label": conv ? "End the conversation" : "Start a spoken conversation", "aria-pressed": !!conv,
+                onClick: function () { if (conv) { sayStop(); convEnd(); } else convStart(); } },
+                h("svg", { viewBox: "0 0 24 24", width: 18, height: 18, "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round" },
+                  conv ? h("rect", { x: 7, y: 7, width: 10, height: 10, rx: 2, fill: "currentColor" })
+                    : h("path", { d: "M4 10v4M8 6v12M12 9v6M16 4v16M20 10v4" }))) : null,
+              canListen ? h("button", { type: "button", className: "scc-mic" + (mic === "rec" ? " scc-mic-on" : ""), disabled: mic === "asking" || mic === "working" || !!conv,
                 title: mic === "rec" ? "Stop and turn into text" : "Speak your message", "aria-label": mic === "rec" ? "Stop recording" : "Speak your message", "aria-pressed": mic === "rec",
                 onClick: micTap },
                 h("svg", { viewBox: "0 0 24 24", width: 18, height: 18, "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },

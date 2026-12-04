@@ -186,3 +186,11 @@
 @media (max-width:640px){.scc-hbtn span{display:none}.scc-hbtn{padding:7px 8px}.scc-headright{gap:6px}}
 @media (max-width:640px){.scc-hbtn-keep{padding:7px 10px}}
 @media (max-width:640px){.scc-conn.scc-ready{display:none}}
+
+/* sidebar: my chats and the team's working sessions */
+.scc-railtabs{display:flex;gap:6px;padding:0 12px 10px}
+.scc-railtab{flex:1;font:inherit;font-size:12px;font-weight:600;color:#cfe0ea;background:transparent;border:1px solid var(--color-border,rgba(255,255,255,.2));border-radius:8px;padding:7px 6px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scc-railtab:hover{border-color:var(--color-primary,#25c9ee)}
+.scc-railtab:focus-visible{outline:2px solid var(--color-primary,#25c9ee);outline-offset:2px}
+.scc-railtab-on{color:#0b1620;background:var(--color-primary,#25c9ee);border-color:var(--color-primary,#25c9ee)}
+.scc-railempty{opacity:.85;color:#a9bdca;line-height:1.45}

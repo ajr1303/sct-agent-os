@@ -1555,6 +1555,12 @@ sign-in required) forwards to it (`VOICE_URL`). Models are baked in at build (`W
 `docker compose --profile voice ps voice`, `data/voice-service.log`; start it:
 `./scripts/voice-service.sh`. Piper is GPL-3.0 and runs only as this separate service.
 
+Chat lists (0.91). `GET /chat/sessions` reads the assistant's `state.db` read-only and returns
+`mine` and `team` (team = source `api_server` or `cron`, or an id starting `paperclip:`), newest 80
+of each with totals. Chat falls back to the assistant's own list, split in the page, if it fails.
+Conversation mode is all in the Chat page: one open microphone stream, a level meter that ends a
+turn after 1.3 s of quiet, then the same transcribe, send and speak path as tap-to-talk.
+
 Voice (0.90, steps 2 and 3). Settings in kv `voice` (`on`, `stt` local|api, `tts` local|elevenlabs,
 `local_voice`, `el_key` Fernet, `el_voice`, `el_model`); endpoints `GET/POST /chat/voice/settings`,
 `DELETE /chat/voice/settings/key`, `POST /chat/voice/speak`. Speaking: ElevenLabs
