@@ -2,6 +2,13 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.88.0] — 2026-12-04
+
+Today's idea is built on what the team actually produced
+- The lead agent's fact sheet for the daily idea now also lists: the files the team produced in the last 14 days (name, who made it, for which task, its summary), tasks that are stuck, tasks being worked on now, and the week's social posts and waiting drafts. Before, it saw only a weekly summary, the titles of finished tasks, the team list, appointments, the business plan and past ideas.
+- The lead is told to open the one or two most relevant files before choosing an idea.
+- New tools for every agent: `list_team_files` and `read_team_file`, so any agent can build on a colleague's report instead of redoing it. Keys found in a file are masked when it is read.
+
 ## [0.87.2] — 2026-12-03
 
 Video renderer image
