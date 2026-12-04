@@ -214,7 +214,7 @@
       function loadLists() {
         return fetch("/api/connectors/chat/sessions", { credentials: "same-origin" })
           .then(function (r) { if (!r.ok) throw new Error("x"); return r.json(); })
-          .then(function (j) { return { mine: arr(j.mine), team: arr(j.team), teamTotal: j.team_total || arr(j.team).length }; })
+          .then(function (j) { if (!j || !Array.isArray(j.mine)) throw new Error("x"); return { mine: j.mine, team: arr(j.team), teamTotal: j.team_total || arr(j.team).length }; })
           .catch(function () {
             return Promise.resolve(api.getSessions()).then(function (ss) {
               var all = arr(ss); var t = all.filter(isTeam);
