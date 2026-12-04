@@ -1547,6 +1547,25 @@ days); `draft_comment_reply` is `reply_comment` under a findable name. The autom
 four hours, makes one task for the social agent with up to 15 comments it has not handed over
 before, and makes none when there is nothing new.
 
+Voice (0.89, step 1). `voice` container (compose profile `voice`, internal network `voice`, port
+8011): `POST /transcribe` (faster-whisper `base`, int8, VAD on) and `POST /speak` (Piper WAV).
+Connectors: `GET /chat/voice/status`, `POST /chat/voice/transcribe` (raw audio body, 10 MB cap,
+sign-in required) forwards to it (`VOICE_URL`). Models are baked in at build (`WHISPER_MODEL`,
+`PIPER_VOICES` build args); `selftest.py` fails the build if speech does not round-trip. Check it:
+`docker compose --profile voice ps voice`, `data/voice-service.log`; start it:
+`./scripts/voice-service.sh`. Piper is GPL-3.0 and runs only as this separate service.
+
+Voice (0.90, steps 2 and 3). Settings in kv `voice` (`on`, `stt` local|api, `tts` local|elevenlabs,
+`local_voice`, `el_key` Fernet, `el_voice`, `el_model`); endpoints `GET/POST /chat/voice/settings`,
+`DELETE /chat/voice/settings/key`, `POST /chat/voice/speak`. Speaking: ElevenLabs
+`/v1/text-to-speech/{voice}` (model `eleven_v3_conversational`, falling back to `eleven_flash_v2_5`),
+else the voice container's `/speak`; header `X-Voice-Note` carries the reason for a fallback. Paid
+characters a day are capped by `VOICE_PAID_CHARS_PER_DAY` (60000) and counted in kv
+`voice_paid_used`. Listening with `stt: api` uses ElevenLabs `/v1/speech-to-text` (`scribe_v2`) and
+falls back to local. A spoken message carries the marker `[spoken message: ...]`, which Chat hides
+and the assistant's instructions answer in spoken style. `morning_brief` (chat only) returns the
+brief text from `_brief()`.
+
 Video (0.87). Two tools, one job table (`video_jobs`, column `provider`):
 - `render_video` (provider `code`): connectors posts the agent's page to `http://renderer:8010/render`
   (`RENDER_URL`). The renderer loads it in headless Chromium with the page's clock replaced, steps

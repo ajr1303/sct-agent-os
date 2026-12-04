@@ -13601,6 +13601,403 @@ def t_generate_image(a):
             "posted or published: nothing has been posted anywhere." % (f["id"], saved, title, f["id"], f["path"], f["id"]))
 
 
+# ---- Voice. The Chat page records the owner speaking; the voice service (its own container,
+# local models, no internet) turns the recording into text. The text goes into the message box
+# for the owner to check and send, so a voice message is an ordinary chat message once sent and
+# is kept in the same history. Nothing is ever acted on from audio alone.
+VOICE_URL = (os.environ.get("VOICE_URL") or "http://voice:8011").rstrip("/")
+VOICE_MAX_BYTES = 10 * 1024 * 1024       # about ten minutes of compressed speech; recordings are capped at 2 minutes in the page
+
+
+def _voice_health():
+    try:
+        r = httpx.get(VOICE_URL + "/health", timeout=2.0)
+        return r.json() if r.status_code == 200 else {}
+    except Exception:
+        return {}
+
+
+# Settings live in kv "voice". Listening and the local voice are free and on by default; the paid
+# voice (ElevenLabs) is off until the owner saves a key and chooses it.
+VOICE_PAID_CHARS_PER_DAY = int(os.environ.get("VOICE_PAID_CHARS_PER_DAY") or 60000)     # about $3 a day at list price
+VOICE_SPEAK_MAX = 900            # characters of one spoken reply: about a minute
+_EL_API = "https://api.elevenlabs.io"
+_EL_MODELS = [("eleven_v3_conversational", "Most natural for conversation"),
+              ("eleven_flash_v2_5", "Fastest"),
+              ("eleven_v3", "Most expressive (slower)"),
+              ("eleven_multilingual_v2", "Classic")]
+SPOKEN_MARK = "[spoken message: reply in two or three short plain sentences, to be read aloud]"
+
+
+def _voice_cfg():
+    try:
+        d = json.loads(_kv_get("voice") or "{}")
+    except ValueError:
+        d = {}
+    d = d if isinstance(d, dict) else {}
+    d.setdefault("on", True)
+    d["stt"] = d.get("stt") if d.get("stt") in ("local", "api") else "local"
+    d["tts"] = d.get("tts") if d.get("tts") in ("local", "elevenlabs") else "local"
+    return d
+
+
+def _el_key(d=None):
+    enc = (d or _voice_cfg()).get("el_key")
+    try:
+        return fernet.decrypt(enc.encode()).decode() if enc else ""
+    except Exception:
+        return ""
+
+
+def _el_fail(r, key):
+    """A plain reason from an ElevenLabs error answer."""
+    try:
+        det = r.json().get("detail")
+    except Exception:
+        det = None
+    status = str((det or {}).get("status") or "") if isinstance(det, dict) else ""
+    msg = _img_err((det or {}).get("message") if isinstance(det, dict) else det, key, r.status_code)
+    if "quota" in status or r.status_code == 402:
+        return "The ElevenLabs account is out of credit."
+    if r.status_code == 401 or "invalid_api_key" in status:
+        return "ElevenLabs did not accept the key."
+    if r.status_code == 429:
+        return "ElevenLabs is busy right now."
+    return "ElevenLabs refused: " + msg
+
+
+def _el_voices(key):
+    r = httpx.get(_EL_API + "/v1/voices", headers={"xi-api-key": key}, timeout=20.0)
+    if r.status_code != 200:
+        raise ValueError(_el_fail(r, key))
+    out = []
+    for v in (r.json().get("voices") or [])[:200]:
+        if isinstance(v, dict) and re.match(r"^[A-Za-z0-9]{6,64}$", str(v.get("voice_id") or "")):
+            lab = v.get("labels") if isinstance(v.get("labels"), dict) else {}
+            hint = ", ".join(str(lab[k]) for k in ("gender", "accent", "descriptive") if lab.get(k))
+            out.append({"id": v["voice_id"], "name": _clip(str(v.get("name") or "Voice"), 60) + ((" (" + _clip(hint, 40) + ")") if hint else "")})
+    return out
+
+
+def _voice_public(with_voices=False):
+    d, hv = _voice_cfg(), _voice_health()
+    key = _el_key(d)
+    out = {"on": bool(d["on"]), "stt": d["stt"], "tts": d["tts"],
+           "local_ready": bool(hv.get("stt")), "local_voices": [str(v) for v in (hv.get("voices") or [])][:20],
+           "local_voice": d.get("local_voice") or "",
+           "paid": {"has_key": bool(key), "voice": d.get("el_voice") or "",
+                    "model": d.get("el_model") or _EL_MODELS[0][0], "models": [{"id": m, "name": n} for m, n in _EL_MODELS],
+                    "per_day": VOICE_PAID_CHARS_PER_DAY}}
+    out["listen"] = bool(out["on"] and (out["local_ready"] or (d["stt"] == "api" and key)))
+    out["speak"] = bool(out["on"] and (out["local_voices"] or (d["tts"] == "elevenlabs" and key)))
+    if with_voices and key:
+        try:
+            out["paid"]["voices"] = _el_voices(key)
+        except Exception as e:
+            out["paid"]["voices"], out["paid"]["note"] = [], (str(e) if isinstance(e, ValueError) else "ElevenLabs could not be reached.")
+    return out
+
+
+@app.get("/chat/voice/status")
+def voice_status(_auth=Depends(require_auth)):
+    p = _voice_public()
+    return {"on": p["on"], "listen": p["listen"], "speak": p["speak"], "voices": p["local_voices"], "mark": SPOKEN_MARK}
+
+
+@app.get("/chat/voice/settings")
+def voice_settings(_auth=Depends(require_auth)):
+    return _voice_public(with_voices=True)
+
+
+class VoiceSettingsIn(BaseModel):
+    on: bool | None = None
+    stt: str | None = None
+    tts: str | None = None
+    local_voice: str | None = None
+    key: str | None = None            # the ElevenLabs key; only sent when it is being set
+    paid_voice: str | None = None
+    paid_model: str | None = None
+
+
+@app.post("/chat/voice/settings")
+def voice_settings_save(b: VoiceSettingsIn, _auth=Depends(require_auth)):
+    d = _voice_cfg()
+    key = (b.key or "").strip()
+    if key:
+        if len(key) < 12 or len(key) > 400 or re.search(r"\s", key):
+            raise HTTPException(status_code=400, detail="That does not look like an API key.")
+        try:
+            _el_voices(key)                 # proves the key works before it is saved
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e) + " Check the key and try again.")
+        except Exception:
+            raise HTTPException(status_code=502, detail="ElevenLabs could not be reached to check the key. Try again in a minute.")
+        d["el_key"] = fernet.encrypt(key.encode()).decode()
+    if b.on is not None:
+        d["on"] = bool(b.on)
+    if b.stt in ("local", "api"):
+        d["stt"] = b.stt
+    if b.tts in ("local", "elevenlabs"):
+        d["tts"] = b.tts
+    if b.local_voice is not None:
+        d["local_voice"] = re.sub(r"[^A-Za-z0-9_.-]", "", b.local_voice)[:80]
+    if b.paid_model and b.paid_model in dict(_EL_MODELS):
+        d["el_model"] = b.paid_model
+    if b.paid_voice is not None and (not b.paid_voice or re.match(r"^[A-Za-z0-9]{6,64}$", b.paid_voice)):
+        d["el_voice"] = b.paid_voice
+    if (d["tts"] == "elevenlabs" or d["stt"] == "api") and not d.get("el_key"):
+        raise HTTPException(status_code=400, detail="Paste your ElevenLabs API key first.")
+    _kv_set("voice", json.dumps(d))
+    return _voice_public(with_voices=True)
+
+
+@app.delete("/chat/voice/settings/key")
+def voice_settings_key_clear(_auth=Depends(require_auth)):
+    d = _voice_cfg()
+    for k in ("el_key", "el_voice"):
+        d.pop(k, None)
+    d["tts"], d["stt"] = "local", "local"
+    _kv_set("voice", json.dumps(d))
+    return _voice_public()
+
+
+def _brief():
+    """The spoken brief: what matters most, what is waiting on the owner, what failed and what was
+    finished in the last day. Every number is read from the board at this moment; a part that
+    cannot be read is said to be unavailable, never guessed."""
+    now = _now()
+    since = now - datetime.timedelta(hours=24)
+    cid = None
+    try:
+        if _pc_up() and _pc_key():
+            cid = _pc_company_id()
+    except Exception:
+        cid = None
+    if not cid:
+        return {"ok": False, "text": "I can't reach the team's board right now, so I have no real numbers to give you. Try again in a few minutes."}
+    facts = {"need": None, "need_first": "", "failed": None, "down": None, "done": None, "done_titles": [], "idea": ""}
+    try:
+        dec = _decisions()
+        if dec.get("ok"):
+            cards = list(dec.get("decisions") or [])
+            facts["need"] = len(cards)
+            cards.sort(key=lambda c: str(c.get("at") or c.get("createdAt") or c.get("since") or "~"))
+            facts["need_first"] = _clip(str((cards[0].get("title") if cards else "") or ""), 70)
+    except Exception:
+        pass
+    names = {}
+    try:
+        agents = [a for a in _list(_pc_get("/api/companies/%s/agents" % cid), "agents") if isinstance(a, dict)]
+        names = {a.get("id"): a.get("name") or a.get("displayName") or "Agent" for a in agents}
+        facts["down"] = [a.get("name") or "An agent" for a in agents if str(a.get("status") or "").lower() == "error"]
+    except Exception:
+        pass
+    try:
+        facts["failed"] = int(_summary_runs(cid, since, now, names)["failed"])
+    except Exception:
+        pass
+    try:
+        rows = [i for i in _list(_pc_get("/api/companies/%s/issues?status=done&sortField=updated&sortDir=desc&limit=200" % cid), "issues")
+                if isinstance(i, dict) and not str(i.get("title") or "").startswith("Today's idea")]
+        done = [i for i in rows if (_ts(i.get("completedAt") or i.get("updatedAt")) or since - datetime.timedelta(1)) >= since]
+        facts["done"], facts["done_titles"] = len(done), [_clip(str(i.get("title") or ""), 60) for i in done[:2] if i.get("title")]
+    except Exception:
+        pass
+    try:
+        idea = (_idea_public() or {}).get("idea") or {}
+        if idea.get("status") == "ready":
+            facts["idea"] = _clip(str(idea.get("title") or ""), 70)
+    except Exception:
+        pass
+    # The one thing that matters most, in order: something stopped, something waiting on the owner,
+    # failures, then today's idea.
+    if facts["down"]:
+        top = "%s stopped and need%s a look" % (_join_names(facts["down"][:3]), "s" if len(facts["down"]) == 1 else "")
+    elif facts["need"]:
+        top = ("a decision is waiting on you: %s" % facts["need_first"]) if facts["need_first"] else "a decision is waiting on you"
+    elif facts["failed"]:
+        top = "%s failed in the last day" % _plural(facts["failed"], "run")
+    elif facts["idea"]:
+        top = "today's idea: %s" % facts["idea"]
+    elif facts["need"] is None and facts["failed"] is None and facts["down"] is None:
+        top = "I could not tell, because the board's details could not be read just now"
+    else:
+        top = "nothing urgent"
+    sents = ["Here is your brief. The one thing that matters most: %s." % top.rstrip(".")]
+    sents.append("I could not check Needs You." if facts["need"] is None else
+                 "Nothing is in Needs You." if not facts["need"] else "%s in Needs You." % _plural(facts["need"], "item is", "items are"))
+    if facts["failed"] is None and facts["down"] is None:
+        sents.append("I could not check for failures.")
+    elif not facts["failed"] and not facts["down"]:
+        sents.append("Nothing failed in the last day." if facts["failed"] is not None else "No agent is stopped; I could not check failed runs.")
+    else:
+        bits = ([_plural(facts["failed"], "run") + " failed"] if facts["failed"] else []) + (
+            ["%s stopped" % _plural(len(facts["down"]), "agent is", "agents are")] if facts["down"] else [])
+        sents.append("In the last day, %s." % " and ".join(bits))
+    if facts["done"] is None:
+        sents.append("I could not check what the team finished.")
+    elif not facts["done"]:
+        sents.append("The team finished no tasks in the last day.")
+    else:
+        sents.append("The team finished %s%s." % (_plural(facts["done"], "task"),
+                     (", including %s" % " and ".join(facts["done_titles"])) if facts["done_titles"] else ""))
+    text = " ".join(sents)
+    if len(text) > 520 and facts["done_titles"]:            # keep it under half a minute of speech
+        text = text.replace(", including %s" % " and ".join(facts["done_titles"]), "")
+    return {"ok": True, "text": text, "facts": facts}
+
+
+def t_morning_brief(a):
+    b = _brief()
+    return ("Give the owner exactly this as your whole answer, in these words. Every number in it was read from the board just "
+            "now; do not add, change or round any, and do not add other items:\n\n" + b["text"])
+
+
+def _speech_text(text, limit=VOICE_SPEAK_MAX):
+    """What should be said aloud: the words, without markup, links, paths or code."""
+    t = str(text or "")
+    t = re.sub(r"```.*?```", " ", t, flags=re.S)                           # code blocks are not read out
+    t = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", t)                            # pictures
+    t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)                         # links: keep the words
+    t = re.sub(r"https?://\S+", " a link ", t)
+    t = re.sub(r"(?<![\w.])(?:[A-Za-z]:\\|~?/)[\w.\-]+(?:[\\/][\w.\-]+)+", " a file ", t)     # file paths
+    t = re.sub(r"`([^`]*)`", r"\1", t)
+    t = re.sub(r"^\s{0,3}(?:#{1,6}|>|[-*+]|\d{1,2}[.)])\s+", "", t, flags=re.M)        # headings, quotes, list marks
+    t = re.sub(r"^\s*\|?[\s:|-]{3,}\|?\s*$", " ", t, flags=re.M)             # table rules
+    t = t.replace("|", ", ")
+    t = re.sub(r"[*_~#]{1,3}", "", t)
+    t = re.sub(r"\[(?:attached|spoken)[^\]]*\]", " ", t)
+    t = re.sub(r"\s*\n+\s*", ". ", t.strip())
+    t = re.sub(r"\s+", " ", re.sub(r"(?:\s*[.;,:]){2,}", ".", t)).strip()
+    if len(t) > limit:
+        cut = t[:limit]
+        end = max(cut.rfind(". "), cut.rfind("? "), cut.rfind("! "))
+        t = (cut[:end + 1] if end > limit * 0.5 else cut.rsplit(" ", 1)[0] + ".")
+    return t
+
+
+def _paid_used(add=0):
+    day = _now().strftime("%Y-%m-%d")
+    try:
+        d = json.loads(_kv_get("voice_paid_used") or "{}")
+    except ValueError:
+        d = {}
+    n = int(d.get(day) or 0) + add
+    if add:
+        _kv_set("voice_paid_used", json.dumps({day: n}))
+    return n
+
+
+def _speak_paid(text, d, key):
+    voice = d.get("el_voice") or ""
+    if not voice:
+        vs = _el_voices(key)
+        if not vs:
+            raise ValueError("The ElevenLabs account has no voices.")
+        voice = vs[0]["id"]
+    models = [d.get("el_model") or _EL_MODELS[0][0]]
+    if "eleven_flash_v2_5" not in models:
+        models.append("eleven_flash_v2_5")          # if the account cannot use the chosen model
+    last = ""
+    for m in models:
+        r = httpx.post("%s/v1/text-to-speech/%s?output_format=mp3_44100_128" % (_EL_API, voice), timeout=45.0,
+                       headers={"xi-api-key": key}, json={"text": text, "model_id": m})
+        if r.status_code == 200 and r.content:
+            _paid_used(len(text))
+            return r.content
+        last = _el_fail(r, key)
+        if r.status_code in (401, 402, 429):
+            break
+    raise ValueError(last or "ElevenLabs did not return any sound.")
+
+
+class SpeakIn(BaseModel):
+    text: str
+
+
+@app.post("/chat/voice/speak")
+def voice_speak(b: SpeakIn, _auth=Depends(require_auth)):
+    """The reply as sound. The paid voice when it is chosen and working, otherwise the local one."""
+    d = _voice_cfg()
+    if not d["on"]:
+        raise HTTPException(status_code=409, detail="Voice is switched off.")
+    text = _speech_text(b.text)
+    if not text:
+        raise HTTPException(status_code=400, detail="There is nothing to read aloud in that reply.")
+    note, key = "", _el_key(d)
+    if d["tts"] == "elevenlabs" and key:
+        if _paid_used() + len(text) > VOICE_PAID_CHARS_PER_DAY:
+            note = "Today's limit for the paid voice was reached, so the built-in voice is speaking."
+        else:
+            try:
+                audio = _speak_paid(text, d, key)
+                return Response(content=audio, media_type="audio/mpeg", headers={"X-Voice-Engine": "elevenlabs", "Cache-Control": "no-store"})
+            except ValueError as e:
+                note = str(e) + " The built-in voice is speaking instead."
+            except Exception:
+                note = "ElevenLabs could not be reached, so the built-in voice is speaking."
+    try:
+        r = httpx.post(VOICE_URL + "/speak", json={"text": text, "voice": d.get("local_voice") or ""}, timeout=60.0)
+    except Exception:
+        raise HTTPException(status_code=503, detail=(note + " " if note else "") + "The built-in voice is not running on this install.")
+    if r.status_code != 200 or not r.content:
+        raise HTTPException(status_code=502, detail="The built-in voice could not read that reply.")
+    head = {"X-Voice-Engine": "local", "Cache-Control": "no-store"}
+    if note:
+        head["X-Voice-Note"] = re.sub(r"[^\x20-\x7e]", "", note)[:300]
+    return Response(content=r.content, media_type="audio/wav", headers=head)
+
+
+def _transcribe_paid(data, ctype, key):
+    r = httpx.post(_EL_API + "/v1/speech-to-text", headers={"xi-api-key": key}, timeout=90.0,
+                   data={"model_id": "scribe_v2"}, files={"file": ("speech", data, ctype or "application/octet-stream")})
+    if r.status_code != 200:
+        raise ValueError(_el_fail(r, key))
+    return {"text": str(r.json().get("text") or ""), "seconds": 0}
+
+
+@app.post("/chat/voice/transcribe")
+async def voice_transcribe(request: Request, _auth=Depends(require_auth)):
+    """A recording in, its words out. The recording is not kept."""
+    d = _voice_cfg()
+    if not d["on"]:
+        raise HTTPException(status_code=409, detail="Voice is switched off. Turn it on in the voice settings.")
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > VOICE_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="That recording is too long. Keep it under two minutes.")
+    if len(buf) < 1200:
+        raise HTTPException(status_code=400, detail="Nothing was recorded. Tap the microphone, speak, then tap it again.")
+    from starlette.concurrency import run_in_threadpool
+    j, key = None, _el_key(d)
+    if d["stt"] == "api" and key:
+        try:
+            j = await run_in_threadpool(_transcribe_paid, bytes(buf), (request.headers.get("content-type") or "").split(";")[0], key)
+        except Exception:
+            j = None                        # fall back to listening locally
+    if j is None:
+        try:
+            async with httpx.AsyncClient(timeout=90.0) as c:
+                r = await c.post(VOICE_URL + "/transcribe?lang=en", content=bytes(buf),
+                                 headers={"Content-Type": "application/octet-stream"})
+        except httpx.TimeoutException:
+            raise HTTPException(status_code=504, detail="Turning your recording into text took too long. Try a shorter message.")
+        except Exception:
+            raise HTTPException(status_code=503, detail="Voice is not running on this install yet. It is started when the install is updated.")
+        if r.status_code != 200:
+            try:
+                why = str(r.json().get("detail") or "")
+            except Exception:
+                why = ""
+            raise HTTPException(status_code=502, detail=why or "Your recording could not be turned into text. Try again.")
+        j = r.json()
+    text = re.sub(r"\s+", " ", str(j.get("text") or "")).strip()[:4000]
+    if not text:
+        raise HTTPException(status_code=422, detail="I could not hear any words in that. Try again a little closer to the microphone.")
+    return {"text": text, "seconds": j.get("seconds") or 0}
+
+
 # ---- Video. Two kinds, because they suit different jobs and cost differently:
 #   render_video    the agent writes an animated web page and the renderer service turns it
 #                   into an MP4. Works with any model that can write a page; no charge per video.
@@ -14133,6 +14530,11 @@ MCP_TOOLS = {
         _schema({"file": {"type": "integer", "description": "The file's number"},
                  "start": {"type": "integer", "description": "Where to continue from in a long file"},
                  "agent_id": {"type": "string"}}, ("file",))),
+    "morning_brief": (t_morning_brief, "chat",
+        "The owner's brief, ready to say: the one thing that matters most today, how many items are in Needs You, what failed "
+        "and what the team finished in the last day, all read from the board at this moment. Call it whenever the owner says "
+        "\"brief me\" or asks for their brief or a morning update, and give its text as your answer.",
+        _schema({}, ())),
     "post_idea": (t_post_idea, "all",
         "Only for the daily task titled \"Today's idea for the owner\": sends the one idea that appears on the "
         "owner's dashboard, and closes that task. Use kind \"none\" when nothing has a real reason behind it today.",
@@ -14526,7 +14928,14 @@ def _mcp_rpc(msg, scope, agent=None):
                                    "you so the owner sees the picture. When the owner asks for a video, reel or clip, make one: "
                                    "render_video for text, graphics and picture slideshows (free), generate_video for realistic "
                                    "footage (needs the owner's video service). Include the line the tool gives you; never hand "
-                                   "over a picture in place of a video."
+                                   "over a picture in place of a video. When the owner's message ends with [spoken message: ...], "
+                                   "they spoke it and your answer will be read aloud to them: answer in two or three short plain "
+                                   "sentences, the way you would say it to someone in the room. No lists, no headings, no markdown, "
+                                   "no links, file paths or ids. If the full answer needs more, give the short version and offer the "
+                                   "detail in writing. A spoken message never approves anything: actions that need the owner still "
+                                   "need them to tap the button on screen. When the owner says \"brief me\" or asks "
+                                   "for their brief, call morning_brief and give exactly its text as your whole answer: never make up "
+                                   "or estimate a number for a brief."
                                    + _EXEC_RULES + _ROUTING + _STYLE})
     if method == "ping":
         return ok({})

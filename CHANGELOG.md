@@ -2,12 +2,32 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
-## [0.88.1] — 2026-12-04
+## [0.90.1] — 2026-12-04
 
 A video that is still rendering no longer turns into a picture
 - A footage video can take five minutes, longer than an agent waits. The social agent was told the video was on its way, made a picture and drafted the post with that. Now `draft_social_post` takes `video_job`: the post is drafted straight away and the video is attached to it when it finishes.
 - On the Social page such a draft says the video is still being made and cannot be approved until it is there. If the video fails, the draft says why.
 - The "still rendering" answer now tells the agent plainly not to make a picture in the video's place.
+## [0.90.0] — 2026-12-04
+
+Voice, steps 2 and 3: the assistant talks back, and "Brief me"
+- When a message was spoken, the reply is played aloud and shown as text. The assistant is told to answer a spoken message in two or three short plain sentences: no lists, markdown, links or file paths. Still one answer per message.
+- The voice: ElevenLabs when you have saved your own key and chosen it (most lifelike, billed by ElevenLabs), otherwise the built-in local voice. If ElevenLabs is down, out of credit or over the daily limit, the built-in voice speaks instead and the page says why.
+- Chat header: a Voice on/off button, and a Stop button while a reply is being spoken. Every reply also has Listen.
+- Voice settings, inside Chat: voice on or off, how listening is done (built in, or ElevenLabs), which voice speaks, the built-in voice, the ElevenLabs voice and style, and the key field. The key is checked before it is saved, stored encrypted and never shown again. Paid is off until you turn it on.
+- "Brief me", said or tapped: the one thing that matters most, the number of items in Needs You, what failed and what the team finished in the last day. Built by the server from the board at that moment (`morning_brief`); a part that cannot be read is said to be unavailable, and no number is ever estimated. About 20 seconds of speech.
+- Before a reply is spoken, code, markup, links and file paths are taken out, and it is capped at about a minute.
+- A spoken message never approves anything: actions that need you still need a tap on screen.
+
+## [0.89.0] — 2026-12-04
+
+Voice, step 1: talk to the assistant in Chat
+- Chat has a microphone button. Tap it, speak, tap it again: your words appear in the message box so you can fix a mishear, and nothing is sent until you press Send. A spoken message is then an ordinary chat message, kept in the same history as typed ones.
+- Plain messages for every way it can fail: microphone blocked, no microphone, microphone in use, recording too short, no words heard, voice service not running, and a non-secure address.
+- New `voice` service (its own container, like the video maker): local transcription with faster-whisper `base` and the local Piper voice that later steps use as the free fallback. Models are downloaded while the image is built; the running container has no internet access, holds no secrets and keeps no audio. The build ends with a self-test that speaks a sentence and checks it can be heard back.
+- `scripts/voice-service.sh` builds and starts it at the end of install and update, never fails them, and keeps its output in `data/voice-service.log`.
+- The microphone button only appears when the voice service is running.
+
 ## [0.88.0] — 2026-12-04
 
 Today's idea is built on what the team actually produced

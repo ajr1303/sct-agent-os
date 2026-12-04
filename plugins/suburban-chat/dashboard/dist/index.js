@@ -66,6 +66,64 @@
         + '<button type="button" class="scc-picbtn" data-scc-say="Please make a different version of that video.">Try another version</button>'
         + '<button type="button" class="scc-picbtn" data-scc-fill="Change that video: ">Change something</button></div></div>';
     }
+    // ---- Voice settings: a panel inside Chat. Listening and the built-in voice are free and local;
+    // the paid voice needs the owner's own ElevenLabs key, pasted here and never shown again.
+    function VoicePanel(props) {
+      var s;
+      s = useState(null);  var d = s[0], setD = s[1];
+      s = useState("");    var key = s[0], setKey = s[1];
+      s = useState("");    var busy = s[0], setBusy = s[1];
+      s = useState("");    var msg = s[0], setMsg = s[1];
+      s = useState(false); var sure = s[0], setSure = s[1];
+      function call(method, path, body) {
+        return fetch("/api/connectors/chat/voice/" + path, { method: method, credentials: "same-origin", headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined })
+          .then(function (r) { return r.text().then(function (t) { var j = {}; try { j = JSON.parse(t); } catch (e) {} if (!r.ok) throw new Error(j.detail || j.error || "That did not save. Try again."); return j; }); });
+      }
+      useEffect(function () { call("GET", "settings").then(setD).catch(function (e) { setMsg(String(e.message || e)); }); }, []);
+      useEffect(function () { function esc(e) { if (e.key === "Escape") props.onClose(); } document.addEventListener("keydown", esc); return function () { document.removeEventListener("keydown", esc); }; }, []);
+      function save(patch, tag) {
+        setBusy(tag || "save"); setMsg("");
+        return call("POST", "settings", patch).then(function (x) { setBusy(""); setD(x); setKey(""); return x; }).catch(function (e) { setBusy(""); setMsg(String(e.message || e)); });
+      }
+      function removeKey() {
+        if (!sure) { setSure(true); setTimeout(function () { setSure(false); }, 6000); return; }
+        setBusy("rm"); call("DELETE", "settings/key").then(function (x) { setBusy(""); setSure(false); call("GET", "settings").then(setD); }).catch(function (e) { setBusy(""); setMsg(String(e.message || e)); });
+      }
+      function row(label, control, hint) { return h("label", { className: "scc-vrow" }, h("span", { className: "scc-vlabel" }, label), control, hint ? h("span", { className: "scc-vhint" }, hint) : null); }
+      var paid = d ? d.paid : null;
+      return h("div", { className: "scc-vback", onClick: function (e) { if (e.target === e.currentTarget) props.onClose(); } },
+        h("div", { className: "scc-vpanel", role: "dialog", "aria-modal": "true", "aria-label": "Voice settings" },
+          h("div", { className: "scc-vhead" }, h("div", { className: "scc-vtitle" }, "Voice settings"),
+            h("button", { type: "button", className: "scc-chip-x", "aria-label": "Close", onClick: props.onClose }, "✕")),
+          !d ? h("div", { className: "scc-vhint" }, msg || "Loading…") : h("div", { className: "scc-vbody" },
+            row("Voice", h("select", { className: "scc-vin", value: d.on ? "on" : "off", onChange: function (e) { save({ on: e.target.value === "on" }); } },
+              h("option", { value: "on" }, "On"), h("option", { value: "off" }, "Off")), "Turns the microphone button and spoken replies on or off."),
+            !d.local_ready && !d.local_voices.length ? h("div", { className: "scc-vnote" }, "The built-in voice service is not running on this install. It is started when the install is updated.") : null,
+            row("Listening", h("select", { className: "scc-vin", value: d.stt, onChange: function (e) { save({ stt: e.target.value }); } },
+              h("option", { value: "local" }, "Built in (free, stays on this server)"), h("option", { value: "api", disabled: !paid.has_key }, "ElevenLabs (paid, needs your key)")),
+              "How your recording is turned into text."),
+            row("Speaking", h("select", { className: "scc-vin", value: d.tts, onChange: function (e) { save({ tts: e.target.value }); } },
+              h("option", { value: "local" }, "Built in (free)"), h("option", { value: "elevenlabs", disabled: !paid.has_key }, "ElevenLabs (paid, most lifelike)")),
+              d.tts === "elevenlabs" ? "If ElevenLabs cannot answer, the built-in voice speaks instead." : "Add an ElevenLabs key below for a more lifelike voice."),
+            d.local_voices.length ? row("Built-in voice", h("select", { className: "scc-vin", value: d.local_voice || d.local_voices[0], onChange: function (e) { save({ local_voice: e.target.value }); } },
+              d.local_voices.map(function (v) { return h("option", { key: v, value: v }, v.replace(/^[a-z]{2}_[A-Z]{2}-/, "").replace(/-(low|medium|high)$/, "").replace(/^./, function (c) { return c.toUpperCase(); })); }))) : null,
+            h("div", { className: "scc-vsec" }, "ElevenLabs (optional, paid)"),
+            paid.has_key ? h("div", { className: "scc-vbody" },
+              paid.note ? h("div", { className: "scc-vnote" }, paid.note) : null,
+              (paid.voices || []).length ? row("ElevenLabs voice", h("select", { className: "scc-vin", value: paid.voice || paid.voices[0].id, onChange: function (e) { save({ paid_voice: e.target.value }); } },
+                paid.voices.map(function (v) { return h("option", { key: v.id, value: v.id }, v.name); })), "The voices in your ElevenLabs account. Add more there and they appear here.") : null,
+              row("Style", h("select", { className: "scc-vin", value: paid.model, onChange: function (e) { save({ paid_model: e.target.value }); } },
+                paid.models.map(function (m) { return h("option", { key: m.id, value: m.id }, m.name); })), "At most " + Math.round(paid.per_day / 1000) + ",000 characters a day go to the paid voice; after that the built-in voice speaks."),
+              h("div", { className: "scc-vacts" }, h("span", { className: "scc-vhint" }, "A key is saved."),
+                h("button", { type: "button", className: "scc-hbtn", disabled: busy === "rm", onClick: removeKey }, sure ? "Press again to remove" : "Remove key")))
+            : h("div", { className: "scc-vbody" },
+              row("ElevenLabs API key", h("input", { className: "scc-vin", type: "password", autoComplete: "off", value: key, onChange: function (e) { setKey(e.target.value); } }),
+                "Create it in your ElevenLabs account. It is checked, stored encrypted and never shown again. Each reply costs about a cent or two, billed by ElevenLabs."),
+              h("div", { className: "scc-vacts" },
+                h("button", { type: "button", className: "scc-send", disabled: !key.trim() || busy === "key", onClick: function () { save({ key: key.trim(), tts: "elevenlabs" }, "key"); } }, busy === "key" ? "Checking…" : "Save and use this voice"))),
+            msg ? h("div", { className: "scc-vnote scc-vbad", role: "alert" }, msg) : null)));
+    }
+
     function mdRender(src) {
       var text = String(src), blocks = [], pics = [];
       text = text.replace(/```[a-zA-Z0-9]*\n?([\s\S]*?)```/g, function (_, code) { blocks.push(code.replace(/\n$/, "")); return "\u0000C" + (blocks.length - 1) + "\u0000"; });
@@ -161,6 +219,64 @@
       }, []);
       var p0 = useState([]), pending = p0[0], setPending = p0[1];
       var an0 = useState("Agent"), agentName = an0[0], setAgentName = an0[1];
+      var mc0 = useState("idle"), mic = mc0[0], setMic = mc0[1];             // idle | asking | rec | working
+      var mc1 = useState(""), micErr = mc1[0], setMicErr = mc1[1];
+      var mc2 = useState(0), micSecs = mc2[0], setMicSecs = mc2[1];
+      var mc3 = useState(false), canListen = mc3[0], setCanListen = mc3[1];
+      var recRef = useRef(null), spokenRef = useRef(false);
+      var vc0 = useState(false), canSpeak = vc0[0], setCanSpeak = vc0[1];
+      var vc1 = useState(function () { try { return localStorage.getItem("scc-speak") !== "off"; } catch (e) { return true; } }), speakOn = vc1[0], setSpeakOn = vc1[1];
+      var vc2 = useState(""), saying = vc2[0], setSaying = vc2[1];           // "" | "loading" | "playing"
+      var vc3 = useState(""), sayNote = vc3[0], setSayNote = vc3[1];
+      var vc4 = useState(false), showVoice = vc4[0], setShowVoice = vc4[1];
+      var markRef = useRef("[spoken message: reply in two or three short plain sentences, to be read aloud]");
+      var audioRef = useRef(null), armRef = useRef(null), sayAbortRef = useRef(null), saidRef = useRef({});
+      function voiceStatus() {
+        fetch("/api/connectors/chat/voice/status", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (j) { if (!j) return; setCanListen(!!j.listen); setCanSpeak(!!j.speak); if (j.mark) markRef.current = j.mark; }).catch(function () {});
+      }
+      function sayStop() {
+        try { if (sayAbortRef.current) sayAbortRef.current.abort(); } catch (e) {}
+        try { var a = audioRef.current; if (a) { a.pause(); a.removeAttribute("src"); a.load(); } } catch (e) {}
+        setSaying("");
+      }
+      // Phones only let a page play sound that a tap started. A tap on Send starts a moment of
+      // silence on the same player the answer will use, so the answer can be played when it arrives.
+      function sayUnlock() {
+        try {
+          var a = audioRef.current || (audioRef.current = new Audio());
+          a.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+          var pr = a.play(); if (pr && pr.catch) pr.catch(function () {});
+        } catch (e) {}
+      }
+      function say(text) {
+        sayStop(); setSayNote(""); setSaying("loading");
+        var ctl = (typeof AbortController !== "undefined") ? new AbortController() : null; sayAbortRef.current = ctl;
+        fetch("/api/connectors/chat/voice/speak", { method: "POST", credentials: "same-origin", signal: ctl ? ctl.signal : undefined,
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: text }) })
+          .then(function (r) {
+            if (!r.ok) return r.text().then(function (t) { var j = {}; try { j = JSON.parse(t); } catch (e) {} throw new Error(j.detail || j.error || "The reply could not be read aloud."); });
+            var note = r.headers.get("X-Voice-Note") || "";
+            return r.blob().then(function (b) { return { blob: b, note: note }; });
+          })
+          .then(function (x) {
+            if (ctl && ctl.signal.aborted) return;
+            var a = audioRef.current || (audioRef.current = new Audio()), url = URL.createObjectURL(x.blob);
+            a.onended = a.onerror = function () { try { URL.revokeObjectURL(url); } catch (e) {} setSaying(""); };
+            a.src = url; setSayNote(x.note); setSaying("playing");
+            var pr = a.play();
+            if (pr && pr.catch) pr.catch(function () { setSaying(""); setSayNote("Your browser blocked the sound. Press Listen on the reply to hear it."); });
+          })
+          .catch(function (e) { if (e && e.name === "AbortError") return; setSaying(""); setSayNote(String(e.message || e)); });
+      }
+      function toggleSpeak() {
+        var on = !speakOn; setSpeakOn(on); if (!on) sayStop();
+        try { localStorage.setItem("scc-speak", on ? "on" : "off"); } catch (e) {}
+      }
+      useEffect(function () {
+        voiceStatus();
+        return function () { sayStop(); try { var r = recRef.current; if (r && r.rec.state !== "inactive") { r.rec.onstop = null; r.rec.stop(); r.rec.stream.getTracks().forEach(function (t) { t.stop(); }); } } catch (e) {} };
+      }, []);
       var ed0 = useState(null), editingId = ed0[0], setEditingId = ed0[1];
       var et0 = useState(""), editTitle = et0[0], setEditTitle = et0[1];
       var cf0 = useState(null), confirmId = cf0[0], setConfirmId = cf0[1];
@@ -329,6 +445,58 @@
             .catch(function (e) { setAtts(function (list) { return list.filter(function (x) { return x.key !== key; }); }); setAttErr(name + ": " + String(e.message || e)); });
         });
       }
+      // ---- Voice: tap the microphone, speak, tap again. The words land in the message box so a
+      // mishear can be fixed before it is sent. Nothing is sent by voice alone.
+      var MAX_REC_MS = 120000;
+      function micStop() {
+        var r = recRef.current; if (!r) return;
+        try { if (r.rec.state !== "inactive") r.rec.stop(); } catch (e) {}
+      }
+      function micFail(msg) { setMic("idle"); setMicErr(msg); }
+      function micStart() {
+        setMicErr("");
+        if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          micFail(window.isSecureContext ? "This browser cannot record sound." : "The microphone only works on a secure (https) address. Open the dashboard with its https address."); return;
+        }
+        if (typeof MediaRecorder === "undefined") { micFail("This browser cannot record sound. Try Chrome, Edge or Safari."); return; }
+        setMic("asking");
+        navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).then(function (stream) {
+          var type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].filter(function (t) {
+            try { return MediaRecorder.isTypeSupported(t); } catch (e) { return false; } })[0];
+          var rec, chunks = [], t0 = Date.now();
+          try { rec = type ? new MediaRecorder(stream, { mimeType: type }) : new MediaRecorder(stream); }
+          catch (e) { stream.getTracks().forEach(function (t) { t.stop(); }); micFail("This browser could not start recording."); return; }
+          var tick = setInterval(function () { setMicSecs(Math.floor((Date.now() - t0) / 1000)); if (Date.now() - t0 >= MAX_REC_MS) micStop(); }, 250);
+          rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+          rec.onerror = function () { clearInterval(tick); stream.getTracks().forEach(function (t) { t.stop(); }); recRef.current = null; micFail("Recording stopped unexpectedly. Try again."); };
+          rec.onstop = function () {
+            clearInterval(tick); stream.getTracks().forEach(function (t) { t.stop(); }); recRef.current = null;
+            var took = Date.now() - t0, blob = new Blob(chunks, { type: (rec.mimeType || type || "audio/webm").split(";")[0] });
+            if (took < 600 || blob.size < 1200) { micFail("That was too short to hear. Tap the microphone, speak, then tap it again."); return; }
+            setMic("working");
+            fetch("/api/connectors/chat/voice/transcribe", { method: "POST", credentials: "same-origin", body: blob, headers: { "Content-Type": blob.type || "application/octet-stream" } })
+              .then(function (r) { return r.text().then(function (t) { var j = {}; try { j = JSON.parse(t); } catch (e) {}
+                if (!r.ok) throw new Error(j.detail || j.error || (r.status === 401 ? "Your sign-in has expired. Reload the page and sign in again." : "Your recording could not be turned into text. Try again."));
+                return j; }); })
+              .then(function (j) {
+                setMic("idle"); spokenRef.current = true;
+                setInput(function (cur) { cur = (cur || "").replace(/\s+$/, ""); return (cur ? cur + " " : "") + j.text; });
+                try { var box = document.querySelector(".scc-input"); if (box) box.focus(); } catch (x) {}
+              })
+              .catch(function (e) { micFail(String(e.message || e)); });
+          };
+          recRef.current = { rec: rec }; setMicSecs(0); setMic("rec");
+          try { rec.start(); } catch (e) { rec.onerror(); }
+        }).catch(function (e) {
+          var n = (e && e.name) || "";
+          micFail(n === "NotAllowedError" || n === "SecurityError" ? "The microphone is blocked for this site. Allow it in your browser's site settings (the padlock by the address), then tap the microphone again."
+            : n === "NotFoundError" || n === "OverconstrainedError" ? "No microphone was found on this device."
+            : n === "NotReadableError" ? "The microphone is in use by another app. Close that app and try again."
+            : "The microphone could not be started. Try again.");
+        });
+      }
+      function micTap() { if (mic === "rec") micStop(); else if (mic === "idle") micStart(); }
+
       function dropAtt(key) { setAtts(function (list) { return list.filter(function (x) { return x.key !== key; }); }); }
       function onPaste(e) {
         try { var f = e.clipboardData && e.clipboardData.files; if (f && f.length) { e.preventDefault(); attach(f); } } catch (x) {}
@@ -351,13 +519,18 @@
       }
       function remember(text) { try { localStorage.setItem("scc-unsent", JSON.stringify({ text: text, at: Date.now(), n: (messages || []).length })); } catch (e) {} }
 
-      function send(say) {
+      function send(say, aloud) {
         if (uploading) return;
         var own = typeof say === "string";
         var text = (own ? say : (input || "")).trim();
         if (!text && !ready.length) return;
         if (!text) text = ready.some(function (x) { return x.image; }) ? "Please look at this." : "Please read this.";
         if (ready.length) text += " " + ready.map(marker).join(" ");
+        // A message that was spoken is answered aloud, in a few short sentences.
+        var spoken = (aloud === true || (!own && spokenRef.current)) && canSpeak && speakOn;
+        spokenRef.current = false; sayStop(); setSayNote("");
+        if (spoken) { text += " " + markRef.current; sayUnlock(); armRef.current = { n: (messages || []).length, at: Date.now() }; }
+        else armRef.current = null;
         var ws = wsRef.current;
         remember(text);
         if (ws && ws.readyState === 1) { try { typeInto(ws, text); } catch (e) {} }
@@ -410,8 +583,10 @@
           var files = [], shown = String(text).replace(/\s*\[attached (image|file) #(\d{1,12}) "([^"\]]*)" saved at [^\]]*\]/g, function (_, kind, id, name) {
             files.push({ id: id, name: name, image: kind === "image" }); return "";
           }).trim();
+          var wasSpoken = /\[spoken message[^\]]*\]/.test(shown);
+          shown = shown.replace(/\s*\[spoken message[^\]]*\]/g, "").trim();
           body = h("div", { className: "scc-bubble" + (pend ? " scc-pending" : "") },
-            shown,
+            shown, wasSpoken ? h("span", { className: "scc-spoken", title: "You said this out loud" }, "Spoken") : null,
             files.length ? h("div", { className: "scc-atts" }, files.map(function (f) {
               return f.image
                 ? h("a", { key: f.id, className: "scc-att scc-att-img", href: FILE_PATH + f.id, target: "_blank", rel: "noopener", title: f.name },
@@ -426,7 +601,8 @@
             h("div", { className: "scc-meta" },
               h("span", { className: "scc-who" }, role === "user" ? "You" : agentName),
               time ? h("span", { className: "scc-time" }, time) : null,
-              pend ? null : h("button", { className: "scc-copy", onClick: function () { copyMsg(key, text); } }, copiedKey === key ? "Copied" : "Copy")),
+              pend ? null : h("button", { className: "scc-copy", onClick: function () { copyMsg(key, text); } }, copiedKey === key ? "Copied" : "Copy"),
+              !pend && role === "assistant" && canSpeak ? h("button", { className: "scc-copy", onClick: function () { say(text); } }, "Listen") : null),
             body));
       }
 
@@ -469,6 +645,16 @@
           shownSteps[fin.i] ? "Hide working" : "Show working (" + rest.length + ")"));
       });
       (pending || []).forEach(function (t, i) { if (serverUser.indexOf(t.trim()) !== -1) return; rows.push(msgRow("p" + i, "user", t, "", true)); });
+      var lastTurn = turns.length ? turns[turns.length - 1] : null;
+      var finLast = lastTurn && lastTurn.said.length ? lastTurn.said[lastTurn.said.length - 1] : null;
+      var finKey = (!waiting && lastDone && finLast && lastTurn.user && /\[spoken message/.test(textOf(lastTurn.user))) ? (activeSid || "") + ":" + finLast.i : "";
+      useEffect(function () {
+        var arm = armRef.current;
+        if (!finKey || !arm || saidRef.current[finKey]) return;
+        if (finLast.i < arm.n) return;                      // an older answer, not the one just asked for
+        saidRef.current[finKey] = 1; armRef.current = null;
+        if (speakOn && canSpeak) say(textOf(finLast.m));
+      }, [finKey]);
       waitingRef.current = !!waiting;
       if (waiting && !sinceRef.current) sinceRef.current = Date.now();
       if (!waiting) sinceRef.current = 0;
@@ -518,7 +704,20 @@
             h("div", { className: "scc-agentchip" },
               h("span", { className: "scc-av scc-av-agent scc-av-sm" }, (agentName || "A").slice(0, 1).toUpperCase()),
               h("span", { className: "scc-agentname" }, agentName)),
-            h("span", { className: "scc-conn scc-" + status }, connLabel)),
+            h("span", { className: "scc-headright" },
+              canSpeak ? h("button", { type: "button", className: "scc-hbtn" + (speakOn ? " scc-hbtn-on" : ""), "aria-pressed": speakOn, onClick: toggleSpeak,
+                title: speakOn ? "Spoken replies are on. Tap to turn them off." : "Spoken replies are off. Tap to turn them on." },
+                h("svg", { viewBox: "0 0 24 24", width: 16, height: 16, "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
+                  [h("path", { key: 1, d: "M4 9v6h4l5 4V5L8 9H4z" })].concat(speakOn ? [h("path", { key: 2, d: "M16.5 8.5a5 5 0 0 1 0 7" }), h("path", { key: 3, d: "M19 6a8.5 8.5 0 0 1 0 12" })] : [h("path", { key: 4, d: "M17 9l5 6M22 9l-5 6" })])),
+                h("span", null, speakOn ? "Voice on" : "Voice off")) : null,
+              h("button", { type: "button", className: "scc-hbtn scc-hbtn-keep", disabled: waiting, onClick: function () { send("Brief me", true); },
+                title: "What matters most today, what needs you, what failed and what the team finished" }, "Brief me"),
+              h("button", { type: "button", className: "scc-hbtn", onClick: function () { setShowVoice(true); }, title: "Voice settings" },
+                h("svg", { viewBox: "0 0 24 24", width: 16, height: 16, "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round" },
+                  h("path", { d: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" }), h("circle", { cx: 16, cy: 6, r: 2 }), h("circle", { cx: 10, cy: 12, r: 2 }), h("circle", { cx: 18, cy: 18, r: 2 })),
+                h("span", null, "Voice settings")),
+              h("span", { className: "scc-conn scc-" + status }, connLabel))),
+          showVoice ? h(VoicePanel, { onClose: function () { setShowVoice(false); voiceStatus(); } }) : null,
           h("div", { className: "scc-scrollwrap" },
             h("div", { className: "scc-scroll", ref: scrollRef, onScroll: onScroll, onClick: onAnswerClick },
               h("div", { className: "scc-inner" },
@@ -530,6 +729,15 @@
                   : rows)),
             atBottom ? null : h("button", { className: "scc-jump", onClick: toBottom }, "↓ Latest")),
           h("div", { className: "scc-inputbar" },
+            mic !== "idle" || micErr ? h("div", { className: "scc-micbar" + (micErr ? " scc-micbar-err" : ""), role: micErr ? "alert" : "status" },
+              micErr ? micErr
+                : mic === "asking" ? "Waiting for permission to use the microphone…"
+                : mic === "rec" ? h("span", null, h("span", { className: "scc-recdot", "aria-hidden": "true" }), "Listening… " + Math.floor(micSecs / 60) + ":" + ("0" + (micSecs % 60)).slice(-2) + "  Tap the microphone again when you are done.")
+                : "Turning that into text…",
+              micErr ? h("button", { type: "button", className: "scc-chip-x", "aria-label": "Dismiss", onClick: function () { setMicErr(""); } }, "✕") : null) : null,
+            saying || sayNote ? h("div", { className: "scc-micbar" + (!saying && sayNote ? " scc-micbar-err" : ""), role: "status" },
+              h("span", null, saying === "loading" ? "Getting the voice ready…" : saying === "playing" ? agentName + " is speaking…" : "", saying && sayNote ? " " : "", sayNote),
+              saying ? h("button", { type: "button", className: "scc-saystop", onClick: sayStop }, "Stop") : h("button", { type: "button", className: "scc-chip-x", "aria-label": "Dismiss", onClick: function () { setSayNote(""); } }, "✕")) : null,
             atts.length || attErr ? h("div", { className: "scc-attbar" },
               atts.map(function (a) {
                 return h("div", { key: a.key, className: "scc-chip" + (a.state === "up" ? " scc-chip-up" : "") },
@@ -543,6 +751,12 @@
                 onChange: function (e) { attach(e.target.files); e.target.value = ""; } }),
               h("button", { type: "button", className: "scc-attach", title: "Attach photos or files", "aria-label": "Attach photos or files",
                 onClick: function () { if (fileRef.current) fileRef.current.click(); } }, "+"),
+              canListen ? h("button", { type: "button", className: "scc-mic" + (mic === "rec" ? " scc-mic-on" : ""), disabled: mic === "asking" || mic === "working",
+                title: mic === "rec" ? "Stop and turn into text" : "Speak your message", "aria-label": mic === "rec" ? "Stop recording" : "Speak your message", "aria-pressed": mic === "rec",
+                onClick: micTap },
+                h("svg", { viewBox: "0 0 24 24", width: 18, height: 18, "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
+                  mic === "rec" ? h("rect", { x: 7, y: 7, width: 10, height: 10, rx: 2, fill: "currentColor" })
+                    : [h("rect", { key: 1, x: 9, y: 3, width: 6, height: 11, rx: 3 }), h("path", { key: 2, d: "M5 11a7 7 0 0 0 14 0" }), h("path", { key: 3, d: "M12 18v3" })])) : null,
               h("textarea", { className: "scc-input", value: input, placeholder: "Message " + agentName + "…", rows: 1,
                 onChange: function (e) { setInput(e.target.value); }, onKeyDown: onKey, onPaste: onPaste }),
               waiting ? h("button", { className: "scc-stop", onClick: stop, title: "Stop the answer" }, "Stop") : null,

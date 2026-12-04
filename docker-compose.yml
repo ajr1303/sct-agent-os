@@ -172,13 +172,15 @@ services:
       CHAT_TASKS_PER_HOUR: "${CHAT_TASKS_PER_HOUR:-20}"
       # Where code-built videos are rendered (the renderer service below).
       RENDER_URL: "http://renderer:8010"
+      # Speech for Chat (the voice service below).
+      VOICE_URL: "http://voice:8011"
       VIDEOS_PER_DAY: "${VIDEOS_PER_DAY:-6}"
       N8N_TOOLS_PROFILES: "${N8N_TOOLS_PROFILES:-}"
       # Optional second key that can open this install's backups (public half only).
       # Lets whoever manages the install restore it if the owner loses the recovery kit.
       OPERATOR_BACKUP_PUBKEY: "${OPERATOR_BACKUP_PUBKEY:-}"
     # "render" is a closed network shared only with the video renderer.
-    networks: [default, render]
+    networks: [default, render, voice]
     volumes:
       - connectors-data:/data
       # Optional SSH key + host list for changing an agent's model on its own machine.
@@ -198,6 +200,28 @@ services:
     expose:
       - "8000"
     mem_limit: 256M
+
+  # Speech for Chat: turns a recording of the owner into text and (the free fallback) text
+  # into a spoken reply, with local models on the CPU. Shut in like the renderer: a network
+  # with no way out, shared only with the connectors service; no secrets; read-only. Started
+  # by scripts/voice-service.sh, so a failed build of this image never stops an update.
+  voice:
+    build: ./voice
+    image: agent-os/voice:0.1
+    container_name: agent-os-voice
+    profiles: ["voice"]
+    logging: *logging
+    restart: unless-stopped
+    networks: [voice]
+    environment:
+      HF_HUB_OFFLINE: "1"
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    pids_limit: 200
 
   # Films an animated web page, written by the assistant, into an MP4 (render_video).
   # It runs a browser on pages an agent wrote, so it is shut in: its only network has no
@@ -581,6 +605,8 @@ services:
 networks:
   edge: {}
   render:
+    internal: true
+  voice:
     internal: true
 
 volumes:
