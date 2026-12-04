@@ -519,7 +519,7 @@
       }
       function remember(text) { try { localStorage.setItem("scc-unsent", JSON.stringify({ text: text, at: Date.now(), n: (messages || []).length })); } catch (e) {} }
 
-      function send(say) {
+      function send(say, aloud) {
         if (uploading) return;
         var own = typeof say === "string";
         var text = (own ? say : (input || "")).trim();
@@ -527,7 +527,7 @@
         if (!text) text = ready.some(function (x) { return x.image; }) ? "Please look at this." : "Please read this.";
         if (ready.length) text += " " + ready.map(marker).join(" ");
         // A message that was spoken is answered aloud, in a few short sentences.
-        var spoken = !own && spokenRef.current && canSpeak && speakOn;
+        var spoken = (aloud === true || (!own && spokenRef.current)) && canSpeak && speakOn;
         spokenRef.current = false; sayStop(); setSayNote("");
         if (spoken) { text += " " + markRef.current; sayUnlock(); armRef.current = { n: (messages || []).length, at: Date.now() }; }
         else armRef.current = null;
@@ -710,7 +710,12 @@
                 h("svg", { viewBox: "0 0 24 24", width: 16, height: 16, "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
                   [h("path", { key: 1, d: "M4 9v6h4l5 4V5L8 9H4z" })].concat(speakOn ? [h("path", { key: 2, d: "M16.5 8.5a5 5 0 0 1 0 7" }), h("path", { key: 3, d: "M19 6a8.5 8.5 0 0 1 0 12" })] : [h("path", { key: 4, d: "M17 9l5 6M22 9l-5 6" })])),
                 h("span", null, speakOn ? "Voice on" : "Voice off")) : null,
-              h("button", { type: "button", className: "scc-hbtn", onClick: function () { setShowVoice(true); }, title: "Voice settings" }, "Voice settings"),
+              h("button", { type: "button", className: "scc-hbtn scc-hbtn-keep", disabled: waiting, onClick: function () { send("Brief me", true); },
+                title: "What matters most today, what needs you, what failed and what the team finished" }, "Brief me"),
+              h("button", { type: "button", className: "scc-hbtn", onClick: function () { setShowVoice(true); }, title: "Voice settings" },
+                h("svg", { viewBox: "0 0 24 24", width: 16, height: 16, "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round" },
+                  h("path", { d: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" }), h("circle", { cx: 16, cy: 6, r: 2 }), h("circle", { cx: 10, cy: 12, r: 2 }), h("circle", { cx: 18, cy: 18, r: 2 })),
+                h("span", null, "Voice settings")),
               h("span", { className: "scc-conn scc-" + status }, connLabel))),
           showVoice ? h(VoicePanel, { onClose: function () { setShowVoice(false); voiceStatus(); } }) : null,
           h("div", { className: "scc-scrollwrap" },

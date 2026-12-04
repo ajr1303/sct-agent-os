@@ -13719,6 +13719,98 @@ def voice_settings_key_clear(_auth=Depends(require_auth)):
     return _voice_public()
 
 
+def _brief():
+    """The spoken brief: what matters most, what is waiting on the owner, what failed and what was
+    finished in the last day. Every number is read from the board at this moment; a part that
+    cannot be read is said to be unavailable, never guessed."""
+    now = _now()
+    since = now - datetime.timedelta(hours=24)
+    cid = None
+    try:
+        if _pc_up() and _pc_key():
+            cid = _pc_company_id()
+    except Exception:
+        cid = None
+    if not cid:
+        return {"ok": False, "text": "I can't reach the team's board right now, so I have no real numbers to give you. Try again in a few minutes."}
+    facts = {"need": None, "need_first": "", "failed": None, "down": None, "done": None, "done_titles": [], "idea": ""}
+    try:
+        dec = _decisions()
+        if dec.get("ok"):
+            cards = list(dec.get("decisions") or [])
+            facts["need"] = len(cards)
+            cards.sort(key=lambda c: str(c.get("at") or c.get("createdAt") or c.get("since") or "~"))
+            facts["need_first"] = _clip(str((cards[0].get("title") if cards else "") or ""), 70)
+    except Exception:
+        pass
+    names = {}
+    try:
+        agents = [a for a in _list(_pc_get("/api/companies/%s/agents" % cid), "agents") if isinstance(a, dict)]
+        names = {a.get("id"): a.get("name") or a.get("displayName") or "Agent" for a in agents}
+        facts["down"] = [a.get("name") or "An agent" for a in agents if str(a.get("status") or "").lower() == "error"]
+    except Exception:
+        pass
+    try:
+        facts["failed"] = int(_summary_runs(cid, since, now, names)["failed"])
+    except Exception:
+        pass
+    try:
+        rows = [i for i in _list(_pc_get("/api/companies/%s/issues?status=done&sortField=updated&sortDir=desc&limit=200" % cid), "issues")
+                if isinstance(i, dict) and not str(i.get("title") or "").startswith("Today's idea")]
+        done = [i for i in rows if (_ts(i.get("completedAt") or i.get("updatedAt")) or since - datetime.timedelta(1)) >= since]
+        facts["done"], facts["done_titles"] = len(done), [_clip(str(i.get("title") or ""), 60) for i in done[:2] if i.get("title")]
+    except Exception:
+        pass
+    try:
+        idea = (_idea_public() or {}).get("idea") or {}
+        if idea.get("status") == "ready":
+            facts["idea"] = _clip(str(idea.get("title") or ""), 70)
+    except Exception:
+        pass
+    # The one thing that matters most, in order: something stopped, something waiting on the owner,
+    # failures, then today's idea.
+    if facts["down"]:
+        top = "%s stopped and need%s a look" % (_join_names(facts["down"][:3]), "s" if len(facts["down"]) == 1 else "")
+    elif facts["need"]:
+        top = ("a decision is waiting on you: %s" % facts["need_first"]) if facts["need_first"] else "a decision is waiting on you"
+    elif facts["failed"]:
+        top = "%s failed in the last day" % _plural(facts["failed"], "run")
+    elif facts["idea"]:
+        top = "today's idea: %s" % facts["idea"]
+    elif facts["need"] is None and facts["failed"] is None and facts["down"] is None:
+        top = "I could not tell, because the board's details could not be read just now"
+    else:
+        top = "nothing urgent"
+    sents = ["Here is your brief. The one thing that matters most: %s." % top.rstrip(".")]
+    sents.append("I could not check Needs You." if facts["need"] is None else
+                 "Nothing is in Needs You." if not facts["need"] else "%s in Needs You." % _plural(facts["need"], "item is", "items are"))
+    if facts["failed"] is None and facts["down"] is None:
+        sents.append("I could not check for failures.")
+    elif not facts["failed"] and not facts["down"]:
+        sents.append("Nothing failed in the last day." if facts["failed"] is not None else "No agent is stopped; I could not check failed runs.")
+    else:
+        bits = ([_plural(facts["failed"], "run") + " failed"] if facts["failed"] else []) + (
+            ["%s stopped" % _plural(len(facts["down"]), "agent is", "agents are")] if facts["down"] else [])
+        sents.append("In the last day, %s." % " and ".join(bits))
+    if facts["done"] is None:
+        sents.append("I could not check what the team finished.")
+    elif not facts["done"]:
+        sents.append("The team finished no tasks in the last day.")
+    else:
+        sents.append("The team finished %s%s." % (_plural(facts["done"], "task"),
+                     (", including %s" % " and ".join(facts["done_titles"])) if facts["done_titles"] else ""))
+    text = " ".join(sents)
+    if len(text) > 520 and facts["done_titles"]:            # keep it under half a minute of speech
+        text = text.replace(", including %s" % " and ".join(facts["done_titles"]), "")
+    return {"ok": True, "text": text, "facts": facts}
+
+
+def t_morning_brief(a):
+    b = _brief()
+    return ("Give the owner exactly this as your whole answer, in these words. Every number in it was read from the board just "
+            "now; do not add, change or round any, and do not add other items:\n\n" + b["text"])
+
+
 def _speech_text(text, limit=VOICE_SPEAK_MAX):
     """What should be said aloud: the words, without markup, links, paths or code."""
     t = str(text or "")
@@ -14390,6 +14482,11 @@ MCP_TOOLS = {
         _schema({"file": {"type": "integer", "description": "The file's number"},
                  "start": {"type": "integer", "description": "Where to continue from in a long file"},
                  "agent_id": {"type": "string"}}, ("file",))),
+    "morning_brief": (t_morning_brief, "chat",
+        "The owner's brief, ready to say: the one thing that matters most today, how many items are in Needs You, what failed "
+        "and what the team finished in the last day, all read from the board at this moment. Call it whenever the owner says "
+        "\"brief me\" or asks for their brief or a morning update, and give its text as your answer.",
+        _schema({}, ())),
     "post_idea": (t_post_idea, "all",
         "Only for the daily task titled \"Today's idea for the owner\": sends the one idea that appears on the "
         "owner's dashboard, and closes that task. Use kind \"none\" when nothing has a real reason behind it today.",
@@ -14787,7 +14884,9 @@ def _mcp_rpc(msg, scope, agent=None):
                                    "sentences, the way you would say it to someone in the room. No lists, no headings, no markdown, "
                                    "no links, file paths or ids. If the full answer needs more, give the short version and offer the "
                                    "detail in writing. A spoken message never approves anything: actions that need the owner still "
-                                   "need them to tap the button on screen."
+                                   "need them to tap the button on screen. When the owner says \"brief me\" or asks "
+                                   "for their brief, call morning_brief and give exactly its text as your whole answer: never make up "
+                                   "or estimate a number for a brief."
                                    + _EXEC_RULES + _ROUTING + _STYLE})
     if method == "ping":
         return ok({})
