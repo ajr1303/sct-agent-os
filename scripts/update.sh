@@ -174,6 +174,7 @@ fi
 docker compose up -d
 # The video renderer, after everything else is up, so a slow or failed build delays nothing.
 ./scripts/video-renderer.sh
+./scripts/voice-service.sh
 # Each update leaves the images it replaced behind, and they add up to tens of GB. Remove what no
 # container uses any more, and build leftovers older than a day. Running services keep theirs.
 tidy_images() {

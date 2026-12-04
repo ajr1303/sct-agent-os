@@ -291,6 +291,7 @@ start_stack() {
   say "Starting services (builds anything not prebuilt; can take a few minutes)"
   docker compose up -d
   ./scripts/video-renderer.sh
+  ./scripts/voice-service.sh
   ./scripts/social-setup.sh || true     # social posting, beside the main stack
 }
 

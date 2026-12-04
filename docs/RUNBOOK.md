@@ -1547,6 +1547,14 @@ days); `draft_comment_reply` is `reply_comment` under a findable name. The autom
 four hours, makes one task for the social agent with up to 15 comments it has not handed over
 before, and makes none when there is nothing new.
 
+Voice (0.89, step 1). `voice` container (compose profile `voice`, internal network `voice`, port
+8011): `POST /transcribe` (faster-whisper `base`, int8, VAD on) and `POST /speak` (Piper WAV).
+Connectors: `GET /chat/voice/status`, `POST /chat/voice/transcribe` (raw audio body, 10 MB cap,
+sign-in required) forwards to it (`VOICE_URL`). Models are baked in at build (`WHISPER_MODEL`,
+`PIPER_VOICES` build args); `selftest.py` fails the build if speech does not round-trip. Check it:
+`docker compose --profile voice ps voice`, `data/voice-service.log`; start it:
+`./scripts/voice-service.sh`. Piper is GPL-3.0 and runs only as this separate service.
+
 Video (0.87). Two tools, one job table (`video_jobs`, column `provider`):
 - `render_video` (provider `code`): connectors posts the agent's page to `http://renderer:8010/render`
   (`RENDER_URL`). The renderer loads it in headless Chromium with the page's clock replaced, steps
