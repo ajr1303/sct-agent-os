@@ -294,8 +294,9 @@
               : (x.run_at ? when(x.run_at) : "As soon as you approve")),
             x.why ? fact("Why", x.why) : null),
           x.result ? h("div", { className: "sx-msg sx-bad" }, "Last try: " + x.result) : null,
+          x.video_wait ? h("div", { className: "sx-msg", role: "status" }, x.video_wait) : null,
           h("div", { className: "sx-acts sx-left" },
-            h("button", { type: "button", className: "sx-btn sx-primary", disabled: busy === "ok:" + x.id, onClick: function () {
+            h("button", { type: "button", className: "sx-btn sx-primary", disabled: busy === "ok:" + x.id || !!x.video_wait, title: x.video_wait ? "Waiting for the video" : undefined, onClick: function () {
               call("ok:" + x.id, "/social/drafts/" + x.id + "/approve", ed ? { text: edit.text, when: toIso(edit.when) } : {}).then(function (r) { if (r) { setEdit(null); speak(r.message || "Done.", true);
                 // The platform answers a little later; look again so a refusal shows up here.
                 [15000, 45000, 120000].forEach(function (ms) { setTimeout(function () { load(true); }, ms); }); } }); } },
