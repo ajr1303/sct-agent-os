@@ -2,6 +2,15 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.89.0] — 2026-12-04
+
+Voice, step 1: talk to the assistant in Chat
+- Chat has a microphone button. Tap it, speak, tap it again: your words appear in the message box so you can fix a mishear, and nothing is sent until you press Send. A spoken message is then an ordinary chat message, kept in the same history as typed ones.
+- Plain messages for every way it can fail: microphone blocked, no microphone, microphone in use, recording too short, no words heard, voice service not running, and a non-secure address.
+- New `voice` service (its own container, like the video maker): local transcription with faster-whisper `base` and the local Piper voice that later steps use as the free fallback. Models are downloaded while the image is built; the running container has no internet access, holds no secrets and keeps no audio. The build ends with a self-test that speaks a sentence and checks it can be heard back.
+- `scripts/voice-service.sh` builds and starts it at the end of install and update, never fails them, and keeps its output in `data/voice-service.log`.
+- The microphone button only appears when the voice service is running.
+
 ## [0.88.0] — 2026-12-04
 
 Today's idea is built on what the team actually produced

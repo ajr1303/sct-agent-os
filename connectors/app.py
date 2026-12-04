@@ -13559,6 +13559,59 @@ def t_generate_image(a):
             "posted or published: nothing has been posted anywhere." % (f["id"], saved, title, f["id"], f["path"], f["id"]))
 
 
+# ---- Voice. The Chat page records the owner speaking; the voice service (its own container,
+# local models, no internet) turns the recording into text. The text goes into the message box
+# for the owner to check and send, so a voice message is an ordinary chat message once sent and
+# is kept in the same history. Nothing is ever acted on from audio alone.
+VOICE_URL = (os.environ.get("VOICE_URL") or "http://voice:8011").rstrip("/")
+VOICE_MAX_BYTES = 10 * 1024 * 1024       # about ten minutes of compressed speech; recordings are capped at 2 minutes in the page
+
+
+def _voice_health():
+    try:
+        r = httpx.get(VOICE_URL + "/health", timeout=2.0)
+        return r.json() if r.status_code == 200 else {}
+    except Exception:
+        return {}
+
+
+@app.get("/chat/voice/status")
+def voice_status(_auth=Depends(require_auth)):
+    hv = _voice_health()
+    return {"listen": bool(hv.get("stt")), "voices": [str(v) for v in (hv.get("voices") or [])][:20]}
+
+
+@app.post("/chat/voice/transcribe")
+async def voice_transcribe(request: Request, _auth=Depends(require_auth)):
+    """A recording in, its words out. The recording is not kept."""
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > VOICE_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="That recording is too long. Keep it under two minutes.")
+    if len(buf) < 1200:
+        raise HTTPException(status_code=400, detail="Nothing was recorded. Tap the microphone, speak, then tap it again.")
+    try:
+        async with httpx.AsyncClient(timeout=90.0) as c:
+            r = await c.post(VOICE_URL + "/transcribe?lang=en", content=bytes(buf),
+                             headers={"Content-Type": "application/octet-stream"})
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504, detail="Turning your recording into text took too long. Try a shorter message.")
+    except Exception:
+        raise HTTPException(status_code=503, detail="Voice is not running on this install yet. It is started when the install is updated.")
+    if r.status_code != 200:
+        try:
+            why = str(r.json().get("detail") or "")
+        except Exception:
+            why = ""
+        raise HTTPException(status_code=502, detail=why or "Your recording could not be turned into text. Try again.")
+    j = r.json()
+    text = re.sub(r"\s+", " ", str(j.get("text") or "")).strip()[:4000]
+    if not text:
+        raise HTTPException(status_code=422, detail="I could not hear any words in that. Try again a little closer to the microphone.")
+    return {"text": text, "seconds": j.get("seconds") or 0}
+
+
 # ---- Video. Two kinds, because they suit different jobs and cost differently:
 #   render_video    the agent writes an animated web page and the renderer service turns it
 #                   into an MP4. Works with any model that can write a page; no charge per video.
