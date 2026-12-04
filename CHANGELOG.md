@@ -2,6 +2,17 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.90.0] — 2026-12-04
+
+Voice, steps 2 and 3: the assistant talks back, and "Brief me"
+- When a message was spoken, the reply is played aloud and shown as text. The assistant is told to answer a spoken message in two or three short plain sentences: no lists, markdown, links or file paths. Still one answer per message.
+- The voice: ElevenLabs when you have saved your own key and chosen it (most lifelike, billed by ElevenLabs), otherwise the built-in local voice. If ElevenLabs is down, out of credit or over the daily limit, the built-in voice speaks instead and the page says why.
+- Chat header: a Voice on/off button, and a Stop button while a reply is being spoken. Every reply also has Listen.
+- Voice settings, inside Chat: voice on or off, how listening is done (built in, or ElevenLabs), which voice speaks, the built-in voice, the ElevenLabs voice and style, and the key field. The key is checked before it is saved, stored encrypted and never shown again. Paid is off until you turn it on.
+- "Brief me", said or tapped: the one thing that matters most, the number of items in Needs You, what failed and what the team finished in the last day. Built by the server from the board at that moment (`morning_brief`); a part that cannot be read is said to be unavailable, and no number is ever estimated. About 20 seconds of speech.
+- Before a reply is spoken, code, markup, links and file paths are taken out, and it is capped at about a minute.
+- A spoken message never approves anything: actions that need you still need a tap on screen.
+
 ## [0.89.0] — 2026-12-04
 
 Voice, step 1: talk to the assistant in Chat
