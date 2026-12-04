@@ -2,12 +2,18 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
-## [0.87.3] — 2026-12-03
+## [0.88.1] — 2026-12-04
 
 A video that is still rendering no longer turns into a picture
 - A footage video can take five minutes, longer than an agent waits. The social agent was told the video was on its way, made a picture and drafted the post with that. Now `draft_social_post` takes `video_job`: the post is drafted straight away and the video is attached to it when it finishes.
 - On the Social page such a draft says the video is still being made and cannot be approved until it is there. If the video fails, the draft says why.
 - The "still rendering" answer now tells the agent plainly not to make a picture in the video's place.
+## [0.88.0] — 2026-12-04
+
+Today's idea is built on what the team actually produced
+- The lead agent's fact sheet for the daily idea now also lists: the files the team produced in the last 14 days (name, who made it, for which task, its summary), tasks that are stuck, tasks being worked on now, and the week's social posts and waiting drafts. Before, it saw only a weekly summary, the titles of finished tasks, the team list, appointments, the business plan and past ideas.
+- The lead is told to open the one or two most relevant files before choosing an idea.
+- New tools for every agent: `list_team_files` and `read_team_file`, so any agent can build on a colleague's report instead of redoing it. Keys found in a file are masked when it is read.
 
 ## [0.87.2] — 2026-12-03
 
