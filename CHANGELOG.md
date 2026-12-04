@@ -2,6 +2,15 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.91.0] — 2026-12-04
+
+Conversation mode, your chats kept apart from the team's, and the voice service build fixed
+- Fixed: the voice service did not build (its build-time self-test caught that the transcriber and a newer release of its audio decoder do not work together), so no microphone button appeared. The decoder is now pinned to a version that works; webm, mp4, ogg and wav recordings were decoded with it.
+- Conversation: a second button beside the microphone holds a hands-free spoken conversation. It listens until you pause, sends what it heard, speaks the answer, and listens again. It ends when you tap the button or End, say "stop listening", or say nothing for 20 seconds. Your words are sent as heard; the tap-to-talk microphone still lets you check them first. Nothing can be approved by voice.
+- Chat's list is now two lists: "My chats" (conversations you started) and "Team's work" (the working conversations agents open for each task). Agents open many more, and in one shared list they pushed your own chats out of sight.
+- A team conversation opens to read only, with a button to start a chat of your own; it cannot be renamed, deleted or typed into from here.
+- A new chat can no longer attach itself to an agent's conversation that happened to start at the same moment.
+
 ## [0.90.1] — 2026-12-04
 
 A video that is still rendering no longer turns into a picture
