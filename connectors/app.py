@@ -29,6 +29,8 @@ import urllib.parse
 import shlex
 import asyncio
 import base64
+import io
+import socket
 import hmac
 import time
 import hashlib
@@ -245,6 +247,24 @@ def get_db():
         con.execute("ALTER TABLE social_posts ADD COLUMN extra TEXT")
     except sqlite3.OperationalError:
         pass
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS vault_logins (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, host TEXT NOT NULL, port INTEGER, username TEXT NOT NULL,
+            secret TEXT NOT NULL, note TEXT, ask INTEGER NOT NULL DEFAULT 1, readable INTEGER NOT NULL DEFAULT 0, made_by TEXT,
+            hostkey TEXT, created_at TEXT NOT NULL, last_used_at TEXT
+        )
+    """)
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS vault_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, login_id INTEGER NOT NULL, kind TEXT NOT NULL, agent TEXT, command TEXT, stdin TEXT,
+            why TEXT, issue_id TEXT, issue_key TEXT, status TEXT NOT NULL, output TEXT, created_at TEXT NOT NULL, decided_at TEXT
+        )
+    """)
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS vault_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, login TEXT, who TEXT, what TEXT, ok INTEGER, note TEXT, at TEXT NOT NULL
+        )
+    """)
     con.execute("""
         CREATE TABLE IF NOT EXISTS video_jobs (
             id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT NOT NULL, task_id TEXT NOT NULL, title TEXT, prompt TEXT, status TEXT NOT NULL,
@@ -5898,6 +5918,21 @@ def _decisions(fresh=False):
                       "question": "Approve this?" if not r["run_at"] else "Approve this for %s?" % _when_words(r["run_at"]),
                       "recommendation": "Agent OS runs exactly this, then checks the device came back and reports the result.",
                       "buttons": [_BTN_APPROVE, _BTN_DECLINE], "ref": ("action", str(r["id"]), "")})
+    try:
+        vnames = {v["id"]: v for v in _vault_rows()}
+        for q in _vault_reqs("status='pending'"):
+            v = vnames.get(q["login_id"]) or {"name": "a removed login", "host": "?", "username": "?"}
+            run = q["kind"] == "run"
+            cards.append({"id": "vault:%d" % q["id"], "kind": "approval", "tag": "Vault · " + v["name"], "issue_id": None, "key": q["issue_key"] or "",
+                          "title": _clip(("Run a command on %s as %s" % (v["host"], v["username"])) if run else ("Read the password for %s" % v["name"]), 160),
+                          "agent": q["agent"], "at": q["created_at"],
+                          "summary": _clip(q["why"] + ((" The command: " + q["command"]) if run else "") + ((" Input sent to it: " + _clip(q["stdin"], 300)) if q["stdin"] else ""), 900),
+                          "question": "Run exactly this?" if run else "Let the agent see this password once?",
+                          "recommendation": "Agent OS signs in itself and runs only this; the agent never sees the password." if run
+                                            else "Prefer a command through the vault where one will do; a password an agent has read can end up in its notes.",
+                          "buttons": [_BTN_APPROVE, _BTN_DECLINE], "ref": ("vault", str(q["id"]), "")})
+    except Exception:
+        pass
     cards.sort(key=lambda c: (-1 if c["id"].startswith("down:") else   # the one thing that explains the rest comes first
                               {"decision": 0, "approval": 0, "interaction": 1, "review": 2, "problem": 2, "stuck": 3}.get(c["kind"], 4),
                               -(_ts(c.get("at")) or _now()).timestamp()))
@@ -6275,6 +6310,9 @@ def decisions_act(b: DecisionAct, _auth=Depends(require_auth)):
     if act == "reply" and not note:
         raise HTTPException(status_code=400, detail="Type your reply first.")
     reply_md = "**Reply from the owner:**\n\n" + note
+    if typ == "vault":
+        said = _vault_decide(int(rid), act == "approve")
+        return {"ok": True, "message": said}
     if typ == "action":
         rows = _action_rows("id=? AND status='pending'", (int(rid),))
         if not rows:
@@ -13601,6 +13639,466 @@ def t_generate_image(a):
             "posted or published: nothing has been posted anywhere." % (f["id"], saved, title, f["id"], f["path"], f["id"]))
 
 
+# ---- Vault. One place for the logins the team needs on other machines: servers, storage,
+# network gear. The owner types a login into the Connections page; it is stored encrypted and
+# never sent back to a browser or shown to an agent unless the owner chose that for that login.
+# Agents use a login without seeing it: vault_run asks this service to run a command on the
+# machine as that login and returns the output. By default every use waits for the owner to
+# approve the exact command on screen (it appears in Needs You). Every use is recorded.
+#
+# What this does not claim: tools cannot prove which agent is calling, so "who may use a login"
+# is not a wall between agents. The controls that hold are per login: ask the owner each time,
+# and whether the password may ever be read out.
+VAULT_MAX = 100
+VAULT_OUT_MAX = 20000
+_VAULT_REF = re.compile(r"\{\{\s*vault\s*:\s*([^{}]{1,80}?)\s*\}\}")
+_VAULT_COLS = ("id", "name", "host", "port", "username", "secret", "note", "ask", "readable", "made_by", "hostkey", "created_at", "last_used_at")
+
+
+def _vault_rows(where="1=1", args=()):
+    with closing(get_db()) as con:
+        rows = con.execute("SELECT %s FROM vault_logins WHERE %s ORDER BY lower(name)" % (", ".join(_VAULT_COLS), where), args).fetchall()
+    return [dict(zip(_VAULT_COLS, r)) for r in rows]
+
+
+def _vault_find(name):
+    name = re.sub(r"\s+", " ", str(name or "")).strip()
+    rows = _vault_rows("lower(name)=lower(?)", (name,))
+    if not rows and re.match(r"^\d{1,9}$", name):
+        rows = _vault_rows("id=?", (int(name),))
+    if not rows:
+        have = [r["name"] for r in _vault_rows()]
+        raise ToolError("There is no login called %r in the vault.%s If it is missing, ask the owner to add it on the Connections page, "
+                        "under Vault. Never ask for a password in chat or in a comment."
+                        % (name, (" The vault has: " + ", ".join(have[:20]) + ".") if have else " The vault is empty."))
+    return rows[0]
+
+
+def _vault_secret(row):
+    return fernet.decrypt(row["secret"].encode()).decode()
+
+
+def _vault_scrub(text):
+    """Take every stored secret out of text that is about to be shown or kept."""
+    text = str(text or "")
+    for r in _vault_rows():
+        try:
+            sec = _vault_secret(r)
+        except Exception:
+            continue
+        for piece in ([sec] if "\n" not in sec else [ln for ln in sec.splitlines() if len(ln) > 20]):
+            if len(piece) >= 6 and piece in text:
+                text = text.replace(piece, "<hidden>")
+    return text
+
+
+def _vault_fill(text):
+    """Put the secrets in where {{vault:Name}} is written. Returns the text and the logins used."""
+    used = []
+
+    def sub(m):
+        row = _vault_find(m.group(1))
+        used.append(row)
+        return _vault_secret(row)
+    return _VAULT_REF.sub(sub, str(text or "")), used
+
+
+def _vault_log(row, who, what, ok, note=""):
+    with closing(get_db()) as con:
+        con.execute("INSERT INTO vault_log(login, who, what, ok, note, at) VALUES(?,?,?,?,?,?)",
+                    (row["name"], _clip(who or "agent", 60), _clip(what, 300), 1 if ok else 0, _clip(note, 300), _now().isoformat()))
+        con.execute("DELETE FROM vault_log WHERE id NOT IN (SELECT id FROM vault_log ORDER BY id DESC LIMIT 500)")
+        if ok:
+            con.execute("UPDATE vault_logins SET last_used_at=? WHERE id=?", (_now().isoformat(), row["id"]))
+        con.commit()
+
+
+def _vault_ssh(row, command, stdin="", timeout=120):
+    """Run one command on the login's machine over SSH. Returns (ok, output). The machine's
+    identity is remembered the first time and must match every time after."""
+    import paramiko
+    secret = _vault_secret(row)
+
+    class _Keep(paramiko.MissingHostKeyPolicy):
+        def missing_host_key(self, client, hostname, key):
+            return
+    c = paramiko.SSHClient()
+    c.set_missing_host_key_policy(_Keep())
+    kw = {"hostname": row["host"], "port": int(row["port"] or 22), "username": row["username"], "timeout": 15,
+          "banner_timeout": 20, "auth_timeout": 25, "look_for_keys": False, "allow_agent": False}
+    if secret.lstrip().startswith("-----BEGIN"):
+        pkey = None
+        for cls in (paramiko.Ed25519Key, paramiko.ECDSAKey, paramiko.RSAKey):
+            try:
+                pkey = cls.from_private_key(io.StringIO(secret))
+                break
+            except Exception:
+                continue
+        if pkey is None:
+            return False, "The saved key could not be read. Ask the owner to save it again; a key with a passphrase is not supported."
+        kw["pkey"] = pkey
+    else:
+        kw["password"] = secret
+    try:
+        try:
+            c.connect(**kw)
+        except paramiko.AuthenticationException:
+            return False, "The machine refused this login: wrong user name or password, or this kind of sign-in is not allowed there."
+        except (socket.timeout, TimeoutError):
+            return False, "The machine did not answer at %s port %s. It may be off, or not reachable from this server." % (row["host"], kw["port"])
+        except (OSError, paramiko.SSHException) as e:
+            return False, "Could not connect to %s port %s (%s)." % (row["host"], kw["port"], _clip(str(e) or type(e).__name__, 120))
+        key = c.get_transport().get_remote_server_key()
+        fp = "%s SHA256:%s" % (key.get_name(), base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("="))
+        if row.get("hostkey") and row["hostkey"] != fp:
+            return False, ("The machine at %s is not the one this login was first used on (its identity key changed). Nothing was run. "
+                           "If the machine was rebuilt, the owner can press Forget machine identity on this login in the vault." % row["host"])
+        if not row.get("hostkey"):
+            with closing(get_db()) as con:
+                con.execute("UPDATE vault_logins SET hostkey=? WHERE id=?", (fp, row["id"]))
+                con.commit()
+        try:
+            i, o, e = c.exec_command(command, timeout=timeout)
+            if stdin:
+                i.write(stdin)
+            i.channel.shutdown_write()
+            out = o.read(VAULT_OUT_MAX * 2).decode("utf-8", "replace")
+            err = e.read(VAULT_OUT_MAX).decode("utf-8", "replace")
+            code = o.channel.recv_exit_status()
+        except (socket.timeout, TimeoutError):
+            return False, "The command did not finish within %d seconds and was stopped." % timeout
+        text = (out + (("\n[errors]\n" + err) if err.strip() else "")).strip()
+        if len(text) > VAULT_OUT_MAX:
+            text = text[:VAULT_OUT_MAX] + "\n[output cut]"
+        return code == 0, ("exit code %d\n" % code) + (text or "(no output)")
+    finally:
+        try:
+            c.close()
+        except Exception:
+            pass
+
+
+_VREQ_COLS = ("id", "login_id", "kind", "agent", "command", "stdin", "why", "issue_id", "issue_key", "status", "output", "created_at", "decided_at")
+
+
+def _vault_reqs(where, args=()):
+    with closing(get_db()) as con:
+        rows = con.execute("SELECT %s FROM vault_requests WHERE %s ORDER BY id DESC LIMIT 100" % (", ".join(_VREQ_COLS), where), args).fetchall()
+    return [dict(zip(_VREQ_COLS, r)) for r in rows]
+
+
+def _vault_req_set(rid, **kw):
+    with closing(get_db()) as con:
+        con.execute("UPDATE vault_requests SET %s WHERE id=?" % ", ".join(k + "=?" for k in kw), list(kw.values()) + [rid])
+        con.commit()
+
+
+def _vault_do(rid):
+    """Carry out one approved request to run a command. Runs in its own thread."""
+    with closing(get_db()) as con:
+        n = con.execute("UPDATE vault_requests SET status='running' WHERE id=? AND status='approved' AND kind='run'", (rid,)).rowcount
+        con.commit()
+    if not n:
+        return
+    r = _vault_reqs("id=?", (rid,))[0]
+    rows = _vault_rows("id=?", (r["login_id"],))
+    if not rows:
+        _vault_req_set(rid, status="failed", output="That login was removed from the vault before the command ran.")
+        return
+    row = rows[0]
+    try:
+        cmd, _u1 = _vault_fill(r["command"])
+        sin, _u2 = _vault_fill(r["stdin"] or "")
+        ok, out = _vault_ssh(row, cmd, sin)
+    except ToolError as e:
+        ok, out = False, str(e)
+    except Exception as e:
+        ok, out = False, "It could not be run (%s)." % type(e).__name__
+    out = _vault_scrub(out)
+    _vault_req_set(rid, status="done" if ok else "failed", output=out)
+    _vault_log(row, r["agent"], "ran: " + r["command"], ok, "" if ok else out.splitlines()[0] if out else "failed")
+    if r.get("issue_id"):
+        _action_note(r, "**Vault:** the command on **%s** %s. Call `vault_result` with request %d for the output." % (
+            row["name"], "ran" if ok else "did not succeed", rid))
+
+
+def _vault_issue(a):
+    """The task this is for, when the agent names it. Optional: it lets the result be noted there."""
+    key = str(a.get("task") or "").strip()
+    if not re.match(r"^[A-Za-z0-9-]{1,80}$", key):
+        return "", ""
+    try:
+        issue = _pc_get("/api/issues/" + key)
+        return str(issue.get("id") or ""), str(issue.get("identifier") or key)
+    except Exception:
+        return "", ""
+
+
+def _vault_ask(row, kind, a, command="", stdin=""):
+    why = re.sub(r"\s+", " ", str(a.get("why") or "")).strip()[:400]
+    if len(why) < 8:
+        raise ToolError("Say why in one line (why), so the owner can decide: what this is for and what it changes.")
+    iid, ikey = _vault_issue(a)
+    with closing(get_db()) as con:
+        if con.execute("SELECT count(*) FROM vault_requests WHERE status='pending'").fetchone()[0] >= 20:
+            raise ToolError("20 vault requests are already waiting for the owner. Wait for those to be decided.")
+        same = con.execute("SELECT id FROM vault_requests WHERE status='pending' AND login_id=? AND kind=? AND command=? AND coalesce(stdin,'')=?",
+                           (row["id"], kind, command, stdin)).fetchone()
+        if same:
+            return same[0]
+        rid = con.execute("INSERT INTO vault_requests(login_id, kind, agent, command, stdin, why, issue_id, issue_key, status, created_at) "
+                          "VALUES(?,?,?,?,?,?,?,?,?,?)", (row["id"], kind, _app_caller(a), command, stdin, why, iid, ikey, "pending", _now().isoformat())).lastrowid
+        con.commit()
+    _DEC_CACHE.pop("v", None)
+    return rid
+
+
+def t_vault_list(a):
+    rows = _vault_rows()
+    if not rows:
+        return ("The vault is empty. The owner adds logins on the Connections page, under Vault. Tell them exactly that, and which "
+                "machine and account you need. Never ask for a password in chat or in a comment.")
+    return "\n".join("%s: %s@%s%s. %s%s%s" % (
+        r["name"], r["username"], r["host"], (":%s" % r["port"]) if int(r["port"] or 22) != 22 else "",
+        "The owner approves each use." if r["ask"] else "Can be used without asking.",
+        " The password can be read with vault_read." if r["readable"] else " The password cannot be read; use vault_run.",
+        (" Note: " + _clip(r["note"], 120)) if r["note"] else "") for r in rows)
+
+
+def t_vault_run(a):
+    row = _vault_find(a.get("login"))
+    command = str(a.get("command") or "").strip()
+    stdin = str(a.get("stdin") or "")
+    if not command or len(command) > 4000 or len(stdin) > 20000:
+        raise ToolError("Give the command to run (command), at most 4000 characters. Longer input goes in stdin.")
+    if "\x00" in command or "\x00" in stdin:
+        raise ToolError("The command contains characters that cannot be sent.")
+    refs = []
+    for name in _VAULT_REF.findall(command + "\n" + stdin):
+        refs.append(_vault_find(name))                      # every login named must exist
+    # A command that puts another login's password somewhere is a use of that login too.
+    need_ok = bool(row["ask"]) or any(r["ask"] or not r["readable"] for r in refs if r["id"] != row["id"] and r["made_by"] in ("", None, "owner"))
+    if need_ok:
+        rid = _vault_ask(row, "run", a, command, stdin)
+        return ("Waiting for the owner. They see this exact command for %s on their Needs You list and approve or decline it there "
+                "(request %d). Nothing has run. Call vault_result with request %d to get the outcome; if you are working on a task, "
+                "finish your turn and you will be told on the task." % (row["name"], rid, rid))
+    if len(str(a.get("why") or "").strip()) < 8:
+        raise ToolError("Say why in one line (why): it is kept in the vault's record of use.")
+    cmd, _u = _vault_fill(command)
+    sin, _u = _vault_fill(stdin)
+    ok, out = _vault_ssh(row, cmd, sin)
+    out = _vault_scrub(out)
+    _vault_log(row, _app_caller(a), "ran: " + command, ok, "" if ok else out.splitlines()[0])
+    return ("The command ran on %s.\n" % row["name"] if ok else "The command did not succeed on %s.\n" % row["name"]) + out
+
+
+def t_vault_read(a):
+    row = _vault_find(a.get("login"))
+    if not row["readable"]:
+        raise ToolError("The password for %s cannot be read out; the owner has not allowed that. Use vault_run to run a command as that "
+                        "login, or {{vault:%s}} inside a vault_run command to pass it to a program. If you truly need to see it, ask "
+                        "the owner to turn on \"Agents may read the password\" for it in the vault." % (row["name"], row["name"]))
+    if row["ask"]:
+        rid = _vault_ask(row, "read", a)
+        return ("Waiting for the owner to allow this on their Needs You list (request %d). Call vault_result with request %d." % (rid, rid))
+    if len(str(a.get("why") or "").strip()) < 8:
+        raise ToolError("Say why in one line (why): it is kept in the vault's record of use.")
+    _vault_log(row, _app_caller(a), "read the password", True)
+    return ("Login %s: user %s at %s. Password follows on the next line. Use it only for the task in hand; never repeat it in an "
+            "answer, a comment, a file or a task.\n%s" % (row["name"], row["username"], row["host"], _vault_secret(row)))
+
+
+def t_vault_result(a):
+    rid = int(_num(a.get("request"), 1) or 0)
+    rows = _vault_reqs("id=?", (rid,))
+    if not rows:
+        raise ToolError("There is no vault request %d." % rid)
+    r = rows[0]
+    if r["status"] == "pending":
+        return "Still waiting for the owner to decide (request %d). Nothing has run." % rid
+    if r["status"] == "declined":
+        return "The owner declined request %d. Do not try another way around it; ask them what they would prefer." % rid
+    if r["status"] in ("approved", "running"):
+        return "Approved and running now (request %d). Call vault_result again in a few seconds." % rid
+    if r["kind"] == "read":
+        login = _vault_rows("id=?", (r["login_id"],))
+        if r["status"] != "allowed" or not login or (_now() - (_ts(r["decided_at"]) or _now())).total_seconds() > 900:
+            return "That permission to read the password has been used or has run out (it lasts 15 minutes). Ask again if it is still needed."
+        _vault_req_set(rid, status="used")
+        _vault_log(login[0], r["agent"], "read the password", True)
+        return ("Login %s: user %s at %s. Password follows on the next line. Use it only for the task in hand; never repeat it in an "
+                "answer, a comment, a file or a task.\n%s" % (login[0]["name"], login[0]["username"], login[0]["host"], _vault_secret(login[0])))
+    return ("The command ran.\n" if r["status"] == "done" else "The command did not succeed.\n") + (r["output"] or "")
+
+
+def t_vault_new_login(a):
+    """Make and keep a strong password for an account the agent is about to create somewhere."""
+    name = re.sub(r"\s+", " ", str(a.get("name") or "")).strip()[:60]
+    host = str(a.get("host") or "").strip()[:200]
+    user = str(a.get("username") or "").strip()[:100]
+    if len(name) < 3 or not re.match(r"^[\w .,()@/+-]+$", name):
+        raise ToolError("Give the login a plain name of 3 to 60 characters (name), for example \"backup share, read only\".")
+    if not re.match(r"^[A-Za-z0-9._:-]{1,200}$", host) or not user or re.search(r"[\s\x00-\x1f]", user):
+        raise ToolError("Give the machine's address (host) and the account's user name (username).")
+    with closing(get_db()) as con:
+        if con.execute("SELECT 1 FROM vault_logins WHERE lower(name)=lower(?)", (name,)).fetchone():
+            raise ToolError("The vault already has a login called %r. Pick another name, or use that one." % name)
+        if con.execute("SELECT count(*) FROM vault_logins").fetchone()[0] >= VAULT_MAX:
+            raise ToolError("The vault is full. Ask the owner to remove logins that are no longer used.")
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+        pw = "".join(secrets.choice(alphabet) for _ in range(22)) + secrets.choice("23456789") + secrets.choice("-_.") + secrets.choice("ABCDEFGH")
+        who = _app_caller(a)
+        con.execute("INSERT INTO vault_logins(name, host, port, username, secret, note, ask, readable, made_by, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (name, host, int(_num(a.get("port"), 1) or 22), user, fernet.encrypt(pw.encode()).decode(),
+                     _clip(str(a.get("note") or ""), 300), 1, 0, who, _now().isoformat()))
+        con.commit()
+    return ("Saved in the vault as %r with a new 25-character password that nobody has seen. To set it on the machine, write "
+            "{{vault:%s}} where the password goes in a vault_run command or its stdin (for example stdin \"%s:{{vault:%s}}\" with "
+            "the command \"sudo chpasswd\"); it is filled in on the server. The owner can see and copy the password in the vault."
+            % (name, name, user, name))
+
+
+# -- the owner's side: the Vault section of the Connections page
+def _vault_view():
+    names = {r["id"]: r["name"] for r in _vault_rows()}
+    with closing(get_db()) as con:
+        log = con.execute("SELECT login, who, what, ok, note, at FROM vault_log ORDER BY id DESC LIMIT 30").fetchall()
+    return {"logins": [{"id": r["id"], "name": r["name"], "host": r["host"], "port": r["port"] or 22, "username": r["username"], "note": r["note"] or "",
+                        "ask": bool(r["ask"]), "readable": bool(r["readable"]), "made_by": r["made_by"] or "", "known_machine": bool(r["hostkey"]),
+                        "is_key": False, "last_used_at": r["last_used_at"], "created_at": r["created_at"]} for r in _vault_rows()],
+            "waiting": [{"id": q["id"], "login": names.get(q["login_id"], "a removed login"), "kind": q["kind"], "agent": q["agent"], "why": q["why"],
+                         "command": q["command"], "input": _clip(q["stdin"] or "", 2000), "task": q["issue_key"] or "", "at": q["created_at"]}
+                        for q in _vault_reqs("status='pending'")],
+            "activity": [{"login": x[0], "who": x[1], "what": x[2], "ok": bool(x[3]), "note": x[4], "at": x[5]} for x in log]}
+
+
+class VaultIn(BaseModel):
+    id: int | None = None
+    name: str
+    host: str
+    port: int = 22
+    username: str
+    secret: str = ""
+    note: str = ""
+    ask: bool = True
+    readable: bool = False
+
+
+@app.get("/vault")
+def vault_get(_auth=Depends(require_auth)):
+    return _vault_view()
+
+
+@app.post("/vault")
+def vault_save(b: VaultIn, _auth=Depends(require_auth)):
+    name = re.sub(r"\s+", " ", b.name or "").strip()[:60]
+    host, user = (b.host or "").strip()[:200], (b.username or "").strip()[:100]
+    if len(name) < 3 or not re.match(r"^[\w .,()@/+-]+$", name):
+        raise HTTPException(status_code=400, detail="Give the login a plain name of 3 to 60 characters, for example \"Backup server, admin\".")
+    if not re.match(r"^[A-Za-z0-9._:-]{1,200}$", host):
+        raise HTTPException(status_code=400, detail="The address should be a name or an IP address, for example server.example.com.")
+    if not user or re.search(r"[\s\x00-\x1f]", user):
+        raise HTTPException(status_code=400, detail="Type the user name for this login.")
+    if not 1 <= int(b.port or 22) <= 65535:
+        raise HTTPException(status_code=400, detail="The port should be between 1 and 65535. Leave it at 22 if you are not sure.")
+    secret = (b.secret or "").replace("\r\n", "\n")
+    if not b.id and not secret.strip():
+        raise HTTPException(status_code=400, detail="Type the password (or paste the private key) for this login.")
+    if len(secret) > 20000:
+        raise HTTPException(status_code=400, detail="That is too long to be a password or a key.")
+    with closing(get_db()) as con:
+        clash = con.execute("SELECT id FROM vault_logins WHERE lower(name)=lower(?)", (name,)).fetchone()
+        if clash and clash[0] != (b.id or 0):
+            raise HTTPException(status_code=400, detail="The vault already has a login with that name.")
+        if b.id:
+            old = con.execute("SELECT host, port FROM vault_logins WHERE id=?", (b.id,)).fetchone()
+            if not old:
+                raise HTTPException(status_code=404, detail="That login is no longer in the vault.")
+            moved = (old[0] != host or int(old[1] or 22) != int(b.port or 22))
+            con.execute("UPDATE vault_logins SET name=?, host=?, port=?, username=?, note=?, ask=?, readable=?%s%s WHERE id=?"
+                        % (", secret=?" if secret.strip() else "", ", hostkey=NULL" if moved else ""),
+                        [name, host, int(b.port or 22), user, (b.note or "").strip()[:300], 1 if b.ask else 0, 1 if b.readable else 0]
+                        + ([fernet.encrypt(secret.encode()).decode()] if secret.strip() else []) + [b.id])
+        else:
+            if con.execute("SELECT count(*) FROM vault_logins").fetchone()[0] >= VAULT_MAX:
+                raise HTTPException(status_code=400, detail="The vault holds at most %d logins. Remove one first." % VAULT_MAX)
+            con.execute("INSERT INTO vault_logins(name, host, port, username, secret, note, ask, readable, made_by, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (name, host, int(b.port or 22), user, fernet.encrypt(secret.encode()).decode(), (b.note or "").strip()[:300],
+                         1 if b.ask else 0, 1 if b.readable else 0, "owner", _now().isoformat()))
+        con.commit()
+    return _vault_view()
+
+
+@app.delete("/vault/{lid}")
+def vault_delete(lid: int, _auth=Depends(require_auth)):
+    with closing(get_db()) as con:
+        con.execute("DELETE FROM vault_logins WHERE id=?", (lid,))
+        con.execute("UPDATE vault_requests SET status='declined', decided_at=? WHERE login_id=? AND status='pending'", (_now().isoformat(), lid))
+        con.commit()
+    _DEC_CACHE.pop("v", None)
+    return _vault_view()
+
+
+@app.post("/vault/{lid}/forget-machine")
+def vault_forget_machine(lid: int, _auth=Depends(require_auth)):
+    with closing(get_db()) as con:
+        con.execute("UPDATE vault_logins SET hostkey=NULL WHERE id=?", (lid,))
+        con.commit()
+    return _vault_view()
+
+
+@app.post("/vault/{lid}/reveal")
+def vault_reveal(lid: int, _auth=Depends(require_auth)):
+    """The owner looking at their own saved password."""
+    rows = _vault_rows("id=?", (lid,))
+    if not rows:
+        raise HTTPException(status_code=404, detail="That login is no longer in the vault.")
+    _vault_log(rows[0], "The owner", "looked at the password", True)
+    return JSONResponse({"secret": _vault_secret(rows[0])}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/vault/{lid}/test")
+def vault_test(lid: int, _auth=Depends(require_auth)):
+    rows = _vault_rows("id=?", (lid,))
+    if not rows:
+        raise HTTPException(status_code=404, detail="That login is no longer in the vault.")
+    ok, out = _vault_ssh(rows[0], "echo vault-ok", timeout=20)
+    _vault_log(rows[0], "The owner", "tested the login", ok, "" if ok else out.splitlines()[0])
+    if not ok and "vault-ok" not in out:
+        raise HTTPException(status_code=400, detail=_vault_scrub(out.splitlines()[0] if out else "The login did not work."))
+    return {"ok": True, "note": "The login works: this server signed in to %s as %s." % (rows[0]["host"], rows[0]["username"])}
+
+
+def _vault_decide(rid, approve):
+    rows = _vault_reqs("id=? AND status='pending'", (int(rid),))
+    if not rows:
+        raise HTTPException(status_code=404, detail="That request is no longer waiting.")
+    r = rows[0]
+    _DEC_CACHE.pop("v", None)
+    if not approve:
+        _vault_req_set(r["id"], status="declined", decided_at=_now().isoformat())
+        if r.get("issue_id"):
+            _action_note(r, "**The owner declined** the vault request (%d). Nothing was run." % r["id"])
+        return "Declined. Nothing was run."
+    if r["kind"] == "read":
+        _vault_req_set(r["id"], status="allowed", decided_at=_now().isoformat())
+        if r.get("issue_id"):
+            _action_note(r, "**The owner allowed** reading that password once, for 15 minutes. Call `vault_result` with request %d." % r["id"])
+        return "Allowed once, for the next 15 minutes."
+    _vault_req_set(r["id"], status="approved", decided_at=_now().isoformat())
+    threading.Thread(target=_vault_do, args=(r["id"],), daemon=True).start()
+    return "Approved. It is running now; the result is under Recent use in the vault and goes back to the agent."
+
+
+@app.post("/vault/requests/{rid}/{act}")
+def vault_request_decide(rid: int, act: str, _auth=Depends(require_auth)):
+    if act not in ("approve", "decline"):
+        raise HTTPException(status_code=400, detail="Choose approve or decline.")
+    said = _vault_decide(rid, act == "approve")
+    return dict(_vault_view(), said=said)
+
+
 # ---- Chat's list of conversations. The assistant keeps every conversation in one store: the
 # owner's own chats and the working sessions the team's agents open for each task. Agents open
 # far more, so in a single newest-first list the owner's chats were pushed out of sight. This
@@ -14564,6 +15062,38 @@ MCP_TOOLS = {
         _schema({"file": {"type": "integer", "description": "The file's number"},
                  "start": {"type": "integer", "description": "Where to continue from in a long file"},
                  "agent_id": {"type": "string"}}, ("file",))),
+    "vault_list": (t_vault_list, "all",
+        "The logins kept in the owner's vault for other machines (servers, storage, network gear): each one's name, user and "
+        "machine, and how it may be used. It never shows a password. Look here before saying you have no access to a machine. "
+        "If the login you need is missing, tell the owner to add it on the Connections page under Vault; never ask for a "
+        "password in chat or in a comment.",
+        _schema({"agent_id": {"type": "string"}}, ())),
+    "vault_run": (t_vault_run, "all",
+        "Run one command on a machine as a login from the vault, over SSH. Agent OS signs in and returns the output; you never "
+        "see the password. Most logins need the owner to approve the exact command first: then this answers with a request "
+        "number and nothing has run yet. Write one clear command per call, the least that does the job, and say why. To hand "
+        "another vault login's password to a program, write {{vault:Login name}} in the command or in stdin (prefer stdin); it "
+        "is filled in on the server.",
+        _schema({"login": {"type": "string", "description": "The login's name from vault_list"},
+                 "command": {"type": "string", "description": "The command to run on that machine"},
+                 "stdin": {"type": "string", "description": "Optional text fed to the command's input"},
+                 "why": {"type": "string", "description": "One line for the owner: what this is for and what it changes"},
+                 "task": {"type": "string", "description": "Your task key, so the result is noted on the task"},
+                 "agent_id": {"type": "string"}}, ("login", "command", "why"))),
+    "vault_result": (t_vault_result, "all",
+        "The outcome of a vault request that was waiting for the owner: still waiting, declined, or the command's output.",
+        _schema({"request": {"type": "integer"}, "agent_id": {"type": "string"}}, ("request",))),
+    "vault_read": (t_vault_read, "all",
+        "Read a password out of the vault. Only works for logins the owner marked as readable, and usually needs their approval "
+        "each time. Use vault_run instead wherever a command will do. Never repeat a password in an answer, a comment, a file or a task.",
+        _schema({"login": {"type": "string"}, "why": {"type": "string", "description": "One line: why a command through vault_run will not do"},
+                 "task": {"type": "string"}, "agent_id": {"type": "string"}}, ("login", "why"))),
+    "vault_new_login": (t_vault_new_login, "all",
+        "Before creating an account on a machine: make a strong password for it and keep it in the vault, without anyone seeing "
+        "it. Then set it on the machine with vault_run using {{vault:name}}. The owner can see and share it from the vault.",
+        _schema({"name": {"type": "string", "description": "A plain name for the login"}, "host": {"type": "string"},
+                 "username": {"type": "string"}, "port": {"type": "integer"}, "note": {"type": "string", "description": "What the account is for and what it may do"},
+                 "agent_id": {"type": "string"}}, ("name", "host", "username"))),
     "morning_brief": (t_morning_brief, "chat",
         "The owner's brief, ready to say: the one thing that matters most today, how many items are in Needs You, what failed "
         "and what the team finished in the last day, all read from the board at this moment. Call it whenever the owner says "
@@ -15035,7 +15565,8 @@ _REMOTE_TOOL_NAMES = ("list_agents", "complete_task", "need_owner_input", "split
                       "save_project_note", "connected_apps", "app_action", "app_get", "propose_action", "my_devices", "social_accounts", "draft_social_post",
                       "social_calendar", "social_results", "propose_social_change",
                       "discord_overview", "discord_read", "social_history", "social_comments",
-                      "social_inbox", "draft_comment_reply", "generate_video", "render_video", "video_status")
+                      "social_inbox", "draft_comment_reply", "generate_video", "render_video", "video_status",
+                      "vault_list", "vault_run", "vault_result", "vault_read", "vault_new_login")
 _REMOTE_HELP = ("Task tools for an agent working an assigned task: split_task when the job will not fit in "
                 "one run, complete_task when it is finished, hand_off_task to pass it to a colleague, "
                 "need_owner_input when only the owner can decide, list_agents for colleagues' names. You "

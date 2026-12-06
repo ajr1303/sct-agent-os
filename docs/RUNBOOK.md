@@ -1555,6 +1555,17 @@ sign-in required) forwards to it (`VOICE_URL`). Models are baked in at build (`W
 `docker compose --profile voice ps voice`, `data/voice-service.log`; start it:
 `./scripts/voice-service.sh`. Piper is GPL-3.0 and runs only as this separate service.
 
+Vault (0.92). Tables `vault_logins` (secret Fernet-encrypted with `CONNECTORS_KEY`), `vault_requests`,
+`vault_log` in `connectors.db`. Owner endpoints under `/vault` (list, save, delete, reveal, test,
+forget-machine, `requests/{id}/approve|decline`); pending requests also appear in Needs You as
+`vault:<id>` cards. Agent tools: `vault_list`, `vault_run`, `vault_result`, `vault_read`,
+`vault_new_login`. `vault_run` connects from the connectors container with paramiko (password or an
+unencrypted private key), pins the host key on first use (`hostkey`), runs one command with a 120 s
+limit and 20,000 characters of output, and scrubs every stored secret from the output. A command that
+names another owner-made login in `{{vault:…}}` needs approval even if its own login does not. The
+vault is part of the nightly backup because it lives in `connectors.db`; restoring it needs the same
+`CONNECTORS_KEY`. The machine must be reachable from this server on its SSH port.
+
 Chat lists (0.91). `GET /chat/sessions` reads the assistant's `state.db` read-only and returns
 `mine` and `team` (team = source `api_server` or `cron`, or an id starting `paperclip:`), newest 80
 of each with totals. Chat falls back to the assistant's own list, split in the page, if it fails.

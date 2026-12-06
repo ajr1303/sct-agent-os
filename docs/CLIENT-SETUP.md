@@ -114,6 +114,17 @@ agents look after IT.
    It reports health, disk space and backup results. It does not give remote control.
 2. **Network** and **Monitoring**: connect your UniFi controller or Checkmk site if you have one.
 
+### Logins for your servers and devices (the vault)
+
+On **Connections**, the **Vault** section at the top is the one place to give your agents a login
+for a server, storage box or network device. Press **Add a login**, type the address, user name and
+password, and save. The password is encrypted and your agents never see it: when one needs to do
+something on that machine, the exact command appears in **Needs You** for you to approve, and Agent
+OS signs in and runs it. Never type a password into Chat, a task or a comment.
+
+Leave **Ask me each time** on for admin logins. Turn it off only for logins that can do no harm,
+such as a read-only account.
+
 ### Pictures and video
 
 Ask for a video, reel or clip in Chat or on the Social page and you get one.

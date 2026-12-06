@@ -48,3 +48,14 @@
 .cx-why{opacity:.75;flex-basis:100%}
 @media (max-width:600px){.cx-grid{grid-template-columns:1fr}.cx-search{max-width:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* vault */
+.cx-vault{display:flex;flex-direction:column;gap:12px;margin-bottom:8px}
+.cx-hint{font-size:12px;letter-spacing:0;text-transform:none;color:#a9bdca;line-height:1.45}
+.cx-tick{display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.45;max-width:620px;color:#e8f1f7}
+.cx-tick input{margin-top:3px;width:16px;height:16px;accent-color:var(--color-primary,#25c9ee);flex:none}
+.cx-form{max-width:680px}
+.cx-ask{border-color:rgba(255,189,56,.55);background:rgba(255,189,56,.06)}
+.cx-cmd{margin:0;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#e8f1f7;background:#081019;border:1px solid rgba(255,255,255,.14);padding:10px 12px;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
+.cx-secret{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.cx-secret code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#0b1620;background:#ffd27a;padding:6px 10px;word-break:break-all;user-select:all}
