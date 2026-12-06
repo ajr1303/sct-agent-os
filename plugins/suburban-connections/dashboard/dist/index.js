@@ -28,6 +28,111 @@
     }
     function initials(label) { return (label || "?").replace(/[^A-Za-z0-9 ]/g, "").split(" ").map(function (w) { return w[0]; }).join("").slice(0, 2).toUpperCase(); }
 
+    // ---- Vault: the logins the team uses on other machines. Typed here by the owner, stored
+    // encrypted, used by agents through Agent OS without the password ever being shown to them.
+    function Vault() {
+      var s;
+      s = useState(null);  var d = s[0], setD = s[1];
+      s = useState("");    var err = s[0], setErr = s[1];
+      s = useState("");    var msg = s[0], setMsg = s[1];
+      s = useState("");    var busy = s[0], setBusy = s[1];
+      s = useState(null);  var form = s[0], setForm = s[1];           // null, or the login being added or changed
+      s = useState(null);  var shown = s[0], setShown = s[1];         // {id, secret} while a password is on screen
+      s = useState(0);     var sure = s[0], setSure = s[1];
+      function load() { api("/vault").then(setD).catch(function (e) { setErr(String(e.message || e)); }); }
+      useEffect(function () { load(); var t = setInterval(load, 20000); return function () { clearInterval(t); }; }, []);
+      function act(tag, path, opts, good) {
+        setBusy(tag); setErr(""); setMsg("");
+        return api(path, opts).then(function (x) { setBusy(""); if (x && x.logins) setD(x); setMsg((x && (x.said || x.note)) || good || ""); return x; })
+          .catch(function (e) { setBusy(""); setErr(String(e.message || e)); });
+      }
+      function blank() { return { id: null, name: "", host: "", port: 22, username: "", secret: "", note: "", ask: true, readable: false }; }
+      function save() {
+        act("save", "/vault", { method: "POST", body: JSON.stringify(Object.assign({}, form, { port: parseInt(form.port, 10) || 22 })) }, "Saved in the vault.")
+          .then(function (x) { if (x && x.logins) setForm(null); });
+      }
+      function reveal(l) {
+        if (shown && shown.id === l.id) { setShown(null); return; }
+        api("/vault/" + l.id + "/reveal", { method: "POST" }).then(function (x) {
+          setShown({ id: l.id, secret: x.secret });
+          setTimeout(function () { setShown(function (cur) { return cur && cur.id === l.id ? null : cur; }); }, 30000);
+        }).catch(function (e) { setErr(String(e.message || e)); });
+      }
+      function copy(text) { try { navigator.clipboard.writeText(text).then(function () { setMsg("Copied. Paste it where it is needed, then clear your clipboard."); }); } catch (e) { setErr("Your browser would not copy it. Select the text and copy it yourself."); } }
+      function field(label, key, type, hint, ph) {
+        return h("label", { className: "cx-field" }, h("span", null, label),
+          h("input", { className: "cx-in", type: type || "text", autoComplete: type === "password" ? "new-password" : "off", spellCheck: false, placeholder: ph || "",
+            value: form[key], onChange: function (e) { var v = e.target.value; setForm(function (f) { var n = Object.assign({}, f); n[key] = v; return n; }); } }),
+          hint ? h("span", { className: "cx-hint" }, hint) : null);
+      }
+      function tick(label, key, hint) {
+        return h("label", { className: "cx-tick" },
+          h("input", { type: "checkbox", checked: !!form[key], onChange: function (e) { var v = e.target.checked; setForm(function (f) { var n = Object.assign({}, f); n[key] = v; return n; }); } }),
+          h("span", null, h("b", null, label), h("span", { className: "cx-hint" }, " " + hint)));
+      }
+      if (!d) return h("div", { className: "cx-card" }, h("div", { className: "cx-name" }, "Vault"), h("div", { className: "cx-dim" }, err || "Loading…"));
+      return h("div", { className: "cx-vault" },
+        h("div", { className: "cx-h2" }, "Vault: logins for your servers and devices"),
+        h("div", { className: "cx-sub" }, "Save a login here once and your agents can use it without ever seeing the password. " +
+          "It is stored encrypted on this server. Never type a password into Chat, a task or a comment; put it here."),
+        msg ? h("div", { className: "cx-msg cx-good", role: "status" }, msg) : null,
+        err ? h("div", { className: "cx-msg cx-bad", role: "alert" }, err) : null,
+        d.waiting.length ? h("div", { className: "cx-grid" }, d.waiting.map(function (q) {
+          return h("div", { key: q.id, className: "cx-card cx-ask" },
+            h("div", { className: "cx-name" }, q.agent + (q.kind === "run" ? " wants to run a command as " : " wants to see the password for ") + q.login),
+            h("div", { className: "cx-about" }, q.why + (q.task ? "  (task " + q.task + ")" : "")),
+            q.kind === "run" ? h("pre", { className: "cx-cmd" }, q.command) : null,
+            q.input ? h("div", { className: "cx-dim" }, "Input it sends to that command (a name in {{vault:…}} is replaced by that login's password on the server):") : null,
+            q.input ? h("pre", { className: "cx-cmd" }, q.input) : null,
+            h("div", { className: "cx-acts cx-left" },
+              h("button", { type: "button", className: "cx-btn cx-primary", disabled: busy === "ok" + q.id, onClick: function () { act("ok" + q.id, "/vault/requests/" + q.id + "/approve", { method: "POST" }); } }, q.kind === "run" ? "Approve and run" : "Allow once"),
+              h("button", { type: "button", className: "cx-btn", disabled: busy === "no" + q.id, onClick: function () { act("no" + q.id, "/vault/requests/" + q.id + "/decline", { method: "POST" }); } }, "Decline")));
+        })) : null,
+        h("div", { className: "cx-grid" }, d.logins.map(function (l) {
+          var see = shown && shown.id === l.id;
+          return h("div", { key: l.id, className: "cx-card" },
+            h("div", { className: "cx-top" },
+              h("div", { className: "cx-logo", "aria-hidden": "true" }, initials(l.name)),
+              h("div", { className: "cx-meta" }, h("div", { className: "cx-name" }, l.name),
+                h("div", { className: "cx-cat" }, l.username + " at " + l.host + (l.port !== 22 ? " port " + l.port : ""))),
+              h("span", { className: "cx-badge" }, l.ask ? "Asks you each time" : "Used without asking")),
+            l.note ? h("div", { className: "cx-about" }, l.note) : null,
+            h("div", { className: "cx-dim" }, (l.made_by && l.made_by !== "owner" ? "Password made by " + l.made_by + ". " : "") +
+              (l.readable ? "Agents may read the password. " : "Agents cannot read the password. ") + "Last used " + when(l.last_used_at) + "."),
+            see ? h("div", { className: "cx-secret" }, h("code", null, shown.secret),
+              h("button", { type: "button", className: "cx-btn", onClick: function () { copy(shown.secret); } }, "Copy")) : null,
+            h("div", { className: "cx-acts cx-left" },
+              h("button", { type: "button", className: "cx-btn", disabled: busy === "t" + l.id, onClick: function () { act("t" + l.id, "/vault/" + l.id + "/test", { method: "POST" }); } }, busy === "t" + l.id ? "Testing…" : "Test"),
+              h("button", { type: "button", className: "cx-btn", onClick: function () { reveal(l); } }, see ? "Hide password" : "Show password"),
+              h("button", { type: "button", className: "cx-btn", onClick: function () { setShown(null); setForm({ id: l.id, name: l.name, host: l.host, port: l.port, username: l.username, secret: "", note: l.note, ask: l.ask, readable: l.readable }); } }, "Change"),
+              l.known_machine ? h("button", { type: "button", className: "cx-btn", title: "Use this after the machine was rebuilt or replaced", onClick: function () { act("f" + l.id, "/vault/" + l.id + "/forget-machine", { method: "POST" }, "Forgotten. The next use remembers the machine again."); } }, "Forget machine identity") : null,
+              h("button", { type: "button", className: "cx-btn", disabled: busy === "x" + l.id, onClick: function () {
+                if (sure !== l.id) { setSure(l.id); setTimeout(function () { setSure(0); }, 6000); return; }
+                setSure(0); act("x" + l.id, "/vault/" + l.id, { method: "DELETE" }, "Removed from the vault. Nothing changed on the machine itself."); } }, sure === l.id ? "Press again to remove" : "Remove")));
+        })),
+        form ? h("div", { className: "cx-card cx-form" },
+          h("div", { className: "cx-name" }, form.id ? "Change this login" : "Add a login"),
+          field("Name", "name", "text", "Your own label, for example: Backup server, admin."),
+          field("Address", "host", "text", "The machine's name or IP address."),
+          field("User name", "username", "text"),
+          field(form.id ? "New password (leave empty to keep the saved one)" : "Password", "secret", "password", "Or paste an SSH private key. It is encrypted when you press Save and is not shown to agents."),
+          field("Port", "port", "number", "Leave at 22 unless you know it is different."),
+          field("What it is for", "note", "text", "Agents see this note, so say what the account may do."),
+          tick("Ask me each time", "ask", "You approve the exact command before it runs. Leave on for admin logins."),
+          tick("Agents may read the password", "readable", "Only for logins that must be typed somewhere Agent OS cannot reach, such as a web page. A password an agent has read can end up in its notes."),
+          h("div", { className: "cx-acts cx-left" },
+            h("button", { type: "button", className: "cx-btn cx-primary", disabled: busy === "save", onClick: save }, busy === "save" ? "Saving…" : "Save"),
+            h("button", { type: "button", className: "cx-btn", onClick: function () { setForm(null); } }, "Cancel")))
+        : h("div", { className: "cx-acts cx-left" },
+            h("button", { type: "button", className: "cx-btn" + (d.logins.length ? "" : " cx-primary"), onClick: function () { setErr(""); setMsg(""); setForm(blank()); } }, "Add a login")),
+        d.activity.length ? h("div", { className: "cx-log" }, d.activity.slice(0, 12).map(function (x, i) {
+          return h("div", { key: i, className: "cx-row" + (x.ok ? "" : " cx-row-bad") },
+            h("span", { className: "cx-when" }, when(x.at)),
+            h("span", null, x.who + " · " + x.login + " · " + x.what),
+            x.ok || !x.note ? null : h("span", { className: "cx-why" }, x.note));
+        })) : null);
+    }
+
     function Connections() {
       var s;
       s = useState(null);  var d = s[0], setD = s[1];
@@ -126,6 +231,8 @@
           connected.length + " of " + apps.length + " connected."),
         msg ? h("div", { className: "cx-msg cx-good", role: "status" }, msg) : null,
         err ? h("div", { className: "cx-msg cx-bad", role: "alert" }, err) : null,
+        h(Vault),
+        h("div", { className: "cx-h2" }, "Business apps"),
         h("div", { className: "cx-bar" },
           h("input", { className: "cx-in cx-search", type: "search", placeholder: "Search apps", "aria-label": "Search apps", value: q,
             onChange: function (e) { setQ(e.target.value); } }),

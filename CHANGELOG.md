@@ -2,6 +2,18 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.92.0] — 2026-12-06
+
+Vault: one safe place for the logins your agents need on other machines
+- Agents' instructions told them to "read credentials from the vault", but no vault existed, so they asked for passwords they had nowhere to receive. The Connections page now has a Vault section where the owner saves a login: name, address, user name, password or SSH key, and a note. It is stored encrypted and is never sent back to the page or shown to an agent.
+- Agents use a login without seeing it: `vault_run` has Agent OS sign in over SSH, run one command and return the output, with any saved password removed from it.
+- "Ask me each time" is on by default: the exact command (and anything it is fed) appears in Needs You and in the vault, and nothing runs until the owner approves it. Declined requests tell the agent not to look for another way.
+- `vault_new_login` makes a 25-character password for an account an agent is about to create and stores it unseen; `{{vault:Name}}` in a command or its input is replaced by that password on the server. The owner can show and copy any saved password.
+- "Agents may read the password" is off by default, for logins that must be typed somewhere Agent OS cannot reach. Reading still asks the owner unless they turned that off, works once, and expires after 15 minutes.
+- The first time a login is used the machine's identity is remembered; if it later changes, nothing is run until the owner presses Forget machine identity.
+- Every use, by whom and whether it worked, is listed under the vault.
+- Not a wall between agents: tools cannot prove which agent is calling, so the protection is per login (approval, and whether it can be read), not per agent.
+
 ## [0.91.0] — 2026-12-04
 
 Conversation mode, your chats kept apart from the team's, and the voice service build fixed
