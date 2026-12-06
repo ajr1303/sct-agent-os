@@ -1,6 +1,5 @@
-fastapi==0.163.2
+starlette==1.10.0
 uvicorn==0.54.0
-pydantic==2.14.3
 faster-whisper==1.2.1
 # faster-whisper 1.2.1 calls an option that newer releases of the audio decoder removed.
 av==16.1.0

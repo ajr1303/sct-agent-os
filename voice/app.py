@@ -10,9 +10,10 @@ import tempfile
 import threading
 import wave
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import Response
-from pydantic import BaseModel
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
 
 WHISPER_DIR = os.environ.get("WHISPER_DIR") or "/models/whisper"
 PIPER_DIR = os.environ.get("PIPER_DIR") or "/models/piper"
@@ -69,41 +70,43 @@ def speak(text: str, voice: str = "") -> bytes:
     return buf.getvalue()
 
 
-app = FastAPI()
+# Plain Starlette: nothing here needs more, and the fewer moving parts in this image the better.
+def _fail(status, detail):
+    return JSONResponse({"detail": detail}, status_code=status)
 
 
-@app.get("/health")
-def health():
-    return {"ok": True, "stt": os.path.isdir(WHISPER_DIR) and bool(os.listdir(WHISPER_DIR)), "voices": voices()}
+async def health(request):
+    return JSONResponse({"ok": True, "stt": os.path.isdir(WHISPER_DIR) and bool(os.listdir(WHISPER_DIR)), "voices": voices()})
 
 
-@app.post("/transcribe")
-async def transcribe_route(request: Request, lang: str = ""):
+async def transcribe_route(request):
     buf = bytearray()
     async for chunk in request.stream():
         buf.extend(chunk)
         if len(buf) > MAX_AUDIO:
-            raise HTTPException(status_code=413, detail="That recording is too long.")
+            return _fail(413, "That recording is too long.")
     if len(buf) < 200:
-        raise HTTPException(status_code=400, detail="The recording was empty.")
-    from starlette.concurrency import run_in_threadpool
+        return _fail(400, "The recording was empty.")
     try:
-        return await run_in_threadpool(transcribe, bytes(buf), lang[:8])
+        return JSONResponse(await run_in_threadpool(transcribe, bytes(buf), (request.query_params.get("lang") or "")[:8]))
     except Exception as e:
-        raise HTTPException(status_code=422, detail=("The recording could not be read (%s)." % type(e).__name__))
+        return _fail(422, "The recording could not be read (%s)." % type(e).__name__)
 
 
-class SpeakIn(BaseModel):
-    text: str
-    voice: str = ""
-
-
-@app.post("/speak")
-def speak_route(b: SpeakIn):
-    text = " ".join((b.text or "").split())[:MAX_TEXT]
+async def speak_route(request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    text = " ".join(str(body.get("text") or "").split())[:MAX_TEXT]
     if not text:
-        raise HTTPException(status_code=400, detail="Nothing to say.")
+        return _fail(400, "Nothing to say.")
     try:
-        return Response(content=speak(text, b.voice), media_type="audio/wav")
+        return Response(content=await run_in_threadpool(speak, text, str(body.get("voice") or "")), media_type="audio/wav")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=("The voice could not speak (%s)." % type(e).__name__))
+        return _fail(500, "The voice could not speak (%s)." % type(e).__name__)
+
+
+app = Starlette(routes=[Route("/health", health), Route("/transcribe", transcribe_route, methods=["POST"]),
+                        Route("/speak", speak_route, methods=["POST"])])
