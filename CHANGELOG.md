@@ -2,6 +2,12 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.93.2] — 2026-12-06
+
+Voice service: answers requests now
+- The voice container built and started on a production server, but every request to it failed inside the web framework it used (its built-in telemetry clashed with a library version in that image), so Chat still showed no microphone. The service now uses a plainer web layer with no telemetry.
+- The build's self-test now starts the service the way it really runs and goes through it over HTTP (health, speak, transcribe), so a fault in the web layer stops the build with the reason, the same as a fault in the speech engines.
+
 ## [0.93.1] — 2026-12-06
 
 Voice service: last build step fixed
