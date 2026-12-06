@@ -122,6 +122,11 @@ password, and save. The password is encrypted and your agents never see it: when
 something on that machine, the exact command appears in **Needs You** for you to approve, and Agent
 OS signs in and runs it. Never type a password into Chat, a task or a comment.
 
+Each agent has its own vault, and there is a shared one for everybody: choose **Whose vault** when
+you add an item. An item can be a server or device login, a file share login (a NAS or Windows
+share, which the agent can list and read but not change), or a private note. An agent's profile on
+the **Agents** page has a link straight to its vault.
+
 Leave **Ask me each time** on for admin logins. Turn it off only for logins that can do no harm,
 such as a read-only account.
 

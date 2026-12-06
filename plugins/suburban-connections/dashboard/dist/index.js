@@ -39,6 +39,8 @@
       s = useState(null);  var form = s[0], setForm = s[1];           // null, or the login being added or changed
       s = useState(null);  var shown = s[0], setShown = s[1];         // {id, secret} while a password is on screen
       s = useState(0);     var sure = s[0], setSure = s[1];
+      // Whose vault is on screen: "" = everyone's items, "*" = shared items, or one agent's name.
+      s = useState(function () { try { return new URLSearchParams(window.location.search).get("vault") || ""; } catch (e) { return ""; } }); var who = s[0], setWho = s[1];
       function load() { api("/vault").then(setD).catch(function (e) { setErr(String(e.message || e)); }); }
       useEffect(function () { load(); var t = setInterval(load, 20000); return function () { clearInterval(t); }; }, []);
       function act(tag, path, opts, good) {
@@ -46,9 +48,11 @@
         return api(path, opts).then(function (x) { setBusy(""); if (x && x.logins) setD(x); setMsg((x && (x.said || x.note)) || good || ""); return x; })
           .catch(function (e) { setBusy(""); setErr(String(e.message || e)); });
       }
-      function blank() { return { id: null, name: "", host: "", port: 22, username: "", secret: "", note: "", ask: true, readable: false }; }
+      function blank() { return { id: null, kind: "ssh", agent: who && who !== "*" ? who : "", name: "", host: "", port: "", username: "", secret: "", note: "", ask: true, readable: false }; }
+      function setK(key, v) { setForm(function (f) { var n = Object.assign({}, f); n[key] = v; if (key === "kind" && v === "note") { n.ask = false; } return n; }); }
+      var KINDS = { ssh: "Server or device", share: "File share (NAS or Windows share)", note: "Note" };
       function save() {
-        act("save", "/vault", { method: "POST", body: JSON.stringify(Object.assign({}, form, { port: parseInt(form.port, 10) || 22 })) }, "Saved in the vault.")
+        act("save", "/vault", { method: "POST", body: JSON.stringify(Object.assign({}, form, { port: parseInt(form.port, 10) || 0 })) }, "Saved in " + (form.agent ? form.agent + "'s vault." : "the shared vault."))
           .then(function (x) { if (x && x.logins) setForm(null); });
       }
       function reveal(l) {
@@ -71,60 +75,81 @@
           h("span", null, h("b", null, label), h("span", { className: "cx-hint" }, " " + hint)));
       }
       if (!d) return h("div", { className: "cx-card" }, h("div", { className: "cx-name" }, "Vault"), h("div", { className: "cx-dim" }, err || "Loading…"));
+      var owners = (d.agents || []).slice();
+      d.logins.forEach(function (l) { if (l.agent && owners.indexOf(l.agent) === -1) owners.push(l.agent); });
+      var list = d.logins.filter(function (l) { return !who || (who === "*" ? !l.agent : l.agent === who); });
+      function count(a) { return d.logins.filter(function (l) { return a === "*" ? !l.agent : l.agent === a; }).length; }
       return h("div", { className: "cx-vault" },
-        h("div", { className: "cx-h2" }, "Vault: logins for your servers and devices"),
-        h("div", { className: "cx-sub" }, "Save a login here once and your agents can use it without ever seeing the password. " +
-          "It is stored encrypted on this server. Never type a password into Chat, a task or a comment; put it here."),
+        h("div", { className: "cx-h2" }, "Vault: logins and notes for your agents"),
+        h("div", { className: "cx-sub" }, "Each agent has its own vault, and there is a shared one for everybody. Save a login here once and the agent can use it " +
+          "without ever seeing the password. Everything is stored encrypted on this server. Never type a password into Chat, a task or a comment; put it here."),
+        h("div", { className: "cx-chips", role: "group", "aria-label": "Whose vault to show" },
+          [["", "Everything (" + d.logins.length + ")"], ["*", "Shared (" + count("*") + ")"]].concat(owners.map(function (a) { return [a, a + " (" + count(a) + ")"]; })).map(function (o) {
+            return h("button", { key: o[0] || "all", type: "button", className: "cx-chip" + (who === o[0] ? " cx-chip-on" : ""), "aria-pressed": who === o[0], onClick: function () { setWho(o[0]); } }, o[1]);
+          })),
         msg ? h("div", { className: "cx-msg cx-good", role: "status" }, msg) : null,
         err ? h("div", { className: "cx-msg cx-bad", role: "alert" }, err) : null,
         d.waiting.length ? h("div", { className: "cx-grid" }, d.waiting.map(function (q) {
           return h("div", { key: q.id, className: "cx-card cx-ask" },
-            h("div", { className: "cx-name" }, q.agent + (q.kind === "run" ? " wants to run a command as " : " wants to see the password for ") + q.login),
+            h("div", { className: "cx-name" }, q.agent + (q.kind === "run" ? " wants to run a command as " : q.kind === "files" ? " wants to open files with " : " wants to read ") + q.login),
             h("div", { className: "cx-about" }, q.why + (q.task ? "  (task " + q.task + ")" : "")),
-            q.kind === "run" ? h("pre", { className: "cx-cmd" }, q.command) : null,
+            q.kind !== "read" ? h("pre", { className: "cx-cmd" }, q.command) : null,
             q.input ? h("div", { className: "cx-dim" }, "Input it sends to that command (a name in {{vault:…}} is replaced by that login's password on the server):") : null,
             q.input ? h("pre", { className: "cx-cmd" }, q.input) : null,
             h("div", { className: "cx-acts cx-left" },
-              h("button", { type: "button", className: "cx-btn cx-primary", disabled: busy === "ok" + q.id, onClick: function () { act("ok" + q.id, "/vault/requests/" + q.id + "/approve", { method: "POST" }); } }, q.kind === "run" ? "Approve and run" : "Allow once"),
+              h("button", { type: "button", className: "cx-btn cx-primary", disabled: busy === "ok" + q.id, onClick: function () { act("ok" + q.id, "/vault/requests/" + q.id + "/approve", { method: "POST" }); } }, q.kind === "run" ? "Approve and run" : q.kind === "files" ? "Approve" : "Allow once"),
               h("button", { type: "button", className: "cx-btn", disabled: busy === "no" + q.id, onClick: function () { act("no" + q.id, "/vault/requests/" + q.id + "/decline", { method: "POST" }); } }, "Decline")));
         })) : null,
-        h("div", { className: "cx-grid" }, d.logins.map(function (l) {
-          var see = shown && shown.id === l.id;
+        h("div", { className: "cx-grid" }, list.map(function (l) {
+          var see = shown && shown.id === l.id, note = l.kind === "note";
           return h("div", { key: l.id, className: "cx-card" },
             h("div", { className: "cx-top" },
               h("div", { className: "cx-logo", "aria-hidden": "true" }, initials(l.name)),
               h("div", { className: "cx-meta" }, h("div", { className: "cx-name" }, l.name),
-                h("div", { className: "cx-cat" }, l.username + " at " + l.host + (l.port !== 22 ? " port " + l.port : ""))),
+                h("div", { className: "cx-cat" }, (l.agent ? l.agent + "'s vault" : "Shared") + " · " + (note ? "Note" : (l.kind === "share" ? "File share · " : "") + l.username + " at " + l.host +
+                  (l.port !== (l.kind === "share" ? 445 : 22) ? " port " + l.port : "")))),
               h("span", { className: "cx-badge" }, l.ask ? "Asks you each time" : "Used without asking")),
             l.note ? h("div", { className: "cx-about" }, l.note) : null,
             h("div", { className: "cx-dim" }, (l.made_by && l.made_by !== "owner" ? "Password made by " + l.made_by + ". " : "") +
-              (l.readable ? "Agents may read the password. " : "Agents cannot read the password. ") + "Last used " + when(l.last_used_at) + "."),
+              (note ? "" : l.readable ? "The agent may read the password. " : "The agent cannot read the password. ") + "Last used " + when(l.last_used_at) + "."),
             see ? h("div", { className: "cx-secret" }, h("code", null, shown.secret),
               h("button", { type: "button", className: "cx-btn", onClick: function () { copy(shown.secret); } }, "Copy")) : null,
             h("div", { className: "cx-acts cx-left" },
-              h("button", { type: "button", className: "cx-btn", disabled: busy === "t" + l.id, onClick: function () { act("t" + l.id, "/vault/" + l.id + "/test", { method: "POST" }); } }, busy === "t" + l.id ? "Testing…" : "Test"),
-              h("button", { type: "button", className: "cx-btn", onClick: function () { reveal(l); } }, see ? "Hide password" : "Show password"),
-              h("button", { type: "button", className: "cx-btn", onClick: function () { setShown(null); setForm({ id: l.id, name: l.name, host: l.host, port: l.port, username: l.username, secret: "", note: l.note, ask: l.ask, readable: l.readable }); } }, "Change"),
+              note ? null : h("button", { type: "button", className: "cx-btn", disabled: busy === "t" + l.id, onClick: function () { act("t" + l.id, "/vault/" + l.id + "/test", { method: "POST" }); } }, busy === "t" + l.id ? "Testing…" : "Test"),
+              h("button", { type: "button", className: "cx-btn", onClick: function () { reveal(l); } }, see ? "Hide" : note ? "Show note" : "Show password"),
+              h("button", { type: "button", className: "cx-btn", onClick: function () { setShown(null); setForm({ id: l.id, kind: l.kind, agent: l.agent, name: l.name, host: l.host, port: l.port, username: l.username, secret: "", note: l.note, ask: l.ask, readable: l.readable }); } }, "Change"),
               l.known_machine ? h("button", { type: "button", className: "cx-btn", title: "Use this after the machine was rebuilt or replaced", onClick: function () { act("f" + l.id, "/vault/" + l.id + "/forget-machine", { method: "POST" }, "Forgotten. The next use remembers the machine again."); } }, "Forget machine identity") : null,
               h("button", { type: "button", className: "cx-btn", disabled: busy === "x" + l.id, onClick: function () {
                 if (sure !== l.id) { setSure(l.id); setTimeout(function () { setSure(0); }, 6000); return; }
                 setSure(0); act("x" + l.id, "/vault/" + l.id, { method: "DELETE" }, "Removed from the vault. Nothing changed on the machine itself."); } }, sure === l.id ? "Press again to remove" : "Remove")));
         })),
+        list.length || !d.logins.length ? null : h("div", { className: "cx-dim" }, "Nothing saved here yet."),
         form ? h("div", { className: "cx-card cx-form" },
-          h("div", { className: "cx-name" }, form.id ? "Change this login" : "Add a login"),
-          field("Name", "name", "text", "Your own label, for example: Backup server, admin."),
-          field("Address", "host", "text", "The machine's name or IP address."),
-          field("User name", "username", "text"),
-          field(form.id ? "New password (leave empty to keep the saved one)" : "Password", "secret", "password", "Or paste an SSH private key. It is encrypted when you press Save and is not shown to agents."),
-          field("Port", "port", "number", "Leave at 22 unless you know it is different."),
-          field("What it is for", "note", "text", "Agents see this note, so say what the account may do."),
-          tick("Ask me each time", "ask", "You approve the exact command before it runs. Leave on for admin logins."),
-          tick("Agents may read the password", "readable", "Only for logins that must be typed somewhere Agent OS cannot reach, such as a web page. A password an agent has read can end up in its notes."),
+          h("div", { className: "cx-name" }, form.id ? "Change this item" : "Add to the vault"),
+          h("label", { className: "cx-field" }, h("span", null, "Whose vault"),
+            h("select", { className: "cx-in", value: form.agent, onChange: function (e) { setK("agent", e.target.value); } },
+              [h("option", { key: "", value: "" }, "Shared: every agent")].concat(owners.map(function (a) { return h("option", { key: a, value: a }, a + " only"); }))),
+            h("span", { className: "cx-hint" }, "An agent sees its own vault and the shared one, not another agent's.")),
+          h("label", { className: "cx-field" }, h("span", null, "What it is"),
+            h("select", { className: "cx-in", value: form.kind, onChange: function (e) { setK("kind", e.target.value); } },
+              Object.keys(KINDS).map(function (k) { return h("option", { key: k, value: k }, KINDS[k]); })),
+            h("span", { className: "cx-hint" }, form.kind === "ssh" ? "The agent can have commands run on it over SSH." : form.kind === "share" ? "The agent can list and read files on it, and test that writing is refused. Nothing is changed." : "Private text for the agent: instructions, account numbers, anything it should know and keep to itself.")),
+          field("Name", "name", "text", "Your own label, for example: Backup NAS, Argus."),
+          form.kind === "note" ? h("label", { className: "cx-field" }, h("span", null, form.id ? "New text (leave empty to keep the saved note)" : "The note"),
+            h("textarea", { className: "cx-in", rows: 5, value: form.secret, onChange: function (e) { setK("secret", e.target.value); } }),
+            h("span", { className: "cx-hint" }, "Encrypted when you press Save.")) : null,
+          form.kind === "note" ? null : field("Address", "host", "text", "The machine's name or IP address."),
+          form.kind === "note" ? null : field("User name", "username", "text"),
+          form.kind === "note" ? null : field(form.id ? "New password (leave empty to keep the saved one)" : "Password", "secret", "password", form.kind === "ssh" ? "Or paste an SSH private key. Encrypted when you press Save; not shown to agents." : "Encrypted when you press Save; not shown to agents."),
+          form.kind === "note" ? null : field("Port", "port", "number", "Leave empty unless you know it is different."),
+          field(form.kind === "note" ? "What it is about" : "What it is for", "note", "text", "The agent sees this line, so say what the " + (form.kind === "note" ? "note covers." : "account may do.")),
+          tick("Ask me each time", "ask", form.kind === "note" ? "You approve each time the agent reads it." : "You approve each use before it happens. Leave on for admin logins; turn off for a read-only account."),
+          form.kind === "note" ? null : tick("The agent may read the password", "readable", "Only for logins that must be typed somewhere Agent OS cannot reach, such as a web page. A password an agent has read can end up in its notes."),
           h("div", { className: "cx-acts cx-left" },
             h("button", { type: "button", className: "cx-btn cx-primary", disabled: busy === "save", onClick: save }, busy === "save" ? "Saving…" : "Save"),
             h("button", { type: "button", className: "cx-btn", onClick: function () { setForm(null); } }, "Cancel")))
         : h("div", { className: "cx-acts cx-left" },
-            h("button", { type: "button", className: "cx-btn" + (d.logins.length ? "" : " cx-primary"), onClick: function () { setErr(""); setMsg(""); setForm(blank()); } }, "Add a login")),
+            h("button", { type: "button", className: "cx-btn" + (d.logins.length ? "" : " cx-primary"), onClick: function () { setErr(""); setMsg(""); setForm(blank()); } }, who && who !== "*" ? "Add to " + who + "'s vault" : "Add a login or note")),
         d.activity.length ? h("div", { className: "cx-log" }, d.activity.slice(0, 12).map(function (x, i) {
           return h("div", { key: i, className: "cx-row" + (x.ok ? "" : " cx-row-bad") },
             h("span", { className: "cx-when" }, when(x.at)),

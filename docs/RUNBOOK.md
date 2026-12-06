@@ -1566,6 +1566,12 @@ names another owner-made login in `{{vault:…}}` needs approval even if its own
 vault is part of the nightly backup because it lives in `connectors.db`; restoring it needs the same
 `CONNECTORS_KEY`. The machine must be reachable from this server on its SSH port.
 
+Vault, per agent (0.93). `vault_logins` gains `kind` (`ssh`, `share`, `note`) and `agent` (the
+owning agent's name; empty = shared). Tools compare `agent` with the caller's name resolved from
+its `agent_id`; the Chat assistant (no id) sees shared items only. `vault_files` uses smbprotocol
+(SMB 2 and 3 only; a share that only speaks SMB 1 cannot be reached) on the login's port, default
+445. The Connections page accepts `?vault=<agent name>` to open on one agent's vault.
+
 Chat lists (0.91). `GET /chat/sessions` reads the assistant's `state.db` read-only and returns
 `mine` and `team` (team = source `api_server` or `cron`, or an id starting `paperclip:`), newest 80
 of each with totals. Chat falls back to the assistant's own list, split in the page, if it fails.

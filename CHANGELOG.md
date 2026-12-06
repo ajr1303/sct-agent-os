@@ -2,6 +2,16 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.93.0] — 2026-12-06
+
+Every agent has its own vault; file shares and notes
+- Each item in the vault now belongs to one agent or is shared with all of them. An agent sees its own vault and the shared one; another agent's items are refused with a plain message. The Vault section has a row of buttons to show one agent's vault, the shared one or everything, and each agent's profile on the Agents page links to its vault.
+- New kind, File share (a NAS or Windows share): the agent uses `vault_files` to list a folder, get a file's size and date, read a text file, or test whether writing is refused. Agent OS signs in; the agent never sees the password, and nothing on the share is changed (the write test makes one small file and removes it).
+- New kind, Note: private text for an agent (how something is set up, account numbers, reminders), stored encrypted and read with `vault_read`.
+- A password an agent has the vault make (`vault_new_login`) goes into that agent's own vault and can be for a file share.
+- "Ask me each time" works for file shares and notes the same way as for commands.
+- As before, this is not a wall that can be proven: an agent names itself when it calls a tool. Keep "Ask me each time" on for anything that matters.
+
 ## [0.92.0] — 2026-12-06
 
 Vault: one safe place for the logins your agents need on other machines
