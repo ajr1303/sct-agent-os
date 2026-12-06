@@ -12,7 +12,8 @@ RUN python -c "from faster_whisper import download_model; download_model('${WHIS
 RUN mkdir -p /models/piper && python -m piper_tts.download_voices --data-dir /models/piper ${PIPER_VOICES}
 COPY app.py selftest.py ./
 RUN python selftest.py
-RUN /usr/sbin/useradd --create-home --uid 10002 voice
-USER voice
+# Not "voice": Debian already has a group with that name, and useradd refuses to reuse it.
+RUN /usr/sbin/useradd --create-home --uid 10002 speech
+USER speech
 EXPOSE 8011
 CMD ["python", "-m", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8011"]
