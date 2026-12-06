@@ -2,6 +2,11 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.93.1] — 2026-12-06
+
+Voice service: last build step fixed
+- The voice image passed its speech self-test on a production server and then failed on its final step: it tried to create a user named "voice", a name Debian already uses for a group. The user is now named "speech". With the image built, the microphone and Conversation buttons appear in Chat.
+
 ## [0.93.0] — 2026-12-06
 
 Every agent has its own vault; file shares and notes
