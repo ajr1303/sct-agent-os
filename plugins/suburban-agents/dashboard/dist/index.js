@@ -404,6 +404,9 @@
               placeholder: "How this agent should work: its job, its limits, how it hands work over.", onChange: set("instructions") }),
             ins.other_files ? "This agent has " + ins.other_files + " more instruction file" + (ins.other_files === 1 ? "" : "s") + " in Paperclip. Only the main one is edited here." : null),
           taskTools(ro),
+          f.name ? h("div", { className: "sg-note" },
+            h("div", null, h("b", null, "Vault: "), "passwords and private notes for " + f.name + " are kept in its own vault, encrypted. The agent uses a login without seeing the password."),
+            h("div", null, h("a", { href: "/connections?vault=" + encodeURIComponent(f.name), className: "sg-link" }, "Open " + f.name + "'s vault"))) : null,
           det.problem ? h("div", { className: "sg-note" },
             h("div", null, h("b", null, "Why it stopped: "), det.problem.why + "."),
             h("div", null, det.problem.state === "needs_owner" ? (det.problem.fix || "") + " Then answer the card under Tasks > Needs you."

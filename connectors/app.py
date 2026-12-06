@@ -254,6 +254,11 @@ def get_db():
             hostkey TEXT, created_at TEXT NOT NULL, last_used_at TEXT
         )
     """)
+    for col in ("kind TEXT NOT NULL DEFAULT 'ssh'", "agent TEXT NOT NULL DEFAULT ''"):
+        try:
+            con.execute("ALTER TABLE vault_logins ADD COLUMN " + col)
+        except sqlite3.OperationalError:
+            pass
     con.execute("""
         CREATE TABLE IF NOT EXISTS vault_requests (
             id INTEGER PRIMARY KEY AUTOINCREMENT, login_id INTEGER NOT NULL, kind TEXT NOT NULL, agent TEXT, command TEXT, stdin TEXT,
@@ -5922,13 +5927,14 @@ def _decisions(fresh=False):
         vnames = {v["id"]: v for v in _vault_rows()}
         for q in _vault_reqs("status='pending'"):
             v = vnames.get(q["login_id"]) or {"name": "a removed login", "host": "?", "username": "?"}
-            run = q["kind"] == "run"
+            run, files = q["kind"] == "run", q["kind"] == "files"
             cards.append({"id": "vault:%d" % q["id"], "kind": "approval", "tag": "Vault · " + v["name"], "issue_id": None, "key": q["issue_key"] or "",
-                          "title": _clip(("Run a command on %s as %s" % (v["host"], v["username"])) if run else ("Read the password for %s" % v["name"]), 160),
+                          "title": _clip(("Run a command on %s as %s" % (v["host"], v["username"])) if run else
+                                         ("Open files on %s as %s: %s" % (v["host"], v["username"], q["command"])) if files else ("Read %s from the vault" % v["name"]), 160),
                           "agent": q["agent"], "at": q["created_at"],
                           "summary": _clip(q["why"] + ((" The command: " + q["command"]) if run else "") + ((" Input sent to it: " + _clip(q["stdin"], 300)) if q["stdin"] else ""), 900),
-                          "question": "Run exactly this?" if run else "Let the agent see this password once?",
-                          "recommendation": "Agent OS signs in itself and runs only this; the agent never sees the password." if run
+                          "question": "Run exactly this?" if run else "Allow exactly this?" if files else "Let the agent see this once?",
+                          "recommendation": "Agent OS signs in itself and does only this; the agent never sees the password." if (run or files)
                                             else "Prefer a command through the vault where one will do; a password an agent has read can end up in its notes.",
                           "buttons": [_BTN_APPROVE, _BTN_DECLINE], "ref": ("vault", str(q["id"]), "")})
     except Exception:
@@ -13652,7 +13658,8 @@ def t_generate_image(a):
 VAULT_MAX = 100
 VAULT_OUT_MAX = 20000
 _VAULT_REF = re.compile(r"\{\{\s*vault\s*:\s*([^{}]{1,80}?)\s*\}\}")
-_VAULT_COLS = ("id", "name", "host", "port", "username", "secret", "note", "ask", "readable", "made_by", "hostkey", "created_at", "last_used_at")
+_VAULT_COLS = ("id", "name", "host", "port", "username", "secret", "note", "ask", "readable", "made_by", "hostkey", "created_at", "last_used_at", "kind", "agent")
+_VAULT_KINDS = {"ssh": "server or device", "share": "file share", "note": "note"}
 
 
 def _vault_rows(where="1=1", args=()):
@@ -13661,13 +13668,28 @@ def _vault_rows(where="1=1", args=()):
     return [dict(zip(_VAULT_COLS, r)) for r in rows]
 
 
-def _vault_find(name):
+def _vault_who(a):
+    """The calling agent's name, or "" for the assistant in Chat (which has no agent id)."""
+    return _app_caller(a) if str((a or {}).get("agent_id") or "") else ""
+
+
+def _vault_mine(row, a):
+    """Each agent has its own vault; an item with no agent belongs to everyone. The caller's
+    name comes from the id it gives, so this keeps agents out of each other's way, but it is not
+    proof of who is calling; approval is what protects a sensitive login."""
+    return not row["agent"] or row["agent"].strip().lower() == _vault_who(a).strip().lower()
+
+
+def _vault_find(name, a=None):
     name = re.sub(r"\s+", " ", str(name or "")).strip()
     rows = _vault_rows("lower(name)=lower(?)", (name,))
     if not rows and re.match(r"^\d{1,9}$", name):
         rows = _vault_rows("id=?", (int(name),))
+    if rows and a is not None and not _vault_mine(rows[0], a):
+        raise ToolError("%r is in %s's vault, not yours. If you need it, ask the owner to share it or to add one to your vault "
+                        "(Connections page, Vault)." % (rows[0]["name"], rows[0]["agent"]))
     if not rows:
-        have = [r["name"] for r in _vault_rows()]
+        have = [r["name"] for r in _vault_rows() if a is None or _vault_mine(r, a)]
         raise ToolError("There is no login called %r in the vault.%s If it is missing, ask the owner to add it on the Connections page, "
                         "under Vault. Never ask for a password in chat or in a comment."
                         % (name, (" The vault has: " + ", ".join(have[:20]) + ".") if have else " The vault is empty."))
@@ -13796,7 +13818,7 @@ def _vault_req_set(rid, **kw):
 def _vault_do(rid):
     """Carry out one approved request to run a command. Runs in its own thread."""
     with closing(get_db()) as con:
-        n = con.execute("UPDATE vault_requests SET status='running' WHERE id=? AND status='approved' AND kind='run'", (rid,)).rowcount
+        n = con.execute("UPDATE vault_requests SET status='running' WHERE id=? AND status='approved' AND kind IN ('run','files')", (rid,)).rowcount
         con.commit()
     if not n:
         return
@@ -13807,19 +13829,23 @@ def _vault_do(rid):
         return
     row = rows[0]
     try:
-        cmd, _u1 = _vault_fill(r["command"])
-        sin, _u2 = _vault_fill(r["stdin"] or "")
-        ok, out = _vault_ssh(row, cmd, sin)
+        if r["kind"] == "files":
+            act, _sp, fpath = r["command"].partition(" ")
+            ok, out = _vault_smb(row, act, fpath)
+        else:
+            cmd, _u1 = _vault_fill(r["command"])
+            sin, _u2 = _vault_fill(r["stdin"] or "")
+            ok, out = _vault_ssh(row, cmd, sin)
     except ToolError as e:
         ok, out = False, str(e)
     except Exception as e:
         ok, out = False, "It could not be run (%s)." % type(e).__name__
     out = _vault_scrub(out)
     _vault_req_set(rid, status="done" if ok else "failed", output=out)
-    _vault_log(row, r["agent"], "ran: " + r["command"], ok, "" if ok else out.splitlines()[0] if out else "failed")
+    _vault_log(row, r["agent"], ("files: " if r["kind"] == "files" else "ran: ") + r["command"], ok, "" if ok else out.splitlines()[0] if out else "failed")
     if r.get("issue_id"):
-        _action_note(r, "**Vault:** the command on **%s** %s. Call `vault_result` with request %d for the output." % (
-            row["name"], "ran" if ok else "did not succeed", rid))
+        _action_note(r, "**Vault:** the request on **%s** %s. Call `vault_result` with request %d for the result." % (
+            row["name"], "was carried out" if ok else "did not succeed", rid))
 
 
 def _vault_issue(a):
@@ -13854,19 +13880,27 @@ def _vault_ask(row, kind, a, command="", stdin=""):
 
 
 def t_vault_list(a):
-    rows = _vault_rows()
+    rows = [r for r in _vault_rows() if _vault_mine(r, a)]
     if not rows:
         return ("The vault is empty. The owner adds logins on the Connections page, under Vault. Tell them exactly that, and which "
                 "machine and account you need. Never ask for a password in chat or in a comment.")
-    return "\n".join("%s: %s@%s%s. %s%s%s" % (
-        r["name"], r["username"], r["host"], (":%s" % r["port"]) if int(r["port"] or 22) != 22 else "",
-        "The owner approves each use." if r["ask"] else "Can be used without asking.",
-        " The password can be read with vault_read." if r["readable"] else " The password cannot be read; use vault_run.",
-        (" Note: " + _clip(r["note"], 120)) if r["note"] else "") for r in rows)
+    def line(r):
+        tail = (" About: " + _clip(r["note"], 120)) if r["note"] else ""
+        whose = "yours" if r["agent"] else "shared"
+        ask = "The owner approves each use." if r["ask"] else "Can be used without asking."
+        if r["kind"] == "note":
+            return "%s (note, %s). Read it with vault_read. %s%s" % (r["name"], whose, ask, tail)
+        how = ("Use vault_files to list and read files." if r["kind"] == "share" else "Use vault_run to run commands.")
+        return "%s (%s, %s): %s at %s. %s %s%s%s" % (r["name"], _VAULT_KINDS[r["kind"]], whose, r["username"], r["host"], how, ask,
+                                                    " The password can also be read with vault_read." if r["readable"] else " The password cannot be read.", tail)
+    return "\n".join(line(r) for r in rows)
 
 
 def t_vault_run(a):
-    row = _vault_find(a.get("login"))
+    row = _vault_find(a.get("login"), a)
+    if row["kind"] != "ssh":
+        raise ToolError("%r is a %s, not a server login. %s" % (row["name"], _VAULT_KINDS.get(row["kind"], row["kind"]),
+                        "Use vault_files to list or read files with it." if row["kind"] == "share" else "Use vault_read to read it."))
     command = str(a.get("command") or "").strip()
     stdin = str(a.get("stdin") or "")
     if not command or len(command) > 4000 or len(stdin) > 20000:
@@ -13875,7 +13909,7 @@ def t_vault_run(a):
         raise ToolError("The command contains characters that cannot be sent.")
     refs = []
     for name in _VAULT_REF.findall(command + "\n" + stdin):
-        refs.append(_vault_find(name))                      # every login named must exist
+        refs.append(_vault_find(name, a))                   # every login named must exist and be the caller's to use
     # A command that puts another login's password somewhere is a use of that login too.
     need_ok = bool(row["ask"]) or any(r["ask"] or not r["readable"] for r in refs if r["id"] != row["id"] and r["made_by"] in ("", None, "owner"))
     if need_ok:
@@ -13894,7 +13928,7 @@ def t_vault_run(a):
 
 
 def t_vault_read(a):
-    row = _vault_find(a.get("login"))
+    row = _vault_find(a.get("login"), a)
     if not row["readable"]:
         raise ToolError("The password for %s cannot be read out; the owner has not allowed that. Use vault_run to run a command as that "
                         "login, or {{vault:%s}} inside a vault_run command to pass it to a program. If you truly need to see it, ask "
@@ -13904,9 +13938,131 @@ def t_vault_read(a):
         return ("Waiting for the owner to allow this on their Needs You list (request %d). Call vault_result with request %d." % (rid, rid))
     if len(str(a.get("why") or "").strip()) < 8:
         raise ToolError("Say why in one line (why): it is kept in the vault's record of use.")
-    _vault_log(row, _app_caller(a), "read the password", True)
+    _vault_log(row, _app_caller(a), "read it", True)
+    return _vault_given(row)
+
+
+def _vault_given(row):
+    if row["kind"] == "note":
+        return ("Note %r from the vault follows. Use it for the task in hand; do not copy it into an answer, a comment, a file or "
+                "a task.\n%s" % (row["name"], _vault_secret(row)))
     return ("Login %s: user %s at %s. Password follows on the next line. Use it only for the task in hand; never repeat it in an "
             "answer, a comment, a file or a task.\n%s" % (row["name"], row["username"], row["host"], _vault_secret(row)))
+
+
+def _vault_smb(row, action, path):
+    """One read-only look at a file share (or a test of whether writing is refused) as this login."""
+    import smbclient
+    from smbprotocol import exceptions as smbx
+    parts = [x for x in re.split(r"[\\/]+", str(path or "").strip()) if x]
+    if not parts or any(x in (".", "..") for x in parts):
+        return False, "Give the share and folder, for example Backups/Server-1."
+    unc = "\\\\%s\\%s" % (row["host"], "\\".join(parts))
+    cache = {}
+    kw = {"username": row["username"], "password": _vault_secret(row), "port": int(row["port"] or 445), "connection_cache": cache, "connection_timeout": 15}
+    try:
+        if action == "list":
+            rows = []
+            names = []
+            for e in smbclient.scandir(unc, **kw):
+                names.append((e.name, e.is_dir()))
+                if len(names) >= 500:
+                    break
+            for n, (name, is_dir) in enumerate(sorted(names, key=lambda x: x[0].lower())):
+                size = when = ""
+                if n < 200:                       # size and date for the first 200; each one is a separate question to the share
+                    try:
+                        st = smbclient.stat(unc + "\\" + name, **kw)
+                        when = datetime.datetime.fromtimestamp(st.st_mtime, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M")
+                        size = "" if is_dir else _vault_size(st.st_size)
+                    except Exception:
+                        pass
+                rows.append(("%s%s  %s  %s" % (name, "/" if is_dir else "", size, when)).rstrip())
+            if len(names) >= 500:
+                rows.append("[more not shown]")
+            return True, ("%d item%s in %s:\n" % (len(rows), "" if len(rows) == 1 else "s", "/".join(parts))) + "\n".join(rows)
+        if action == "info":
+            st = smbclient.stat(unc, **kw)
+            return True, "%s: %s, last changed %s UTC." % ("/".join(parts), _vault_size(st.st_size),
+                                                           datetime.datetime.fromtimestamp(st.st_mtime, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M"))
+        if action == "read":
+            with smbclient.open_file(unc, mode="rb", **kw) as f:
+                data = f.read(200001)
+            if b"\x00" in data[:4000]:
+                return True, "%s is not a text file (%s or more), so its contents are not shown." % ("/".join(parts), _vault_size(len(data)))
+            return True, data[:200000].decode("utf-8", "replace")[:VAULT_OUT_MAX] + ("\n[more not shown]" if len(data) > VAULT_OUT_MAX else "")
+        if action == "write_test":
+            probe = unc + "\\.agent-os-write-test-" + secrets.token_hex(4)
+            made = False
+            try:
+                with smbclient.open_file(probe, mode="wb", **kw) as f:
+                    f.write(b"test")
+                made = True
+            except Exception as e:
+                why = str(e).upper()
+                try:                        # some servers answer oddly after creating the file; what counts is whether it exists
+                    smbclient.stat(probe, **kw)
+                    made = True
+                except Exception:
+                    if not any(x in why for x in ("ACCESS_DENIED", "ACCESS DENIED", "WRITE_PROTECT", "0XC0000022", "0XC00000A2")) and not isinstance(e, smbx.AccessDenied):
+                        raise
+            if not made:
+                return True, "Writing is refused in %s: this login is read-only there. Nothing was created." % "/".join(parts)
+            try:
+                smbclient.remove(probe, **kw)
+                left = ""
+            except Exception:
+                left = " The test file %s could not be removed and is still there." % probe.rsplit("\\", 1)[-1]
+            return True, "Writing is ALLOWED in %s: a test file was created%s. This login is not read-only there.%s" % (
+                "/".join(parts), "" if left else " and removed", left)
+        return False, "action must be list, info, read or write_test."
+    except Exception as e:
+        why = str(e).upper()
+        if isinstance(e, smbx.LogonFailure) or "LOGON_FAILURE" in why or "0XC000006D" in why:
+            return False, "The file share refused this login: wrong user name or password."
+        if isinstance(e, smbx.AccessDenied) or "ACCESS_DENIED" in why or "0XC0000022" in why:
+            return False, "This login is not allowed to open %s." % "/".join(parts)
+        if any(x in why for x in ("NO_SUCH_FILE", "NAME_NOT_FOUND", "PATH_NOT_FOUND", "BAD_NETWORK_NAME", "NOT_A_DIRECTORY")):
+            return False, "%s was not found on %s. Check the share and folder names." % ("/".join(parts), row["host"])
+        if isinstance(e, (socket.timeout, TimeoutError, ConnectionError, OSError, ValueError)) and "NTSTATUS" not in why:
+            return False, "Could not reach the file share at %s port %s (%s)." % (row["host"], kw["port"], _clip(str(e) or type(e).__name__, 120))
+        return False, "The file share answered with an error (%s)." % _clip(str(e) or type(e).__name__, 160)
+    finally:
+        try:
+            smbclient.reset_connection_cache(fail_on_error=False, connection_cache=cache)
+        except Exception:
+            pass
+
+
+def _vault_size(n):
+    n = float(n or 0)
+    for unit in ("bytes", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return ("%d %s" % (n, unit)) if unit == "bytes" else ("%.1f %s" % (n, unit))
+        n /= 1024
+
+
+def t_vault_files(a):
+    row = _vault_find(a.get("login"), a)
+    if row["kind"] != "share":
+        raise ToolError("%r is not a file share login. Use vault_run for a server, or vault_read for a note." % row["name"])
+    action = str(a.get("action") or "list").strip().lower()
+    path = re.sub(r"[\x00-\x1f]", "", str(a.get("path") or "")).strip()[:400]
+    if action not in ("list", "info", "read", "write_test"):
+        raise ToolError("action must be list, info, read or write_test.")
+    if not path:
+        raise ToolError("Give the share and folder (path), for example Backups/Server-1.")
+    what = "%s %s" % (action, path)
+    if row["ask"]:
+        rid = _vault_ask(row, "files", a, what)
+        return ("Waiting for the owner to approve this on their Needs You list (request %d). Nothing was opened. Call vault_result "
+                "with request %d." % (rid, rid))
+    if len(str(a.get("why") or "").strip()) < 8:
+        raise ToolError("Say why in one line (why): it is kept in the vault's record of use.")
+    ok, out = _vault_smb(row, action, path)
+    out = _vault_scrub(out)
+    _vault_log(row, _app_caller(a), "files: " + what, ok, "" if ok else out.splitlines()[0])
+    return out
 
 
 def t_vault_result(a):
@@ -13926,9 +14082,10 @@ def t_vault_result(a):
         if r["status"] != "allowed" or not login or (_now() - (_ts(r["decided_at"]) or _now())).total_seconds() > 900:
             return "That permission to read the password has been used or has run out (it lasts 15 minutes). Ask again if it is still needed."
         _vault_req_set(rid, status="used")
-        _vault_log(login[0], r["agent"], "read the password", True)
-        return ("Login %s: user %s at %s. Password follows on the next line. Use it only for the task in hand; never repeat it in an "
-                "answer, a comment, a file or a task.\n%s" % (login[0]["name"], login[0]["username"], login[0]["host"], _vault_secret(login[0])))
+        _vault_log(login[0], r["agent"], "read it", True)
+        return _vault_given(login[0])
+    if r["kind"] == "files":
+        return r["output"] or ""
     return ("The command ran.\n" if r["status"] == "done" else "The command did not succeed.\n") + (r["output"] or "")
 
 
@@ -13949,9 +14106,10 @@ def t_vault_new_login(a):
         alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
         pw = "".join(secrets.choice(alphabet) for _ in range(22)) + secrets.choice("23456789") + secrets.choice("-_.") + secrets.choice("ABCDEFGH")
         who = _app_caller(a)
-        con.execute("INSERT INTO vault_logins(name, host, port, username, secret, note, ask, readable, made_by, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                    (name, host, int(_num(a.get("port"), 1) or 22), user, fernet.encrypt(pw.encode()).decode(),
-                     _clip(str(a.get("note") or ""), 300), 1, 0, who, _now().isoformat()))
+        kind = "share" if str(a.get("kind") or "").lower() in ("share", "smb", "file share") else "ssh"
+        con.execute("INSERT INTO vault_logins(name, host, port, username, secret, note, ask, readable, made_by, created_at, kind, agent) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (name, host, int(_num(a.get("port"), 1) or (445 if kind == "share" else 22)), user, fernet.encrypt(pw.encode()).decode(),
+                     _clip(str(a.get("note") or ""), 300), 1, 0, who, _now().isoformat(), kind, _vault_who(a)))
         con.commit()
     return ("Saved in the vault as %r with a new 25-character password that nobody has seen. To set it on the machine, write "
             "{{vault:%s}} where the password goes in a vault_run command or its stdin (for example stdin \"%s:{{vault:%s}}\" with "
@@ -13960,13 +14118,22 @@ def t_vault_new_login(a):
 
 
 # -- the owner's side: the Vault section of the Connections page
+def _vault_agent_names():
+    try:
+        _cid, agents = _tool_agents()
+        return sorted({_agent_name(x) for x in agents if _agent_name(x)}, key=str.lower)
+    except Exception:
+        return []
+
+
 def _vault_view():
     names = {r["id"]: r["name"] for r in _vault_rows()}
     with closing(get_db()) as con:
         log = con.execute("SELECT login, who, what, ok, note, at FROM vault_log ORDER BY id DESC LIMIT 30").fetchall()
     return {"logins": [{"id": r["id"], "name": r["name"], "host": r["host"], "port": r["port"] or 22, "username": r["username"], "note": r["note"] or "",
                         "ask": bool(r["ask"]), "readable": bool(r["readable"]), "made_by": r["made_by"] or "", "known_machine": bool(r["hostkey"]),
-                        "is_key": False, "last_used_at": r["last_used_at"], "created_at": r["created_at"]} for r in _vault_rows()],
+                        "kind": r["kind"], "agent": r["agent"] or "", "last_used_at": r["last_used_at"], "created_at": r["created_at"]} for r in _vault_rows()],
+            "agents": _vault_agent_names(),
             "waiting": [{"id": q["id"], "login": names.get(q["login_id"], "a removed login"), "kind": q["kind"], "agent": q["agent"], "why": q["why"],
                          "command": q["command"], "input": _clip(q["stdin"] or "", 2000), "task": q["issue_key"] or "", "at": q["created_at"]}
                         for q in _vault_reqs("status='pending'")],
@@ -13975,10 +14142,12 @@ def _vault_view():
 
 class VaultIn(BaseModel):
     id: int | None = None
+    kind: str = "ssh"
+    agent: str = ""              # whose vault it is in; empty = every agent
     name: str
-    host: str
-    port: int = 22
-    username: str
+    host: str = ""
+    port: int = 0
+    username: str = ""
     secret: str = ""
     note: str = ""
     ask: bool = True
@@ -13994,17 +14163,25 @@ def vault_get(_auth=Depends(require_auth)):
 def vault_save(b: VaultIn, _auth=Depends(require_auth)):
     name = re.sub(r"\s+", " ", b.name or "").strip()[:60]
     host, user = (b.host or "").strip()[:200], (b.username or "").strip()[:100]
+    kind = b.kind if b.kind in _VAULT_KINDS else "ssh"
+    agent = re.sub(r"\s+", " ", b.agent or "").strip()[:80]
+    if agent and agent.lower() not in [x.lower() for x in _vault_agent_names()]:
+        raise HTTPException(status_code=400, detail="There is no agent called %s. Pick one from the list." % agent)
+    b.port = int(b.port or 0) or (445 if kind == "share" else 22)
     if len(name) < 3 or not re.match(r"^[\w .,()@/+-]+$", name):
-        raise HTTPException(status_code=400, detail="Give the login a plain name of 3 to 60 characters, for example \"Backup server, admin\".")
-    if not re.match(r"^[A-Za-z0-9._:-]{1,200}$", host):
-        raise HTTPException(status_code=400, detail="The address should be a name or an IP address, for example server.example.com.")
-    if not user or re.search(r"[\s\x00-\x1f]", user):
-        raise HTTPException(status_code=400, detail="Type the user name for this login.")
-    if not 1 <= int(b.port or 22) <= 65535:
-        raise HTTPException(status_code=400, detail="The port should be between 1 and 65535. Leave it at 22 if you are not sure.")
+        raise HTTPException(status_code=400, detail="Give it a plain name of 3 to 60 characters, for example \"Backup server, admin\".")
+    if kind == "note":
+        host, user = "", ""
+    else:
+        if not re.match(r"^[A-Za-z0-9._:-]{1,200}$", host):
+            raise HTTPException(status_code=400, detail="The address should be a name or an IP address, for example server.example.com.")
+        if not user or re.search(r"[\x00-\x1f]", user) or (kind == "ssh" and re.search(r"\s", user)):
+            raise HTTPException(status_code=400, detail="Type the user name for this login.")
+        if not 1 <= b.port <= 65535:
+            raise HTTPException(status_code=400, detail="The port should be between 1 and 65535. Leave it empty if you are not sure.")
     secret = (b.secret or "").replace("\r\n", "\n")
     if not b.id and not secret.strip():
-        raise HTTPException(status_code=400, detail="Type the password (or paste the private key) for this login.")
+        raise HTTPException(status_code=400, detail="Type the note." if kind == "note" else "Type the password (or paste the private key) for this login.")
     if len(secret) > 20000:
         raise HTTPException(status_code=400, detail="That is too long to be a password or a key.")
     with closing(get_db()) as con:
@@ -14016,16 +14193,16 @@ def vault_save(b: VaultIn, _auth=Depends(require_auth)):
             if not old:
                 raise HTTPException(status_code=404, detail="That login is no longer in the vault.")
             moved = (old[0] != host or int(old[1] or 22) != int(b.port or 22))
-            con.execute("UPDATE vault_logins SET name=?, host=?, port=?, username=?, note=?, ask=?, readable=?%s%s WHERE id=?"
+            con.execute("UPDATE vault_logins SET name=?, host=?, port=?, username=?, note=?, ask=?, readable=?, kind=?, agent=?%s%s WHERE id=?"
                         % (", secret=?" if secret.strip() else "", ", hostkey=NULL" if moved else ""),
-                        [name, host, int(b.port or 22), user, (b.note or "").strip()[:300], 1 if b.ask else 0, 1 if b.readable else 0]
+                        [name, host, int(b.port or 22), user, (b.note or "").strip()[:300], 1 if b.ask else 0, 1 if (b.readable or kind == "note") else 0, kind, agent]
                         + ([fernet.encrypt(secret.encode()).decode()] if secret.strip() else []) + [b.id])
         else:
             if con.execute("SELECT count(*) FROM vault_logins").fetchone()[0] >= VAULT_MAX:
                 raise HTTPException(status_code=400, detail="The vault holds at most %d logins. Remove one first." % VAULT_MAX)
-            con.execute("INSERT INTO vault_logins(name, host, port, username, secret, note, ask, readable, made_by, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            con.execute("INSERT INTO vault_logins(name, host, port, username, secret, note, ask, readable, made_by, created_at, kind, agent) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                         (name, host, int(b.port or 22), user, fernet.encrypt(secret.encode()).decode(), (b.note or "").strip()[:300],
-                         1 if b.ask else 0, 1 if b.readable else 0, "owner", _now().isoformat()))
+                         1 if b.ask else 0, 1 if (b.readable or kind == "note") else 0, "owner", _now().isoformat(), kind, agent))
         con.commit()
     return _vault_view()
 
@@ -14063,11 +14240,33 @@ def vault_test(lid: int, _auth=Depends(require_auth)):
     rows = _vault_rows("id=?", (lid,))
     if not rows:
         raise HTTPException(status_code=404, detail="That login is no longer in the vault.")
-    ok, out = _vault_ssh(rows[0], "echo vault-ok", timeout=20)
-    _vault_log(rows[0], "The owner", "tested the login", ok, "" if ok else out.splitlines()[0])
-    if not ok and "vault-ok" not in out:
+    row = rows[0]
+    if row["kind"] == "note":
+        return {"ok": True, "note": "A note has nothing to test."}
+    if row["kind"] == "share":
+        import smbclient
+        from smbprotocol import exceptions as smbx
+        cache, ok, out = {}, False, ""
+        try:
+            smbclient.register_session(row["host"], username=row["username"], password=_vault_secret(row), port=int(row["port"] or 445),
+                                       connection_cache=cache, connection_timeout=15)
+            ok = True
+        except smbx.LogonFailure:
+            out = "The file share refused this login: wrong user name or password."
+        except Exception as e:
+            out = "Could not reach the file share at %s port %s (%s)." % (row["host"], row["port"] or 445, _clip(str(e) or type(e).__name__, 120))
+        finally:
+            try:
+                smbclient.reset_connection_cache(fail_on_error=False, connection_cache=cache)
+            except Exception:
+                pass
+    else:
+        ok, out = _vault_ssh(row, "echo vault-ok", timeout=20)
+        ok = ok or "vault-ok" in out
+    _vault_log(row, "The owner", "tested the login", ok, "" if ok else out.splitlines()[0])
+    if not ok:
         raise HTTPException(status_code=400, detail=_vault_scrub(out.splitlines()[0] if out else "The login did not work."))
-    return {"ok": True, "note": "The login works: this server signed in to %s as %s." % (rows[0]["host"], rows[0]["username"])}
+    return {"ok": True, "note": "The login works: this server signed in to %s as %s." % (row["host"], row["username"])}
 
 
 def _vault_decide(rid, approve):
@@ -15063,8 +15262,9 @@ MCP_TOOLS = {
                  "start": {"type": "integer", "description": "Where to continue from in a long file"},
                  "agent_id": {"type": "string"}}, ("file",))),
     "vault_list": (t_vault_list, "all",
-        "The logins kept in the owner's vault for other machines (servers, storage, network gear): each one's name, user and "
-        "machine, and how it may be used. It never shows a password. Look here before saying you have no access to a machine. "
+        "Your vault: the logins and notes the owner saved for you, plus the ones shared with every agent (servers, file shares, "
+        "network gear, notes). Shows each one's name, user and machine and how it may be used, never a password. Look here "
+        "before saying you have no access to something. Always pass your agent_id so you see your own items. "
         "If the login you need is missing, tell the owner to add it on the Connections page under Vault; never ask for a "
         "password in chat or in a comment.",
         _schema({"agent_id": {"type": "string"}}, ())),
@@ -15080,6 +15280,16 @@ MCP_TOOLS = {
                  "why": {"type": "string", "description": "One line for the owner: what this is for and what it changes"},
                  "task": {"type": "string", "description": "Your task key, so the result is noted on the task"},
                  "agent_id": {"type": "string"}}, ("login", "command", "why"))),
+    "vault_files": (t_vault_files, "all",
+        "Look at a file share (a NAS or Windows share) as a file-share login from the vault: list a folder, get a file's size and "
+        "date, read a text file, or test whether writing is refused (write_test creates and removes one small test file). Agent "
+        "OS signs in; you never see the password. Nothing is changed or deleted. If the login asks the owner each time, this "
+        "answers with a request number first.",
+        _schema({"login": {"type": "string", "description": "The file-share login's name from vault_list"},
+                 "action": {"type": "string", "enum": ["list", "info", "read", "write_test"]},
+                 "path": {"type": "string", "description": "Share and folder, for example Backups/Server-1"},
+                 "why": {"type": "string", "description": "One line for the owner and the record"},
+                 "task": {"type": "string"}, "agent_id": {"type": "string"}}, ("login", "action", "path", "why"))),
     "vault_result": (t_vault_result, "all",
         "The outcome of a vault request that was waiting for the owner: still waiting, declined, or the command's output.",
         _schema({"request": {"type": "integer"}, "agent_id": {"type": "string"}}, ("request",))),
@@ -15093,6 +15303,7 @@ MCP_TOOLS = {
         "it. Then set it on the machine with vault_run using {{vault:name}}. The owner can see and share it from the vault.",
         _schema({"name": {"type": "string", "description": "A plain name for the login"}, "host": {"type": "string"},
                  "username": {"type": "string"}, "port": {"type": "integer"}, "note": {"type": "string", "description": "What the account is for and what it may do"},
+                 "kind": {"type": "string", "enum": ["ssh", "share"], "description": "share for an account on a file share; ssh (the default) for a server or device"},
                  "agent_id": {"type": "string"}}, ("name", "host", "username"))),
     "morning_brief": (t_morning_brief, "chat",
         "The owner's brief, ready to say: the one thing that matters most today, how many items are in Needs You, what failed "
@@ -15566,7 +15777,7 @@ _REMOTE_TOOL_NAMES = ("list_agents", "complete_task", "need_owner_input", "split
                       "social_calendar", "social_results", "propose_social_change",
                       "discord_overview", "discord_read", "social_history", "social_comments",
                       "social_inbox", "draft_comment_reply", "generate_video", "render_video", "video_status",
-                      "vault_list", "vault_run", "vault_result", "vault_read", "vault_new_login")
+                      "vault_list", "vault_run", "vault_files", "vault_result", "vault_read", "vault_new_login")
 _REMOTE_HELP = ("Task tools for an agent working an assigned task: split_task when the job will not fit in "
                 "one run, complete_task when it is finished, hand_off_task to pass it to a colleague, "
                 "need_owner_input when only the owner can decide, list_agents for colleagues' names. You "

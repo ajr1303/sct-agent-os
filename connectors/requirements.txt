@@ -9,3 +9,4 @@ PyYAML==6.0.2
 segno==1.6.1
 pypdf==7.1.0
 paramiko==5.1.0
+smbprotocol==1.17.0
