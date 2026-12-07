@@ -2,6 +2,13 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.93.3] — 2026-12-07
+
+Tasks page no longer shows "HTTP 500" when the dashboard service restarts
+- The service behind the dashboard pages was limited to 256 MB of memory. On a production server with a busy board it stopped and restarted nine times in a day and a half, each time without a shutdown message. The limit is now 1 GB (`CONNECTORS_MEM_LIMIT` to change it).
+- Tasks: a read that lands in the second or two of a restart is tried again quietly, up to three times. If it still fails the page says the service is restarting, not "HTTP 500".
+- The watchdog now writes every service stop to `data/restarts.log` with its exit code and whether it ran out of memory, because Docker forgets both once the service is running again.
+
 ## [0.93.2] — 2026-12-06
 
 Voice service: answers requests now

@@ -15,17 +15,28 @@
     var hooks = SDK.hooks || {};
     var useState = hooks.useState, useEffect = hooks.useEffect;
 
-    function api(path, opts) {
+    // The service behind this page restarts in a second or two after an update or a fault.
+    // A read that lands in that gap is tried again quietly before anything is shown.
+    function api(path, opts, tries) {
       opts = opts || {};
       opts.credentials = "same-origin";
       opts.headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+      var read = !opts.method || opts.method === "GET";
+      tries = tries || 0;
+      function again(err) {
+        if (!read || tries >= 3) throw err;
+        return new Promise(function (ok) { setTimeout(ok, 1500); }).then(function () { return api(path, opts, tries + 1); });
+      }
       return fetch("/api/connectors" + path, opts).then(function (r) {
         return r.text().then(function (txt) {
-          var j = {}; try { j = txt ? JSON.parse(txt) : {}; } catch (e) {}
-          if (!r.ok) throw new Error((j && (j.error || j.detail)) || ("HTTP " + r.status));
+          var j = null; try { j = txt ? JSON.parse(txt) : {}; } catch (e) {}
+          var away = r.status === 502 || r.status === 503 || r.status === 504 || (r.status === 500 && j === null);
+          j = j || {};
+          if (away) return again(new Error("The dashboard service is restarting. This page will load again in a moment."));
+          if (!r.ok) throw new Error(j.error || j.detail || ("HTTP " + r.status));
           return j;
         });
-      });
+      }, function () { return again(new Error("The dashboard could not be reached. Check your connection.")); });
     }
 
     function whenStr(iso) {

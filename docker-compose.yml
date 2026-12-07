@@ -199,7 +199,9 @@ services:
       - ${HERMES_HOME_DIR:-./data/hermes}:/hermes-home:ro
     expose:
       - "8000"
-    mem_limit: 256M
+    # This service holds the team's whole task list in memory while it builds the Tasks and
+    # Overview pages. 256M was reached on a busy board and Docker ended the process.
+    mem_limit: ${CONNECTORS_MEM_LIMIT:-1G}
 
   # Speech for Chat: turns a recording of the owner into text and (the free fallback) text
   # into a spoken reply, with local models on the CPU. Shut in like the renderer: a network
