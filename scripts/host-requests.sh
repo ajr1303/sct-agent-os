@@ -77,6 +77,9 @@ if [ -f .env ] && [ -d data/backup ]; then
   [ "$(cat data/backup/dashboard-user 2>/dev/null)" = "$signin" ] || printf '%s\n' "$signin" > data/backup/dashboard-user
 fi
 
+# --- The Chat assistant's name, as chosen on the Account page ------------------------------
+[ -x scripts/sync-identity.sh ] && ./scripts/sync-identity.sh >/dev/null 2>&1 || true
+
 # --- Social page: platform keys, public address, closing sign-ups -----------------------
 if [ -f data/backup/social-request.json ] && [ -x scripts/social-apply.sh ]; then
   ./scripts/social-apply.sh >/dev/null 2>&1 || true

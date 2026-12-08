@@ -39,5 +39,8 @@ if [ -f templates/writing-style.md ]; then
   fi
 fi
 
+# The assistant's own name (see scripts/sync-identity.sh).
+[ -x scripts/sync-identity.sh ] && ./scripts/sync-identity.sh || true
+
 docker compose run --rm --no-deps -T -v "$H_ABS:/hermes" --entrypoint python connectors /app/mcp_config.py \
   || warn "could not write the chat-tools config; chat delegation tools will be unavailable"
