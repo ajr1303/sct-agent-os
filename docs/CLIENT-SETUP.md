@@ -53,7 +53,7 @@ into Chat or a task.
 | Page (under Connections) | What to connect | What your agents can then do |
 |---|---|---|
 | **Connections** | Your business apps | Read and act in them, with your approval for anything that changes something |
-| **Mailboxes** | Your email accounts | Read mail and write draft replies for you to send |
+| **Mailboxes** | Your email accounts | Read mail and write replies and new emails, which go out only when you approve them |
 | **Bookings** | Your booking app | See appointments and availability |
 | **Website** | Google Analytics | Report on your visitors |
 | **Messaging** | Telegram, Slack and similar | Let you talk to your assistant from your phone |

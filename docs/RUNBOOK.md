@@ -640,14 +640,22 @@ page (Automations, Bookings, Website) for an error message.
 
 ## 19. Email for agents
 
-Agents on this server get `list_mailboxes`, `list_mail`, `read_mail` and `draft_reply`
+Agents on this server get `list_mailboxes`, `list_mail`, `read_mail`, `draft_reply` and `draft_email`
 through the Agent OS tool server. Nothing to install: connect a mailbox and they work.
 
 - **Switch per mailbox:** Mailboxes page, tick "Agents can read this mailbox…". New
   connections have it ticked unless the owner unticks it. Mailboxes connected before
   v0.38 are off until ticked.
 - **What an agent can do:** list unread mail, read a message as text (8,000 characters
-  at most), and save a reply to Drafts. It cannot send, delete, move or mark mail.
+  at most), and write a reply or a new email for the owner to approve. It cannot send,
+  delete, move or mark mail.
+- **Approval:** each email an agent writes waits under Tasks, Needs you, and on the
+  Mailboxes page under "Waiting for you", where the owner can change the wording or
+  who it goes to. Approve sends it from that mailbox; Decline discards it. Nothing is
+  sent without that press, and the agent is told the outcome on its task.
+- **Sending server:** Gmail, Microsoft 365, Yahoo and iCloud are known. For a hosted
+  domain Agent OS tries the mailbox's own server on ports 465 and 587. If the provider
+  uses another one, set it under "Sending server" on that mailbox.
 - **Drafts:** saved to the folder the mail server marks as Drafts (falls back to common
   names). If none is found the agent is told to post its reply on the task instead.
 - **Kept from agents:** messages whose subject or opening lines look like a sign-in

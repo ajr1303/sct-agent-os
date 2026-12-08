@@ -35,6 +35,105 @@
       return addr.charAt(0).toUpperCase();
     }
 
+    // Our service answers a refusal as {detail: "..."}; show that sentence, not a status code.
+    function call(path, opts) {
+      opts = opts || {}; opts.credentials = "same-origin";
+      opts.headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+      return fetch("/api/connectors" + path, opts).then(function (r) {
+        return r.text().then(function (txt) {
+          var j = {}; try { j = txt ? JSON.parse(txt) : {}; } catch (e) {}
+          if (!r.ok) throw new Error(j.detail || j.error || "That did not work. Try again in a moment.");
+          return j;
+        });
+      });
+    }
+
+    // ---- Email agents have written, waiting for the owner. Nothing is sent without a press here
+    // (or on the same email under Tasks, Needs you).
+    function Outbox(props) {
+      var s;
+      s = useState(null);  var data = s[0], setData = s[1];
+      s = useState(null);  var edit = s[0], setEdit = s[1];          // {id, to, subject, body}
+      s = useState(0);     var busy = s[0], setBusy = s[1];
+      s = useState(null);  var note = s[0], setNote = s[1];          // {id, ok, text}
+      function load() { call("/mailboxes/outbox").then(setData).catch(function () {}); }
+      useEffect(function () { load(); var t = setInterval(load, 20000); return function () { clearInterval(t); }; }, []);
+      function act(o, what) {
+        setBusy(o.id); setNote(null);
+        var save = edit && edit.id === o.id
+          ? call("/mailboxes/outbox/" + o.id, { method: "PUT", body: JSON.stringify({ to: edit.to, subject: edit.subject, body: edit.body }) })
+          : Promise.resolve();
+        save.then(function () { return what === "save" ? { message: "Saved. It is still waiting for you." } : call("/mailboxes/outbox/" + o.id + "/" + what, { method: "POST" }); })
+          .then(function (j) { setNote({ id: what === "save" ? o.id : 0, ok: true, text: j.message }); setEdit(null); })
+          .catch(function (e) { setNote({ id: o.id, ok: false, text: String(e.message || e) }); })
+          .then(function () { setBusy(0); load(); if (props.onChange) props.onChange(); });
+      }
+      if (!data || (!data.waiting.length && !data.recent.length)) return null;
+      return h("div", { className: "sm-out" },
+        h("div", { className: "sm-out-h" }, "Waiting for you", data.waiting.length ? h("span", { className: "sm-badge" }, data.waiting.length) : null),
+        note && !note.id ? h("div", { className: "sm-msg " + (note.ok ? "sm-ok" : "sm-err") }, note.text) : null,
+        !data.waiting.length ? h("div", { className: "sm-box-empty" }, "Nothing is waiting. Email your agents write will show here for you to approve before it is sent.") : null,
+        data.waiting.map(function (o) {
+          var e = edit && edit.id === o.id ? edit : null, mine = busy === o.id;
+          function set(k) { return function (ev) { var n = Object.assign({}, e); n[k] = ev.target.value; setEdit(n); }; }
+          return h("div", { className: "sm-box sm-out-item", key: o.id },
+            h("div", { className: "sm-out-meta" },
+              h("span", { className: "sm-badge sm-badge-mut" }, o.kind === "reply" ? "Reply" : "New email"),
+              h("span", null, "From " + o.mailbox),
+              o.agent ? h("span", null, "Written by " + o.agent) : null,
+              o.issue_key ? h("span", null, "Task " + o.issue_key) : null),
+            o.why ? h("div", { className: "sm-out-why" }, "Why: " + o.why) : null,
+            e ? h("div", { className: "sm-out-edit" },
+                  h("label", { className: "sm-field" }, h("span", { className: "sm-flabel" }, "To"), h("input", { className: "sm-input", value: e.to, onChange: set("to") })),
+                  h("label", { className: "sm-field" }, h("span", { className: "sm-flabel" }, "Subject"), h("input", { className: "sm-input", value: e.subject, onChange: set("subject") })),
+                  h("label", { className: "sm-field" }, h("span", { className: "sm-flabel" }, "Message"), h("textarea", { className: "sm-input sm-out-ta", rows: 10, value: e.body, onChange: set("body") })))
+              : h("div", null,
+                  h("div", { className: "sm-out-line" }, h("b", null, "To: "), o.to_addr),
+                  h("div", { className: "sm-out-line" }, h("b", null, "Subject: "), o.subject),
+                  h("div", { className: "sm-out-body" }, o.body)),
+            o.status === "failed" && o.error && !(note && note.id === o.id) ? h("div", { className: "sm-msg sm-err" }, "The last try did not send: " + o.error) : null,
+            note && note.id === o.id ? h("div", { className: "sm-msg " + (note.ok ? "sm-ok" : "sm-err") }, note.text) : null,
+            h("div", { className: "sm-form-actions" },
+              h("button", { type: "button", className: "sm-btn sm-ghost", disabled: mine, onClick: function () { act(o, "decline"); } }, "Decline"),
+              e ? h("button", { type: "button", className: "sm-btn", disabled: mine, onClick: function () { setEdit(null); } }, "Cancel changes")
+                : h("button", { type: "button", className: "sm-btn", disabled: mine, onClick: function () { setNote(null); setEdit({ id: o.id, to: o.to_addr, subject: o.subject, body: o.body }); } }, "Change it"),
+              e ? h("button", { type: "button", className: "sm-btn", disabled: mine, onClick: function () { act(o, "save"); } }, "Save changes") : null,
+              h("button", { type: "button", className: "sm-btn sm-primary", disabled: mine, onClick: function () { act(o, "send"); } },
+                mine ? "Working…" : e ? "Save and send" : o.status === "failed" ? "Try sending again" : "Approve and send")));
+        }),
+        data.recent.length ? h("div", { className: "sm-out-recent" },
+          h("div", { className: "sm-act-h" }, "Recently decided"),
+          data.recent.map(function (o) {
+            return h("div", { className: "sm-act-row", key: o.id },
+              h("span", { className: "sm-act-when" }, (o.decided_at || o.created_at || "").replace("T", " ").slice(0, 16)),
+              h("span", null, (o.status === "sent" ? "Sent to " : "Declined, not sent: ") + o.to_addr + " · " + o.subject));
+          })) : null);
+    }
+
+    // The sending server, only shown for a hosted-domain mailbox (the big providers are known).
+    function SendingServer(props) {
+      var b = props.box, s;
+      s = useState(false); var open = s[0], setOpen = s[1];
+      s = useState(b.smtp_host || ""); var host = s[0], setHost = s[1];
+      s = useState(b.smtp_port || 465); var port = s[0], setPort = s[1];
+      s = useState(null);  var msg = s[0], setMsg = s[1];
+      if (b.provider !== "imap") return null;
+      function save() {
+        call("/mailboxes/" + b.id + "/sending-server", { method: "PUT", body: JSON.stringify({ host: host, port: host ? +port : null }) })
+          .then(function () { setMsg({ ok: true, text: host ? "Saved." : "Back to the usual server." }); if (props.onChange) props.onChange(); })
+          .catch(function (e) { setMsg({ ok: false, text: String(e.message || e) }); });
+      }
+      return h("div", { className: "sm-smtp" },
+        h("button", { type: "button", className: "sm-link", onClick: function () { setOpen(!open); setMsg(null); } },
+          "Sending server: " + (b.smtp_host ? b.smtp_host + " (port " + (b.smtp_port || 465) + ")" : "the usual one for this mailbox") + (open ? "" : " · change")),
+        open ? h("div", { className: "sm-smtp-row" },
+          h("input", { className: "sm-input", value: host, placeholder: "smtp.yourdomain.com (blank for the usual one)", "aria-label": "Sending server", onChange: function (e) { setHost(e.target.value); } }),
+          h("select", { className: "sm-input sm-smtp-port", value: port, "aria-label": "Port", onChange: function (e) { setPort(e.target.value); } },
+            h("option", { value: 465 }, "Port 465"), h("option", { value: 587 }, "Port 587")),
+          h("button", { type: "button", className: "sm-btn", onClick: save }, "Save")) : null,
+        msg ? h("div", { className: "sm-msg " + (msg.ok ? "sm-ok" : "sm-err") }, msg.text) : null);
+    }
+
     function Mailboxes() {
       var s;
       s = useState(null);  var providers = s[0], setProviders = s[1];
@@ -131,7 +230,7 @@
         hint ? h("div", { className: "sm-hint" }, hint) : null,
         h("label", { className: "sm-check" },
           h("input", { type: "checkbox", checked: agentOk, onChange: function (e) { setAgentOk(e.target.checked); } }),
-          h("span", null, "Let my agents read this mailbox and save draft replies. They cannot send, delete or move mail, and sign-in codes and reset links are kept from them. Best for a shared business inbox, not a personal one.")),
+          h("span", null, "Let my agents read this mailbox and write email for me to approve. Nothing is sent until I approve it. They cannot delete or move mail, and sign-in codes and reset links are kept from them. Best for a shared business inbox, not a personal one.")),
         err ? h("div", { className: "sm-msg sm-err" }, err) : null,
         h("div", { className: "sm-form-actions" },
           h("button", { type: "button", className: "sm-btn sm-ghost", onClick: function () { setShowForm(false); setErr(null); } }, "Cancel"),
@@ -161,8 +260,9 @@
                 : h("button", { className: "sm-iconbtn", title: "Remove", onClick: function () { setConfirmId(b.id); } }, "✕"))),
           h("label", { className: "sm-check sm-check-row" },
             h("input", { type: "checkbox", checked: !!b.agent_access, onChange: function (e) { setAccess(b.id, e.target.checked); } }),
-            h("span", null, b.agent_access ? "Agents can read this mailbox and save draft replies. They cannot send."
-              : "Agents cannot use this mailbox. Tick to let them read it and save draft replies.")),
+            h("span", null, b.agent_access ? "Agents can read this mailbox and write email for you to approve. Nothing is sent until you approve it."
+              : "Agents cannot use this mailbox. Tick to let them read it and write email for you to approve.")),
+          h(SendingServer, { box: b, onChange: refresh }),
           boxErr ? h("div", { className: "sm-box-err" }, "Couldn't reach this mailbox: " + boxErr)
             : msgs.length === 0
               ? h("div", { className: "sm-box-empty" }, unread === 0 ? "Inbox zero — nothing unread." : "No unread preview.")
@@ -178,13 +278,14 @@
         h("div", { className: "sm-top" },
           h("div", null,
             h("div", { className: "sm-h1" }, "Mailboxes"),
-            h("div", { className: "sm-sub" }, "Connect your business inboxes. You choose, per mailbox, whether your agents may read it and prepare draft replies.")),
+            h("div", { className: "sm-sub" }, "Connect your business inboxes. You choose, per mailbox, whether your agents may read it and write email for you to approve.")),
           h("div", { className: "sm-top-right" },
             totalUnread != null ? h("span", { className: "sm-total" }, totalUnread + " unread across " + (summary.mailbox_count || 0)) : null,
             h("button", { className: "sm-btn sm-primary", onClick: function () { setShowForm(!showForm); setErr(null); setOk(null); } },
               showForm ? "Close" : "+ Connect a mailbox"))),
         ok ? h("div", { className: "sm-msg sm-ok" }, ok) : null,
         form,
+        h(Outbox, { onChange: refresh }),
         (boxes && boxes.length === 0 && !showForm)
           ? h("div", { className: "sm-zero" },
               h("div", { className: "sm-zero-title" }, "No mailboxes connected yet"),
@@ -198,7 +299,7 @@
               h("span", { className: "sm-act-when" }, (a.at || "").replace("T", " ").slice(0, 16)),
               h("span", null, "An agent " + a.action + (a.subject ? ": " + a.subject : "") + " (" + a.mailbox + ")"));
           })) : null,
-        h("div", { className: "sm-foot" }, "Credentials are encrypted at rest. Passwords are never shown again after you connect. Agents only ever save drafts; you send them from your own mail app.")
+        h("div", { className: "sm-foot" }, "Credentials are encrypted at rest. Passwords are never shown again after you connect. Agents never send on their own: every email they write waits here until you approve it.")
       );
     }
 
