@@ -2,6 +2,17 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.96.0] — 2026-12-08
+
+Designed pictures, carousels, music and a brand kit
+- Before this, an agent could film a reel but could only make a picture with the paid image service, which cannot be trusted with exact words. A post graphic or a swipeable carousel with the business's own text, colours and logo was not possible.
+- New tool `render_image`: the agent writes the picture as a web page and the renderer photographs it. One page can hold up to 10 slides (each element with class `slide`), and each becomes one picture, in order, ready to attach to a post as a carousel. Portrait (1080 by 1350) is the default; square, tall and wide are there too. No cost per picture. At most 120 an hour (`RENDER_IMAGES_PER_HOUR`).
+- `render_video` takes `music`: `upbeat` or `calm`. The track is made on the server from plain tones to fit the video's length, so there is nothing to license. Videos stay silent unless music is chosen.
+- Brand kit: the business's name, colours, typefaces, tagline, a line on how it sounds, and its logo, kept once. The owner sets it by telling the Chat assistant ("save our brand kit: ...", with the logo attached); agents read it with `brand_kit` before they design anything, and a page shows the logo with `<img src="/api/connectors/brand/logo">`.
+- New skill `making-reels-and-carousels`: how to open a reel, keep words inside the area apps do not cover, make it readable without sound, lay out a carousel, and end on what to do next, with a starting page for each.
+- More typefaces in the renderer: IBM Plex Sans, Montserrat, Roboto, Open Sans and Lato beside Inter.
+- An install whose renderer has not been rebuilt yet says so plainly when a picture or music is asked for, and videos without music work as before. `./scripts/video-renderer.sh` (run by every update) rebuilds it.
+
 ## [0.95.0] — 2026-12-08
 
 Email: approve in the dashboard, and new emails

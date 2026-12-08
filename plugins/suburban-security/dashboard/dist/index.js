@@ -211,7 +211,7 @@
           h("div", { className: "ss-name" }, "Video generation"),
           h("span", { className: "ss-state" + (d.ready || d.built_in ? " ss-on" : "") }, d.ready ? "On" : (d.built_in ? "Built-in only" : "Off"))),
         h("div", { className: "ss-p" }, d.built_in
-          ? "Built in: your assistant and agents can make animated videos of text, graphics and your pictures (up to 60 seconds, silent) at no cost per video."
+          ? "Built in: your assistant and agents can make animated videos of text, graphics and your pictures (up to 60 seconds, with music if you ask), and designed pictures and carousels, at no cost."
           : "The built-in video maker is not running, so your assistant cannot make its own videos yet. It is started when this install is updated; if it is still off after an update, the update printed the reason."),
         h("div", { className: "ss-p" }, d.ready
           ? "Filmed footage: on, using " + live.name.replace(/ \(.*$/, "") + " (" + liveModel + "). Each video is billed by that service. At most " + d.per_day + " a day."
