@@ -2,6 +2,13 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.94.1] — 2026-12-07
+
+The Chat assistant knows its own name
+- The name the owner gives the main assistant (Account page, or taken from the first agent they create) was only a label on the Chat page. Asked to introduce itself, the assistant used the stock line from the software it runs on. The name is now written into the assistant's standing instructions, so it introduces itself by that name in chat and by voice, and does not name the underlying software unless the owner sincerely asks.
+- A change of name on the Account page reaches the assistant within about a minute and applies to new conversations.
+- It still says it is an AI assistant when asked, and agents working on a task keep their own names.
+
 ## [0.94.0] — 2026-12-07
 
 Chat: a voice orb that moves with the sound

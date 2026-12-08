@@ -2458,6 +2458,27 @@ def _clean_agent_name(v):
     return re.sub(r"[\x00-\x1f<>]", "", str(v or "")).strip()[:60]
 
 
+_ASSISTANT_NAME_FILE = os.path.join(os.environ.get("AOS_BACKUP_CONFIG", "/backup-config"), "assistant-name")
+
+
+def _assistant_name_publish(a=None):
+    """Leave the main assistant's name where the host can read it. A job on the host
+    (scripts/sync-identity.sh) writes it into the assistant's standing instructions, so it
+    introduces itself by the name the owner sees in Chat. Never raises."""
+    try:
+        name = _clean_agent_name((_acct() if a is None else a).get("main_agent"))
+        try:
+            with open(_ASSISTANT_NAME_FILE, encoding="utf-8") as f:
+                if f.read().strip() == name:
+                    return
+        except OSError:
+            pass
+        with open(_ASSISTANT_NAME_FILE, "w", encoding="utf-8") as f:
+            f.write(name + "\n")
+    except Exception:
+        pass
+
+
 def _acct_note_first_agent(name):
     """The first agent a new owner creates becomes the name shown on the Chat page,
     unless they have already chosen one. Never raises."""
@@ -2466,6 +2487,7 @@ def _acct_note_first_agent(name):
         if not a.get("main_agent") and _clean_agent_name(name):
             a["main_agent"] = _clean_agent_name(name)
             _kv_set("account", json.dumps(a))
+            _assistant_name_publish(a)
     except Exception:
         pass
 
@@ -2525,6 +2547,7 @@ def account_save(b: AccountInfo, _auth=Depends(require_auth)):
     if b.team_triage is not None:
         a["team_triage"] = bool(b.team_triage)
     _kv_set("account", json.dumps(a))
+    _assistant_name_publish(a)
     return {"name": name, "email": email_addr, "main_agent": a.get("main_agent") or "",
             "operator_tools": bool(a.get("operator_tools"))}
 
@@ -4797,6 +4820,11 @@ def _mfa_save(d):
     _kv_set("mfa", json.dumps(d))
     _mfa_cache.update(at=time.time(), data=d)
     _mfa_write_state(d)
+
+
+@app.on_event("startup")
+def _assistant_name_startup():
+    _assistant_name_publish()
 
 
 @app.on_event("startup")
