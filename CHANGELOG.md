@@ -2,6 +2,13 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.94.0] — 2026-12-07
+
+Chat: a voice orb that moves with the sound
+- While a spoken conversation is on, or a reply is being read aloud, Chat shows a drawn orb in place of the plain status bars. It follows the real microphone level while the owner talks, the real loudness of the reply while the agent talks, and turns slowly in amber while the agent thinks.
+- A conversation opens in a full view with the orb, the agent's name, what was heard and what is being said. "Show the chat" docks it above the message box and the choice is remembered. Skip, End conversation and Stop stay on screen in both views.
+- People who have asked their device for reduced motion get a still orb. The sound itself is played exactly as before; the loudness is read from a separate copy of the clip.
+
 ## [0.93.3] — 2026-12-07
 
 Tasks page no longer shows "HTTP 500" when the dashboard service restarts

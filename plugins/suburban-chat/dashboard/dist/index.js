@@ -66,6 +66,80 @@
         + '<button type="button" class="scc-picbtn" data-scc-say="Please make a different version of that video.">Try another version</button>'
         + '<button type="button" class="scc-picbtn" data-scc-fill="Change that video: ">Change something</button></div></div>';
     }
+    // ---- The voice orb: a drawn light that moves with real sound. While the owner talks it follows
+    // the microphone; while the agent talks it follows the loudness of the reply being played; while
+    // the agent thinks it turns slowly. props.level() returns 0..1 for the current moment.
+    var ORB_HUE = { listen: [37, 201, 238], speak: [140, 236, 255], think: [255, 196, 110] };
+    function Orb(props) {
+      var cv = useRef(null), pr = useRef(props); pr.current = props;
+      useEffect(function () {
+        var c = cv.current; if (!c || !c.getContext) return;
+        var g = c.getContext("2d"), raf = 0, lvl = 0, col = ORB_HUE.think.slice(), t0 = performance.now(), spin = 0, last = t0;
+        var still = false; try { still = window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) {}
+        var dots = []; for (var i = 0; i < 44; i++) dots.push({ a: Math.random() * 6.283, r: 1.35 + Math.random() * 0.95, s: (Math.random() - 0.5) * 0.5, z: 0.5 + Math.random() });
+        function rgba(a) { return "rgba(" + (col[0] | 0) + "," + (col[1] | 0) + "," + (col[2] | 0) + "," + Math.max(0, Math.min(1, a)).toFixed(3) + ")"; }
+        function frame(now) {
+          var p = pr.current, mode = p.mode || "think", w = c.clientWidth, hgt = c.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
+          if (c.width !== Math.round(w * dpr) || c.height !== Math.round(hgt * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(hgt * dpr); }
+          var t = (now - t0) / 1000, dt = Math.min(0.1, (now - last) / 1000); last = now;
+          var want = 0; try { want = Math.max(0, Math.min(1, +p.level() || 0)); } catch (e) {}
+          if (still) { want = mode === "think" ? 0.15 : 0.4; t = 0; }
+          lvl += (want - lvl) * (want > lvl ? 0.45 : 0.12);
+          var hue = ORB_HUE[mode] || ORB_HUE.think; for (var k = 0; k < 3; k++) col[k] += (hue[k] - col[k]) * 0.08;
+          spin += dt * (mode === "think" ? 1.5 : 0.35 + lvl * 0.9);
+          g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hgt);
+          var cx = w / 2, cy = hgt / 2, R = Math.min(w, hgt) * 0.2, breathe = still ? 0 : Math.sin(t * 1.6) * 0.03, core = R * (0.86 + breathe + lvl * 0.34), a, j, r, x, y;
+          var halo = g.createRadialGradient(cx, cy, core * 0.4, cx, cy, R * 2.45);
+          halo.addColorStop(0, rgba(0.30 + lvl * 0.35)); halo.addColorStop(0.45, rgba(0.10 + lvl * 0.14)); halo.addColorStop(1, rgba(0));
+          g.fillStyle = halo; g.beginPath(); g.arc(cx, cy, R * 2.45, 0, 6.2832); g.fill();
+          g.lineCap = "round";
+          for (j = 0; j < 3; j++) {                                    // rings that ripple with the sound
+            g.beginPath();
+            for (a = 0; a <= 96; a++) {
+              var th = a / 96 * 6.2832;
+              r = R * (1.22 + j * 0.2) + Math.sin(th * (3 + j) + t * (0.9 + j * 0.35)) * R * 0.03 * (1 + lvl * 5)
+                + Math.sin(th * (8 + j * 3) - t * 2.3) * R * 0.11 * lvl;
+              x = cx + Math.cos(th + spin * (j % 2 ? -0.4 : 0.3)) * r; y = cy + Math.sin(th + spin * (j % 2 ? -0.4 : 0.3)) * r;
+              if (a) g.lineTo(x, y); else g.moveTo(x, y);
+            }
+            g.closePath(); g.strokeStyle = rgba(0.62 - j * 0.17 + lvl * 0.2); g.lineWidth = 1.6 - j * 0.3; g.stroke();
+          }
+          for (j = 0; j < 2; j++) {                                    // two arcs that turn; faster while thinking
+            r = R * (1.95 + j * 0.22); a = spin * (j ? -1 : 1.3) + j * 2;
+            g.beginPath(); g.arc(cx, cy, r, a, a + 1.1 + j * 0.5); g.strokeStyle = rgba(0.5 - j * 0.15); g.lineWidth = 2; g.stroke();
+            g.beginPath(); g.arc(cx, cy, r, a + 3.3, a + 3.9); g.strokeStyle = rgba(0.28); g.lineWidth = 2; g.stroke();
+          }
+          for (j = 0; j < dots.length; j++) {                          // motes drifting round it
+            var d = dots[j]; a = d.a + (still ? 0 : t * d.s); r = R * (d.r + lvl * 0.3 * d.z);
+            g.fillStyle = rgba(0.20 + 0.5 * d.z * (0.35 + lvl)); g.beginPath(); g.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 0.8 + d.z * 0.9, 0, 6.2832); g.fill();
+          }
+          var body = g.createRadialGradient(cx - core * 0.25, cy - core * 0.3, core * 0.05, cx, cy, core);
+          body.addColorStop(0, "rgba(255,255,255," + (0.92).toFixed(2) + ")"); body.addColorStop(0.35, rgba(0.95)); body.addColorStop(1, "rgba(10,40,70,0.92)");
+          g.shadowColor = rgba(0.9); g.shadowBlur = 18 + lvl * 46;
+          g.fillStyle = body; g.beginPath(); g.arc(cx, cy, core, 0, 6.2832); g.fill(); g.shadowBlur = 0;
+          if (!still) raf = requestAnimationFrame(frame);
+        }
+        raf = requestAnimationFrame(frame);
+        var iv = still ? setInterval(function () { frame(performance.now()); }, 500) : 0;
+        return function () { cancelAnimationFrame(raf); if (iv) clearInterval(iv); };
+      }, []);
+      return h("canvas", { ref: cv, className: "scc-orb", "aria-hidden": "true" });
+    }
+    // How loud a clip is, moment by moment (25 values a second, 0..1), so the orb can move with it
+    // without the sound itself being routed anywhere new.
+    function loudness(blob, done) {
+      try {
+        var OC = window.OfflineAudioContext || window.webkitOfflineAudioContext; if (!OC || !blob.arrayBuffer) return;
+        blob.arrayBuffer().then(function (ab) {
+          new OC(1, 1, 44100).decodeAudioData(ab, function (buf) {
+            var d = buf.getChannelData(0), step = Math.max(1, Math.round(buf.sampleRate / 25)), env = [], top = 0, i, j, sum;
+            for (i = 0; i < d.length; i += step) { sum = 0; for (j = i; j < i + step && j < d.length; j += 4) sum += d[j] * d[j]; var v = Math.sqrt(sum / (step / 4)); env.push(v); if (v > top) top = v; }
+            if (top > 0) for (i = 0; i < env.length; i++) env[i] = Math.min(1, env[i] / (top * 0.7));
+            done(env);
+          }, function () {});
+        }).catch(function () {});
+      } catch (e) {}
+    }
     // ---- Voice settings: a panel inside Chat. Listening and the built-in voice are free and local;
     // the paid voice needs the owner's own ElevenLabs key, pasted here and never shown again.
     function VoicePanel(props) {
@@ -251,6 +325,26 @@
       var vc4 = useState(false), showVoice = vc4[0], setShowVoice = vc4[1];
       var markRef = useRef("[spoken message: reply in two or three short plain sentences, to be read aloud]");
       var audioRef = useRef(null), armRef = useRef(null), sayAbortRef = useRef(null), saidRef = useRef({});
+      var envRef = useRef(null), micBufRef = useRef(null);
+      var ob0 = useState(function () { try { return localStorage.getItem("scc-orb") !== "small"; } catch (e) { return true; } }), orbBig = ob0[0], setOrbBig = ob0[1];
+      var ob1 = useState(""), heard = ob1[0], setHeard = ob1[1];
+      var ob2 = useState(""), spoken = ob2[0], setSpoken = ob2[1];
+      function orbSize(big) { setOrbBig(big); try { localStorage.setItem("scc-orb", big ? "big" : "small"); } catch (e) {} }
+      // 0..1 for this instant: the microphone while listening, the reply's own loudness while it plays.
+      function orbLevel() {
+        var c = convRef.current, a = audioRef.current, env = envRef.current, t = Date.now() / 1000;
+        if (a && !a.paused && a.currentTime > 0 && a.duration > 0.3) {
+          if (env && env.length) return env[Math.min(env.length - 1, Math.floor(a.currentTime * 25))] || 0;
+          return 0.35 + 0.25 * Math.sin(t * 9) * Math.sin(t * 2.3);
+        }
+        if (c && c.an && c.rec && c.rec.state === "recording") {
+          var b = micBufRef.current; if (!b || b.length !== c.an.fftSize) b = micBufRef.current = new Float32Array(c.an.fftSize);
+          try { c.an.getFloatTimeDomainData(b); } catch (e) { return 0; }
+          for (var i = 0, sum = 0; i < b.length; i += 2) sum += b[i] * b[i];
+          return Math.min(1, Math.sqrt(sum / (b.length / 2)) * 9);
+        }
+        return 0.14 + 0.08 * Math.sin(t * 2);
+      }
       function voiceStatus() {
         fetch("/api/connectors/chat/voice/status", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
           .then(function (j) { if (!j) return; setCanListen(!!j.listen); setCanSpeak(!!j.speak); if (j.mark) markRef.current = j.mark; }).catch(function () {});
@@ -283,7 +377,8 @@
             if (ctl && ctl.signal.aborted) return;
             var a = audioRef.current || (audioRef.current = new Audio()), url = URL.createObjectURL(x.blob);
             a.onended = a.onerror = function () { try { URL.revokeObjectURL(url); } catch (e) {} setSaying(""); };
-            a.src = url; setSayNote(x.note); setSaying("playing");
+            envRef.current = null; loudness(x.blob, function (env) { if (a.src === url) envRef.current = env; });
+            a.src = url; setSayNote(x.note); setSaying("playing"); setSpoken(text);
             var pr = a.play();
             if (pr && pr.catch) pr.catch(function () { setSaying(""); setSayNote("Your browser blocked the sound. Press Listen on the reply to hear it."); });
           })
@@ -567,7 +662,7 @@
             .then(function (j) {
               c.sending = false; if (convRef.current !== c) return;
               if (CONV_END.test(j.text)) { convEnd(); return; }
-              c.misses = 0; sendRef.current(j.text, true);
+              c.misses = 0; setHeard(j.text); setSpoken(""); sendRef.current(j.text, true);
             })
             .catch(function (e) {
               c.sending = false; if (convRef.current !== c) return;
@@ -597,7 +692,7 @@
         }
         if (typeof MediaRecorder === "undefined" || !AC) { micFail("This browser cannot hold a spoken conversation. Try Chrome, Edge or Safari."); return; }
         if (!speakOn) toggleSpeak();
-        sayStop(); sayUnlock(); setConv("busy");
+        sayStop(); sayUnlock(); setConv("busy"); setHeard(""); setSpoken("");
         navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (stream) {
           var ctx = new AC(), an = ctx.createAnalyser(); an.fftSize = 1024;
           ctx.createMediaStreamSource(stream).connect(an);
@@ -869,20 +964,31 @@
               h("span", null, "This is a working conversation one of your agents opened for a task. You can read it here. To ask about it, start a chat of your own."),
               h("button", { type: "button", className: "scc-saystop", onClick: newChat }, "New chat")))
           : h("div", { className: "scc-inputbar" },
-            conv ? h("div", { className: "scc-micbar", role: "status" },
-              h("span", null, conv === "listen" ? h("span", { className: "scc-recdot", "aria-hidden": "true" }) : null,
-                conv === "listen" ? "Conversation is on. Listening… just talk, and pause when you are done."
-                  : saying ? "Conversation is on." : waiting ? "Conversation is on. " + agentName + " is thinking…" : "Conversation is on. One moment…"),
-              h("button", { type: "button", className: "scc-saystop", onClick: function () { sayStop(); convEnd(); } }, "End")) : null,
+            conv || saying ? (function () {
+              var mode = saying === "playing" ? "speak" : conv === "listen" ? "listen" : "think", big = !!conv && orbBig;
+              var line = saying === "playing" ? agentName + " is speaking…" : saying === "loading" ? "Getting the voice ready…"
+                : conv === "listen" ? "Listening… just talk, and pause when you are done." : waiting ? agentName + " is thinking…" : "One moment…";
+              return h("div", { className: "scc-orbstage" + (big ? " scc-orbstage-big" : "") + " scc-orb-" + mode },
+                h(Orb, { mode: mode, level: orbLevel }),
+                h("div", { className: "scc-orbside" },
+                  h("div", { className: "scc-orbname" }, agentName),
+                  h("div", { className: "scc-orbline", role: "status" }, line),
+                  big && heard ? h("div", { className: "scc-orbcap scc-orbcap-you" }, h("b", null, "You: "), heard) : null,
+                  big && spoken ? h("div", { className: "scc-orbcap" }, spoken) : null,
+                  h("div", { className: "scc-orbbtns" },
+                    saying ? h("button", { type: "button", className: "scc-saystop", onClick: sayStop }, conv ? "Skip" : "Stop") : null,
+                    conv ? h("button", { type: "button", className: "scc-orbghost", onClick: function () { orbSize(!orbBig); } }, orbBig ? "Show the chat" : "Full view") : null,
+                    conv ? h("button", { type: "button", className: "scc-saystop", onClick: function () { sayStop(); convEnd(); } }, "End conversation") : null)));
+            })() : null,
             mic !== "idle" || micErr ? h("div", { className: "scc-micbar" + (micErr ? " scc-micbar-err" : ""), role: micErr ? "alert" : "status" },
               micErr ? micErr
                 : mic === "asking" ? "Waiting for permission to use the microphone…"
                 : mic === "rec" ? h("span", null, h("span", { className: "scc-recdot", "aria-hidden": "true" }), "Listening… " + Math.floor(micSecs / 60) + ":" + ("0" + (micSecs % 60)).slice(-2) + "  Tap the microphone again when you are done.")
                 : "Turning that into text…",
               micErr ? h("button", { type: "button", className: "scc-chip-x", "aria-label": "Dismiss", onClick: function () { setMicErr(""); } }, "✕") : null) : null,
-            saying || sayNote ? h("div", { className: "scc-micbar" + (!saying && sayNote ? " scc-micbar-err" : ""), role: "status" },
-              h("span", null, saying === "loading" ? "Getting the voice ready…" : saying === "playing" ? agentName + " is speaking…" : "", saying && sayNote ? " " : "", sayNote),
-              saying ? h("button", { type: "button", className: "scc-saystop", onClick: sayStop }, "Stop") : h("button", { type: "button", className: "scc-chip-x", "aria-label": "Dismiss", onClick: function () { setSayNote(""); } }, "✕")) : null,
+            sayNote ? h("div", { className: "scc-micbar" + (!saying ? " scc-micbar-err" : ""), role: "status" },
+              h("span", null, sayNote),
+              h("button", { type: "button", className: "scc-chip-x", "aria-label": "Dismiss", onClick: function () { setSayNote(""); } }, "✕")) : null,
             atts.length || attErr ? h("div", { className: "scc-attbar" },
               atts.map(function (a) {
                 return h("div", { key: a.key, className: "scc-chip" + (a.state === "up" ? " scc-chip-up" : "") },
