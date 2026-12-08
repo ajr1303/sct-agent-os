@@ -135,7 +135,13 @@ such as a read-only account.
 Ask for a video, reel or clip in Chat or on the Social page and you get one.
 
 - **Built in, no setup:** animated videos of text, graphics and your own pictures, up to 60
-  seconds, silent. Good for announcements, tips and branded reels. No cost per video.
+  seconds, with background music if you ask for it. Good for announcements, tips and branded
+  reels. No cost per video.
+- **Designed pictures and carousels, also built in:** post graphics, quote cards and swipeable
+  carousels of up to 10 slides, with your exact words. No cost per picture.
+- **Your brand kit:** tell the Chat assistant your colours, typefaces, tagline and website once,
+  attach your logo, and say "save this as our brand kit". Every picture and video your team
+  makes after that uses them.
 - **Filmed footage:** realistic clips with sound. On **Account**, open **Video generation**, choose
   a service (MiniMax, or fal.ai for a choice of models), pick the model and paste the API key from
   that service. Each video is billed by that service, by the second.

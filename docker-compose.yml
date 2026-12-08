@@ -225,7 +225,8 @@ services:
     mem_limit: 2g
     pids_limit: 200
 
-  # Films an animated web page, written by the assistant, into an MP4 (render_video).
+  # Films an animated web page, written by the assistant, into an MP4 (render_video), and
+  # photographs one into pictures (render_image).
   # It runs a browser on pages an agent wrote, so it is shut in: its only network has no
   # way out and is shared with nothing but the connectors service, it holds no secrets,
   # and its filesystem is read-only. Started by scripts/video-renderer.sh, so a failed

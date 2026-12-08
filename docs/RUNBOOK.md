@@ -1600,7 +1600,7 @@ brief text from `_brief()`.
 Video (0.87). Two tools, one job table (`video_jobs`, column `provider`):
 - `render_video` (provider `code`): connectors posts the agent's page to `http://renderer:8010/render`
   (`RENDER_URL`). The renderer loads it in headless Chromium with the page's clock replaced, steps
-  30 frames a second, and pipes screenshots to ffmpeg (H.264, silent AAC track, 1080 wide for tall).
+  30 frames a second, and pipes screenshots to ffmpeg (H.264, an AAC track that is silent unless music was chosen, 1080 wide for tall).
   Every request from the page except `data:` is refused, and pictures from Chat are put inside the
   page as data before it is sent. Limit `RENDERS_PER_DAY` (40). A render takes about three times
   the video's length. Check it: `docker compose --profile video ps renderer` and
@@ -1613,6 +1613,22 @@ Video (0.87). Two tools, one job table (`video_jobs`, column `provider`):
   length, resolution and sound; any other fal model gets only the description and shape. A
   background thread polls every 10 seconds for up to 20 minutes. Limit `VIDEOS_PER_DAY` (6).
 - `/chat/files/{id}` serves a real MP4 as `video/mp4` with byte ranges so phones can play it.
+
+Designed pictures, music and the brand kit (0.96). All three use the same renderer container.
+- `render_image`: connectors posts the page to `/render-image`. The renderer moves the page's clock
+  on four seconds (so anything that animates in has arrived), then photographs each element with
+  class `slide` at the frame size (PNG, 2x: portrait 1080 by 1350), or the whole frame when there
+  are none. At most 10 slides. Pictures are filed with the chat files as kind `rendered`, which the
+  paid image limit does not count. Limit `RENDER_IMAGES_PER_HOUR` (120).
+- Music: `/render` takes `music` (`upbeat` or `calm`). The track is synthesised in the renderer with
+  numpy and handed to ffmpeg in place of the silent track. `GET /health` on the renderer lists what
+  a build can do (`images`, `music`); connectors reads it, so an older renderer image gives a plain
+  "run the update" answer and never a failed render.
+- Brand kit: kv `brand_kit` (JSON: name, tagline, website, voice, four colours, two typefaces) and
+  kv `brand_logo` (`kind;base64`, at most 1 MB). `set_brand_kit` is a Chat-only tool; `brand_kit` is
+  for every agent. `/api/connectors/brand/logo` inside a page is replaced with the logo itself
+  before the page is sent to the renderer; it is not a route a browser can open.
+- Check a render by hand: `docker compose --profile video exec renderer python -c "import urllib.request;print(urllib.request.urlopen('http://localhost:8010/health').read())"`.
 
 Self-healing for oversized tasks: on a run that ends at the step limit the watch nudges, then
 tells the agent to split and do nothing else, then reassigns the task to the lead to split

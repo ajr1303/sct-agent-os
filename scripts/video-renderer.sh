@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and start the video renderer (the service behind render_video). It is a large image:
+# Build and start the video renderer (the service behind render_video and render_image). It is a large image:
 # a browser and a video encoder. Nothing else depends on it, so if it cannot be built or
 # started this says so and exits 0, and the rest of the install or update carries on.
 set -uo pipefail

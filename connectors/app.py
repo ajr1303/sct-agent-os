@@ -15034,6 +15034,9 @@ async def voice_transcribe(request: Request, _auth=Depends(require_auth)):
 VIDEOS_PER_DAY = int(os.environ.get("VIDEOS_PER_DAY") or 6)            # paid footage
 RENDERS_PER_DAY = int(os.environ.get("RENDERS_PER_DAY") or 40)         # code-built
 RENDER_URL = (os.environ.get("RENDER_URL") or "http://renderer:8010").rstrip("/")
+RENDER_IMAGES_PER_HOUR = int(os.environ.get("RENDER_IMAGES_PER_HOUR") or 120)   # code-built pictures, each slide counts
+_PIC_SHAPES = {"portrait": "540 wide by 675 tall", "square": "540 by 540", "tall": "540 wide by 960 tall", "wide": "960 wide by 540 tall"}
+_RENDER_MUSIC = ("upbeat", "calm")
 VIDEO_WAIT_S, VIDEO_POLL_S = 100, 5
 _VID_RATIOS = {"tall": "9:16", "wide": "16:9", "square": "1:1"}
 # "full": the model takes length, resolution and sound in the documented form. Others are sent
@@ -15074,11 +15077,19 @@ def _vid_choice():
     return svc, model or _VID_SERVICES[svc]["models"][0][0], keys.get(svc) or ""
 
 
-def _render_ready():
+def _render_health():
+    """What the renderer on this install can do, or None when it is not running. A build from
+    before 0.96 answers without "images" and "music"."""
     try:
-        return httpx.get(RENDER_URL + "/health", timeout=2.0).status_code == 200
+        r = httpx.get(RENDER_URL + "/health", timeout=2.0)
+        j = r.json() if r.status_code == 200 else None
+        return j if isinstance(j, dict) else None
     except Exception:
-        return False
+        return None
+
+
+def _render_ready():
+    return _render_health() is not None
 
 
 def _vid_public():
@@ -15286,10 +15297,10 @@ def _vid_watch(jid):
         pass
 
 
-def _render_run(jid, html, shape, secs):
+def _render_run(jid, html, shape, secs, track=""):
     """Background: hand the page to the renderer and file what comes back."""
     try:
-        r = httpx.post(RENDER_URL + "/render", json={"html": html, "shape": shape, "seconds": secs}, timeout=900.0)
+        r = httpx.post(RENDER_URL + "/render", json={"html": html, "shape": shape, "seconds": secs, "music": track}, timeout=900.0)
         if r.status_code != 200:
             try:
                 why = str(r.json().get("detail") or "")
@@ -15383,39 +15394,211 @@ def t_generate_video(a):
     return _vid_wait(jid)
 
 
-_RENDER_HELP = ("Write ONE complete web page (starting with <!doctype html>) that plays the animation by itself from the moment it "
-                "loads: CSS animations and transitions, inline SVG, canvas and plain JavaScript all work. The page is %s; size "
-                "things in vw and vh so it fills the frame, keep text large and well inside the edges, and make the last second a "
-                "steady end card. Nothing is loaded from the internet: no links to fonts, scripts, styles, pictures or video. Use "
-                "system fonts (Inter, Arial, Georgia, DejaVu). To show a picture from Chat, use its address exactly, for example "
+_BRAND_FONTS = "Inter, IBM Plex Sans, Montserrat, Roboto, Open Sans, Lato, Liberation Sans (looks like Arial), DejaVu Sans, DejaVu Serif"
+_RENDER_HELP = ("Write ONE complete web page (starting with <!doctype html>): CSS, inline SVG, canvas and plain JavaScript all work. "
+                "The page is %s; size things in vw and vh so it fills the frame, and keep text large and well inside the edges. A "
+                "video plays by itself from the moment it loads, shows its opening words in the very first frame, and holds a steady "
+                "end card for the last two seconds. Nothing is loaded from the internet: no links to fonts, scripts, styles, pictures "
+                "or video. These typefaces are installed: " + _BRAND_FONTS + ". Call brand_kit first for the business's colours, "
+                "typefaces and logo. To show a picture from Chat, use its address exactly, for example "
                 "<img src=\"/api/connectors/chat/files/4\">.")
+
+
+# ---- Brand kit. The business's own look, kept once so every picture and video an agent builds
+# matches it: name, colours, typefaces, a line on how the business sounds, and the logo. The owner
+# sets it by telling the Chat assistant; agents read it with brand_kit before they design anything.
+# The logo is kept here (not with the chat files, which are cleared out over time) and a page
+# shows it with <img src="/api/connectors/brand/logo">, which is swapped for the picture itself
+# before the page is rendered.
+BRAND_LOGO_MAX = 1024 * 1024
+_BRAND_TEXT = {"name": 80, "tagline": 160, "website": 120, "voice": 400, "heading_font": 40, "body_font": 40}
+_BRAND_COLOURS = ("background", "text", "accent", "second_accent")
+_BRAND_LOGO_RX = r"""((?:src|href)\s*=\s*["']?|url\(\s*["']?)(?:/api/connectors)?/brand/logo(?:\?[^"')\s>]*)?"""
+
+
+def _brand():
+    try:
+        d = json.loads(_kv_get("brand_kit") or "{}")
+    except ValueError:
+        d = {}
+    return d if isinstance(d, dict) else {}
+
+
+def _brand_logo():
+    """The saved logo as a data: address, or ''."""
+    v = _kv_get("brand_logo") or ""
+    kind, _, b64 = v.partition(";")
+    return "data:image/%s;base64,%s" % (kind, b64) if kind and b64 else ""
+
+
+def _brand_text():
+    d, logo = _brand(), bool(_brand_logo())
+    if not d and not logo:
+        return ("No brand kit is saved yet. Use a clean, modern look (a dark background, white text, one bright accent colour) "
+                "and tell the owner in one line that they can say \"save our brand kit\" in Chat with their colours, typefaces "
+                "and logo so everything matches from then on.")
+    out = ["The brand kit. Use it for every picture and video unless the owner asks for something else."]
+    for k, label in (("name", "Business"), ("tagline", "Tagline"), ("website", "Website")):
+        if d.get(k):
+            out.append("%s: %s" % (label, d[k]))
+    cols = ["%s %s" % (c.replace("_", " "), d[c]) for c in _BRAND_COLOURS if d.get(c)]
+    if cols:
+        out.append("Colours: " + ", ".join(cols))
+    if d.get("heading_font") or d.get("body_font"):
+        out.append("Typefaces: headings %s; body %s" % (d.get("heading_font") or "not set", d.get("body_font") or "not set"))
+    if d.get("voice"):
+        out.append("How the business sounds: " + d["voice"])
+    out.append("Logo: " + ("saved. Show it in a page with <img src=\"/api/connectors/brand/logo\"> (give it a width; it keeps its shape)."
+                           if logo else "none saved, so write the business name in text."))
+    return "\n".join(out)
+
+
+def t_brand_kit(a):
+    return _brand_text()
+
+
+def t_set_brand_kit(a):
+    d, changed = _brand(), []
+    for k, lim in _BRAND_TEXT.items():
+        if k in a and a[k] is not None:
+            v = re.sub(r"\s+", " ", str(a[k])).strip()[:lim]
+            if k.endswith("_font") and v and not re.match(r"^[A-Za-z0-9 ,'-]+$", v):
+                raise ToolError("%s must be a typeface name, for example Montserrat. These are available: %s." % (k, _BRAND_FONTS))
+            if k == "website":
+                v = re.sub(r"^https?://", "", v, flags=re.I).rstrip("/")
+            d[k] = v
+            changed.append(k.replace("_", " "))
+    for k in _BRAND_COLOURS:
+        if k in a and a[k] is not None:
+            v = str(a[k]).strip()
+            if v and not re.match(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$", v):
+                raise ToolError("%s must be a colour code such as #0a1428." % k.replace("_", " "))
+            d[k] = v.lower()
+            changed.append(k.replace("_", " "))
+    logo = str(a.get("logo") or "").strip().lstrip("#")
+    if logo:
+        m = re.match(r"^(?:.*?/chat/files/|file\s*#?\s*)?(\d{1,9})$", logo, re.I)
+        f = _chat_get(int(m.group(1)), with_data=True) if m else None
+        if not f or f.get("image") not in ("png", "jpeg", "webp", "gif") or not f.get("data"):
+            raise ToolError("logo must be the file number of a picture the owner attached in Chat (PNG works best).")
+        if len(f["data"]) > BRAND_LOGO_MAX:
+            raise ToolError("That logo file is over 1 MB. Ask the owner for a smaller PNG.")
+        _kv_set("brand_logo", "%s;%s" % (f["image"], base64.b64encode(f["data"]).decode()))
+        changed.append("logo")
+    elif str(a.get("remove_logo", "")).lower() in ("true", "1", "yes"):
+        _kv_set("brand_logo", "")
+        changed.append("logo removed")
+    if not changed:
+        raise ToolError("Nothing to save. Give at least one of: name, tagline, website, voice, background, text, accent, "
+                        "second_accent, heading_font, body_font, logo.")
+    _kv_set("brand_kit", json.dumps({k: v for k, v in d.items() if v}))
+    return "Saved (%s). This is the brand kit now:\n%s" % (", ".join(changed), _brand_text())
+
+
+def _render_prepare(html, size):
+    """Check a page an agent wrote and put the pictures it points at inside it."""
+    if len(html) < 200 or "<" not in html:
+        raise ToolError(_RENDER_HELP % size)
+    if re.search(r"""(?:src|href)\s*=\s*["']?\s*(?:https?:)?//|url\(\s*["']?\s*(?:https?:)?//|@import""", html, re.I):
+        raise ToolError("The page links to something on the internet, which cannot be loaded. " + _RENDER_HELP % size)
+
+    def embed(m):       # pictures from Chat travel inside the page
+        f = _chat_get(int(m.group(2)), with_data=True)
+        if not f or not f.get("image") or not f.get("data"):
+            raise ToolError("File #%s is not a picture that can be shown." % m.group(2))
+        return "%sdata:image/%s;base64,%s" % (m.group(1), f["image"], base64.b64encode(f["data"]).decode())
+    html = re.sub(r"""((?:src|href)\s*=\s*["']?|url\(\s*["']?)(?:/api/connectors)?/chat/files/(\d{1,9})(?:\?[^"')\s>]*)?""", embed, html, flags=re.I)
+    if re.search(_BRAND_LOGO_RX, html, re.I):
+        logo = _brand_logo()
+        if not logo:
+            raise ToolError("The page shows the brand logo, but no logo is saved. Write the business name in text instead, "
+                            "and tell the owner they can attach their logo in Chat and say \"save this as our logo\".")
+        html = re.sub(_BRAND_LOGO_RX, lambda m: m.group(1) + logo, html, flags=re.I)
+    if len(html) > 11 * 1024 * 1024:
+        raise ToolError("The page and its pictures are too large. Use fewer or smaller pictures.")
+    return html
+
+
+_RENDER_OFF = ("The video and picture maker is not running on this install, so this cannot be made right now. Tell the owner "
+               "exactly that, and that running the update starts it.")
+
+
+def t_render_image(a):
+    html = str(a.get("html") or "")
+    shape = str(a.get("shape") or "portrait").strip().lower()
+    if shape not in _PIC_SHAPES:
+        raise ToolError("shape must be portrait, square, tall or wide.")
+    html = _render_prepare(html, _PIC_SHAPES[shape])
+    h = _render_health()
+    if h is None:
+        raise ToolError(_RENDER_OFF + " Do not use generate_image in its place unless the owner agrees: it costs money and cannot be trusted with exact words.")
+    if not h.get("images"):
+        raise ToolError("The maker on this install is an older build that only makes videos. Tell the owner that running the update "
+                        "adds designed pictures and carousels.")
+    cut = (_now() - datetime.timedelta(hours=1)).isoformat()
+    with closing(_chat_db()) as con:
+        made = con.execute("SELECT count(*) FROM chat_files WHERE kind='rendered' AND created_at>?", (cut,)).fetchone()[0]
+    if made >= RENDER_IMAGES_PER_HOUR:
+        raise ToolError("The hourly limit of %d designed pictures has been reached. Try again later." % RENDER_IMAGES_PER_HOUR)
+    try:
+        r = httpx.post(RENDER_URL + "/render-image", json={"html": html, "shape": shape}, timeout=180.0)
+    except Exception as e:
+        raise ToolError("The picture maker did not answer (%s). Try once more in a minute." % type(e).__name__)
+    if r.status_code != 200:
+        try:
+            why = str(r.json().get("detail") or "")
+        except Exception:
+            why = ""
+        raise ToolError((why or "The page could not be turned into pictures.") + " If the page itself was at fault, fix it and try again.")
+    try:
+        pics = [base64.b64decode(x) for x in (r.json().get("images") or [])]
+    except Exception:
+        pics = []
+    pics = [x for x in pics if _img_kind(x) == "png"][:10]
+    if not pics:
+        raise ToolError("No picture came back. Check that the page has visible content and try again.")
+    title = re.sub(r"\.(png|jpe?g|webp|gif)$", "", _proj_clean_name(a.get("title"), 60) or "picture", flags=re.I)
+    about = re.sub(r"\s+", " ", str(a.get("about") or ""))[:300]
+    ids = []
+    try:
+        for i, data in enumerate(pics):
+            name = "%s.png" % title if len(pics) == 1 else "%s-%d.png" % (title, i + 1)
+            ids.append(_chat_add(name, data, kind="rendered", prompt="designed picture: " + about,
+                                 made_by=_proj_clean_name(a.get("made_by"), 60))["id"])
+    except ValueError as e:
+        raise ToolError(str(e))
+    show = "\n".join("![%s %d](/api/connectors/chat/files/%d)" % (title, i + 1, fid) for i, fid in enumerate(ids))
+    if len(ids) == 1:
+        post = "pass image_url=\"%d\" to draft_social_post" % ids[0]
+    else:
+        post = ("pass images=[%s] to draft_social_post to post them as one carousel, in that order (X takes at most 4)"
+                % ", ".join("\"%d\"" % i for i in ids))
+    return ("%d picture%s made (%s). To show %s to the owner, put %s in your answer exactly as written, each on its own line:\n%s\n"
+            "For a social post, %s. Do not describe anything as posted or published: nothing has been posted anywhere."
+            % (len(ids), "" if len(ids) == 1 else "s", ", ".join("file #%d" % i for i in ids), "it" if len(ids) == 1 else "them",
+               "this line" if len(ids) == 1 else "these lines", show, post))
 
 
 def t_render_video(a):
     html = str(a.get("html") or "")
     shape = _vid_shape(a)
     size = {"tall": "540 wide by 960 tall", "wide": "960 wide by 540 tall", "square": "540 by 540"}[shape]
-    if len(html) < 200 or "<" not in html:
-        raise ToolError(_RENDER_HELP % size)
+    track = str(a.get("music") or "").strip().lower()
+    track = "" if track in ("", "none", "no", "false", "silent") else track
+    if track and track not in _RENDER_MUSIC:
+        raise ToolError("music must be upbeat, calm or none.")
+    html = _render_prepare(html, size)
     secs = int(_num(a.get("seconds"), 3) or 8)
     if secs > 60:
         raise ToolError("seconds can be 3 to 60. Make a 60 second video, or split it into parts.")
-    if re.search(r"""(?:src|href)\s*=\s*["']?\s*(?:https?:)?//|url\(\s*["']?\s*(?:https?:)?//|@import""", html, re.I):
-        raise ToolError("The page links to something on the internet, which cannot be loaded. " + _RENDER_HELP % size)
-    if not _render_ready():
-        raise ToolError("The video maker is not running on this install, so no video can be made right now. Tell the owner exactly "
-                        "that, and that running the update starts it. Do not make a picture in its place: tell the owner the video could not be made, and why.")
-
-    def embed(m):       # pictures from Chat travel inside the page
-        f = _chat_get(int(m.group(2)), with_data=True)
-        if not f or not f.get("image") or not f.get("data"):
-            raise ToolError("File #%s is not a picture that can be shown in the video." % m.group(2))
-        return "%sdata:image/%s;base64,%s" % (m.group(1), f["image"], base64.b64encode(f["data"]).decode())
-    html = re.sub(r"""((?:src|href)\s*=\s*["']?|url\(\s*["']?)(?:/api/connectors)?/chat/files/(\d{1,9})(?:\?[^"')\s>]*)?""", embed, html, flags=re.I)
-    if len(html) > 11 * 1024 * 1024:
-        raise ToolError("The page and its pictures are too large. Use fewer or smaller pictures.")
+    h = _render_health()
+    if h is None:
+        raise ToolError(_RENDER_OFF + " Do not make a picture in its place: tell the owner the video could not be made, and why.")
+    if track and track not in (h.get("music") or []):
+        raise ToolError("The video maker on this install is an older build without music. Make the video with music set to none, "
+                        "and tell the owner that running the update adds music.")
     jid = _vid_job("code", "", a, re.sub(r"\s+", " ", str(a.get("about") or ""))[:300], secs, RENDERS_PER_DAY, "rendered videos")
-    threading.Thread(target=_render_run, args=(jid, html, shape, secs), daemon=True).start()
+    threading.Thread(target=_render_run, args=(jid, html, shape, secs, track), daemon=True).start()
     return _vid_wait(jid)
 
 
@@ -15913,19 +16096,61 @@ MCP_TOOLS = {
         _schema({"file": {"type": "string", "description": "The number N from [attached file #N ...]"},
                  "start": {"type": "integer", "description": "Character to start from (default 0)"}}, ("file",))),
     "render_video": (t_render_video, "all",
-        "Make a short video (3 to 60 seconds, silent) by writing it as an animated web page, which is then filmed frame by frame "
+        "Make a short video (3 to 60 seconds) by writing it as an animated web page, which is then filmed frame by frame "
         "into an MP4. Best for branded reels, announcements, tips, quotes, statistics, and slideshows of the owner's pictures: "
         "moving text, shapes, colours and pictures. It costs nothing per video. Pass the whole page as html: one complete page "
-        "that plays by itself from the moment it loads, sized with vw and vh, with nothing loaded from the internet. A picture "
-        "from Chat can be shown with its address, for example <img src=\"/api/connectors/chat/files/4\">. Tall (540 by 960) is "
+        "that plays by itself from the moment it loads, sized with vw and vh, with nothing loaded from the internet. Call "
+        "brand_kit first so it matches the business, and load the making-reels-and-carousels skill if you have it. Put the "
+        "opening words on screen in the very first frame, put every spoken idea on screen as text (most people watch without "
+        "sound), keep text out of the top 12% and bottom 20% of a tall video, and end on a steady card that says what to do "
+        "next. Set music to upbeat or calm for a background track made on this server (free to use anywhere); it is silent "
+        "otherwise. A picture from Chat can be shown with its address, for example "
+        "<img src=\"/api/connectors/chat/files/4\">. Tall (540 by 960) is "
         "the default, for reels. If the answer says it is still rendering, call video_status. It cannot make realistic footage "
         "of people, places or products: use generate_video for that.",
         _schema({"html": {"type": "string", "description": "The complete animated page, starting with <!doctype html>"},
                  "seconds": {"type": "integer", "description": "3 to 60. Default 8. Use the length the owner asked for."},
                  "shape": {"type": "string", "enum": ["tall", "wide", "square"], "description": "tall for reels and stories (the default)"},
+                 "music": {"type": "string", "enum": ["none", "upbeat", "calm"], "description": "A background track. upbeat suits promotions and announcements, calm suits tips and quotes. Default none."},
                  "title": {"type": "string", "description": "Two or three words to name the file"},
                  "about": {"type": "string", "description": "One line on what the video shows"},
                  "agent_id": {"type": "string"}}, ("html",))),
+    "render_image": (t_render_image, "all",
+        "Make designed pictures by writing them as a web page, which is then photographed: a post graphic, a quote card, an "
+        "announcement, a flyer, or a swipeable carousel of up to 10 slides. Use this, not generate_image, whenever the picture "
+        "carries words, numbers, a logo or the business's colours: the text comes out exactly as written and it costs nothing "
+        "per picture. For a carousel, make each slide an element with class \"slide\" that is exactly 100vw wide and 100vh "
+        "tall, one after another down the page; every slide becomes one picture, in order. A page with no slide elements "
+        "becomes one picture. Call brand_kit first so it matches the business. Make slide 1 a bold claim that earns the swipe, "
+        "give each slide one idea in few words, show progress (2 of 6), and make the last slide say what to do next. Size "
+        "things in vw and vh, keep text large, and load nothing from the internet. Portrait (540 by 675) is the default and "
+        "takes the most room in a feed. It cannot make photographs or illustrations: use generate_image for those.",
+        _schema({"html": {"type": "string", "description": "The complete page, starting with <!doctype html>"},
+                 "shape": {"type": "string", "enum": ["portrait", "square", "tall", "wide"],
+                           "description": "portrait for feed posts and carousels (the default), square for feed posts, tall for stories, wide for banners and link previews"},
+                 "title": {"type": "string", "description": "Two or three words to name the files"},
+                 "about": {"type": "string", "description": "One line on what the pictures show"},
+                 "made_by": {"type": "string", "description": "Your agent name"},
+                 "agent_id": {"type": "string"}}, ("html",))),
+    "brand_kit": (t_brand_kit, "all",
+        "The business's look: its name, colours, typefaces, how it sounds, and how to show its logo. Call it before you "
+        "design a picture or a video with render_image or render_video, and before writing a post in the business's voice.",
+        _schema({"agent_id": {"type": "string"}}, ())),
+    "set_brand_kit": (t_set_brand_kit, "chat",
+        "Save or change the business's brand kit when the owner tells you their colours, typefaces, tagline or logo. Only "
+        "what you pass is changed. Colours are codes such as #0a1428. For the logo, pass the file number of a picture the "
+        "owner attached in Chat. Use only what the owner gave you; never invent brand details.",
+        _schema({"name": {"type": "string", "description": "The business name as it should appear"},
+                 "tagline": _S, "website": {"type": "string", "description": "As it should be shown, for example example.com"},
+                 "background": {"type": "string", "description": "Background colour code"},
+                 "text": {"type": "string", "description": "Main text colour code"},
+                 "accent": {"type": "string", "description": "Main accent colour code"},
+                 "second_accent": {"type": "string", "description": "Optional second accent colour code"},
+                 "heading_font": {"type": "string", "description": "Typeface for headings. Installed: " + _BRAND_FONTS},
+                 "body_font": {"type": "string", "description": "Typeface for body text"},
+                 "voice": {"type": "string", "description": "One or two sentences on how the business sounds"},
+                 "logo": {"type": "string", "description": "File number of the logo picture attached in Chat"},
+                 "remove_logo": {"type": "boolean"}}, ())),
     "generate_video": (t_generate_video, "all",
         "Make one short video of filmed-looking footage (4 to 15 seconds, usually with sound) from a description, using the video "
         "service the owner has set up. Use it when the owner wants realistic or cinematic footage. For branded text-and-graphics "
@@ -15945,7 +16170,8 @@ MCP_TOOLS = {
         "Check a video that was still rendering when generate_video answered. Gives the file when it is ready.",
         _schema({"job": {"type": "integer"}, "agent_id": {"type": "string"}}, ("job",))),
     "generate_image": (t_generate_image, "all",
-        "Make one picture from a description, for example for a social media post. For a video, reel or clip use render_video or generate_video instead; if a video was asked for and could not be made, say so and never send a picture in its place. Write a full prompt: "
+        "Make one picture from a description: a photograph or an illustration. For a picture that carries words, numbers, a logo "
+        "or the business's colours (a post graphic, a quote card, a carousel) use render_image instead, which is exact and free. For a video, reel or clip use render_video or generate_video instead; if a video was asked for and could not be made, say so and never send a picture in its place. Write a full prompt: "
         "subject, setting, style, colours, mood, and any exact words that must appear in the picture. "
         "Costs money per image, so make one, show it, and ask before making variations. Never make a "
         "picture of a real, named person, or one meant to pass as a real photo of a real event.",
@@ -16081,7 +16307,7 @@ _REMOTE_TOOL_NAMES = ("list_agents", "complete_task", "need_owner_input", "split
                       "save_project_note", "connected_apps", "app_action", "app_get", "propose_action", "my_devices", "social_accounts", "draft_social_post",
                       "social_calendar", "social_results", "propose_social_change",
                       "discord_overview", "discord_read", "social_history", "social_comments",
-                      "social_inbox", "draft_comment_reply", "generate_video", "render_video", "video_status",
+                      "social_inbox", "draft_comment_reply", "generate_video", "render_video", "video_status", "render_image", "brand_kit",
                       "vault_list", "vault_run", "vault_files", "vault_result", "vault_read", "vault_new_login")
 _REMOTE_HELP = ("Task tools for an agent working an assigned task: split_task when the job will not fit in "
                 "one run, complete_task when it is finished, hand_off_task to pass it to a colleague, "

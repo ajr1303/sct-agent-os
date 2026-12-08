@@ -1,14 +1,22 @@
-"""Turns one self-contained animated web page into an MP4.
+"""Turns one self-contained web page into an MP4, or into still pictures.
 
 The page is loaded in a headless browser with the clock taken over, stepped one frame at a
 time, photographed, and the frames are encoded. Nothing here can reach the network: the
 container sits on a network with no way out, and the browser is told to refuse every
 request that is not already inside the page.
 """
+import base64
+import io
 import os
 import subprocess
 import tempfile
 import threading
+import wave
+
+try:                      # only the music needs it; without it videos are silent, as before
+    import numpy as np
+except Exception:         # pragma: no cover
+    np = None
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
@@ -18,7 +26,10 @@ from playwright.sync_api import sync_playwright
 MAX_SECONDS = 60
 FPS = 30
 MAX_HTML = 12 * 1024 * 1024
-_SIZES = {"tall": (540, 960), "wide": (960, 540), "square": (540, 540)}     # drawn at 2x: 1080 wide for tall
+# Drawn at 2x: tall is 1080 by 1920, portrait 1080 by 1350 (the tallest a feed post may be).
+_SIZES = {"tall": (540, 960), "wide": (960, 540), "square": (540, 540), "portrait": (540, 675)}
+MAX_SLIDES = 10
+MUSIC = ("upbeat", "calm")
 _lock = threading.Lock()
 PAGE_URL = "http://video.invalid/"       # never fetched: the page is handed to the browser directly
 
@@ -54,46 +65,137 @@ CLOCK = r"""(() => {
   };
 })()"""
 
+def music(kind: str, seconds: float) -> bytes:
+    """A background track made here from sine waves, so it belongs to nobody: soft chords, a bass
+    note and plucked notes, in stereo, faded in and out to fit the length. Returns a WAV file."""
+    if np is None or kind not in MUSIC:
+        raise RuntimeError("no music")
+    calm = kind == "calm"
+    sr, T = 44100, float(seconds)
+    t = np.arange(int(sr * T)) / sr
+    beat = 60.0 / (76 if calm else 96)
+    bar = 4 * beat
+    chords = [[57, 60, 64, 69], [53, 57, 60, 65], [48, 55, 60, 64], [55, 59, 62, 67]]
+    if calm:
+        chords = [chords[2], chords[0], chords[1], chords[3]]
+    L, R = np.zeros_like(t), np.zeros_like(t)
 
-def render(html: str, shape: str = "tall", seconds: float = 8.0) -> bytes:
+    def hz(m):
+        return 440.0 * 2 ** ((m - 69) / 12.0)
+
+    def add(buf, at, piece, gain):
+        a0 = int(at * sr)
+        if a0 >= len(buf):
+            return
+        a1 = min(len(buf), a0 + len(piece))
+        buf[a0:a1] += piece[:a1 - a0] * gain
+
+    start = 0.0 if T < 8 else bar          # the beat comes in after one bar on a longer video
+    for b in range(int(T / bar) + 1):
+        ch = chords[b % 4]
+        x = np.arange(int((bar + 0.4) * sr)) / sr
+        e = np.clip(x / 0.5, 0, 1) * np.clip((x[-1] - x) / 0.6, 0, 1)
+        for i, m in enumerate(ch):
+            f = hz(m)
+            w = (np.sin(2 * np.pi * f * x) + np.sin(2 * np.pi * f * 1.004 * x + 1) / 1.3
+                 + np.sin(2 * np.pi * f * 0.996 * x + 2) / 1.3 + 0.25 * np.sin(2 * np.pi * 2 * f * x)) * e
+            pan = 0.35 + 0.1 * i
+            add(L, b * bar, w, 0.045 * (1 - pan))
+            add(R, b * bar, w, 0.045 * pan)
+        fb = hz(ch[0] - 12)
+        bass = (np.sin(2 * np.pi * fb * x) + 0.3 * np.sin(2 * np.pi * 2 * fb * x)) * e
+        add(L, b * bar, bass, 0.11)
+        add(R, b * bar, bass, 0.11)
+        y = np.arange(int(0.9 * sr)) / sr
+        for k in range(8):
+            at = b * bar + k * beat / 2
+            soft = calm or at < start
+            if at > T - 2 or (soft and k % 4 and not (calm and k % 2 == 0)):
+                continue
+            m = ch[[0, 2, 1, 3, 2, 3, 1, 2][k]] + 12
+            pluck = np.sin(2 * np.pi * hz(m) * y) * np.exp(-y * 5.5) * np.clip(y / 0.004, 0, 1)
+            pn = 0.3 if k % 2 else 0.7
+            add(L, at, pluck, (0.06 if soft else 0.085) * (1 - pn))
+            add(R, at, pluck, (0.06 if soft else 0.085) * pn)
+        if not calm:
+            z = np.arange(int(0.35 * sr)) / sr
+            kick = np.sin(2 * np.pi * (48 * z + 5 * (1 - np.exp(-z * 18)))) * np.exp(-z * 11)
+            for k in (0, 2):
+                at = b * bar + k * beat
+                if start <= at <= T - 3:
+                    add(L, at, kick, 0.22)
+                    add(R, at, kick, 0.22)
+    fade = np.clip(t / min(1.2, T / 4), 0, 1) * np.clip((T - t) / min(2.2, T / 3), 0, 1)
+    st = np.stack([L, R], 1) * fade[:, None]
+    st = np.tanh(st * 1.6) / np.tanh(1.6)
+    st *= 0.6 / max(1e-9, float(np.abs(st).max()))
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((st * 32767).astype("<i2").tobytes())
+    return out.getvalue()
+
+
+def _open(pw, html, w, h):
+    """A browser page holding html, with its clock taken over and the network shut."""
+    browser = pw.chromium.launch(
+        executable_path=os.environ.get("CHROME_PATH") or None,
+        args=["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--host-resolver-rules=MAP * ~NOTFOUND",
+              "--disable-background-networking", "--mute-audio"])
+    try:
+        ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=2, java_script_enabled=True,
+                                  service_workers="block", accept_downloads=False)
+
+        # Everything the page needs must already be inside it.
+        def gate(route):
+            u = route.request.url
+            if u == PAGE_URL:
+                route.fulfill(status=200, content_type="text/html; charset=utf-8", body=html)
+            elif u.startswith(("data:", "about:", "blob:")):
+                route.continue_()
+            else:
+                route.abort()
+        ctx.route("**/*", gate)
+        page = ctx.new_page()
+        page.set_default_timeout(20000)
+        page.add_init_script(CLOCK)
+        page.goto(PAGE_URL, wait_until="load")
+        page.evaluate("() => document.fonts && document.fonts.ready.then(() => 1)")
+    except Exception:
+        browser.close()
+        raise
+    return browser, page
+
+
+def render(html: str, shape: str = "tall", seconds: float = 8.0, track: str = "") -> bytes:
     w, h = _SIZES.get(shape, _SIZES["tall"])
     seconds = max(2.0, min(float(seconds), float(MAX_SECONDS)))
     frames = int(round(seconds * FPS))
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         out = os.path.join(tmp, "out.mp4")
+        sound = ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
+        if track in MUSIC and np is not None:
+            wav = os.path.join(tmp, "music.wav")
+            with open(wav, "wb") as f:
+                f.write(music(track, seconds))
+            sound = ["-i", wav]
         enc = subprocess.Popen(
-            ["ffmpeg", "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", str(FPS), "-c:v", "mjpeg", "-i", "-",
-             "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-shortest",
+            ["ffmpeg", "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", str(FPS), "-c:v", "mjpeg", "-i", "-"]
+            + sound + ["-shortest",
              "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(FPS),
-             "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", out],
+             "-c:a", "aac", "-b:a", "160k" if len(sound) == 2 else "96k", "-movflags", "+faststart", out],
             stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-        browser = pw.chromium.launch(
-            executable_path=os.environ.get("CHROME_PATH") or None,
-            args=["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--host-resolver-rules=MAP * ~NOTFOUND",
-                  "--disable-background-networking", "--mute-audio"])
+        browser = None
         try:
-            ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=2, java_script_enabled=True,
-                                      service_workers="block", accept_downloads=False)
-            # Everything the page needs must already be inside it.
-            def gate(route):
-                u = route.request.url
-                if u == PAGE_URL:
-                    route.fulfill(status=200, content_type="text/html; charset=utf-8", body=html)
-                elif u.startswith(("data:", "about:", "blob:")):
-                    route.continue_()
-                else:
-                    route.abort()
-            ctx.route("**/*", gate)
-            page = ctx.new_page()
-            page.set_default_timeout(20000)
-            page.add_init_script(CLOCK)
-            page.goto(PAGE_URL, wait_until="load")
-            page.evaluate("() => document.fonts && document.fonts.ready.then(() => 1)")
+            browser, page = _open(pw, html, w, h)
             for i in range(frames):
                 page.evaluate("t => window.__tick(t)", i * 1000.0 / FPS)
                 enc.stdin.write(page.screenshot(type="jpeg", quality=92, animations="allow", caret="hide"))
         finally:
-            browser.close()
+            if browser:
+                browser.close()
             try:
                 enc.stdin.close()
             except Exception:
@@ -105,6 +207,29 @@ def render(html: str, shape: str = "tall", seconds: float = 8.0) -> bytes:
             return f.read()
 
 
+def render_images(html: str, shape: str = "portrait", at: float = 4.0) -> list:
+    """Still pictures of a page, as PNG. Each element with class "slide" becomes one picture, in
+    page order; a page with none is one picture. The clock is moved on first, so anything that
+    animates in has arrived."""
+    w, h = _SIZES.get(shape, _SIZES["portrait"])
+    at = max(0.0, min(float(at), 30.0))
+    with sync_playwright() as pw:
+        browser, page = _open(pw, html, w, h)
+        try:
+            for ms in (0.0, at * 500.0, at * 1000.0):
+                page.evaluate("t => window.__tick(t)", ms)
+            boxes = page.evaluate(
+                "() => [...document.querySelectorAll('.slide')].map(e => { const r = e.getBoundingClientRect();"
+                " return [r.left + window.scrollX, r.top + window.scrollY, r.width, r.height]; })")
+            boxes = [b for b in boxes if b[2] >= 8 and b[3] >= 8][:MAX_SLIDES]
+            if not boxes:
+                return [page.screenshot(type="png", animations="allow", caret="hide")]
+            return [page.screenshot(type="png", animations="allow", caret="hide", full_page=True,
+                                    clip={"x": x, "y": y, "width": w, "height": h}) for x, y, _, _ in boxes]
+        finally:
+            browser.close()
+
+
 app = FastAPI()
 
 
@@ -112,23 +237,47 @@ class RenderIn(BaseModel):
     html: str
     shape: str = "tall"
     seconds: float = 8.0
+    music: str = ""
+
+
+class ImageIn(BaseModel):
+    html: str
+    shape: str = "portrait"
+    at: float = 4.0
 
 
 @app.get("/health")
 def health():
-    return {"ok": True, "max_seconds": MAX_SECONDS}
+    # "images" and "music" tell the caller what this build can do: an older one answers with neither.
+    return {"ok": True, "max_seconds": MAX_SECONDS, "images": True, "max_slides": MAX_SLIDES,
+            "music": list(MUSIC) if np is not None else []}
 
 
-@app.post("/render")
-def render_route(b: RenderIn):
-    if not b.html.strip() or len(b.html.encode("utf-8", "ignore")) > MAX_HTML:
-        raise HTTPException(status_code=400, detail="The page is empty or too large.")
+def _locked(work):
     if not _lock.acquire(timeout=400):          # one render at a time keeps memory bounded
         raise HTTPException(status_code=503, detail="Another video is still rendering. Try again in a minute.")
     try:
-        data = render(b.html, b.shape, b.seconds)
+        return work()
     except Exception as e:
         raise HTTPException(status_code=500, detail=("The page could not be rendered: %s" % e)[:400])
     finally:
         _lock.release()
+
+
+def _checked(html):
+    if not html.strip() or len(html.encode("utf-8", "ignore")) > MAX_HTML:
+        raise HTTPException(status_code=400, detail="The page is empty or too large.")
+
+
+@app.post("/render-image")
+def render_image_route(b: ImageIn):
+    _checked(b.html)
+    pics = _locked(lambda: render_images(b.html, b.shape, b.at))
+    return {"images": [base64.b64encode(p).decode() for p in pics]}
+
+
+@app.post("/render")
+def render_route(b: RenderIn):
+    _checked(b.html)
+    data = _locked(lambda: render(b.html, b.shape, b.seconds, b.music))
     return Response(content=data, media_type="video/mp4")
