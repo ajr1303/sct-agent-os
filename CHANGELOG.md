@@ -2,6 +2,15 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.95.0] — 2026-12-08
+
+Email: approve in the dashboard, and new emails
+- Email an agent writes no longer goes to the mailbox's Drafts folder, where nothing told the owner it was there. It waits in the dashboard: as a card under Tasks, Needs you, and on the Mailboxes page under "Waiting for you" with the full text.
+- Approve sends it from that mailbox. Decline discards it. On the Mailboxes page the owner can change the wording, the subject or who it goes to first. Nothing is ever sent without that press, a double press cannot send twice, and the agent is told the outcome on its task.
+- New tool `draft_email`: an agent can write a new email to one to five addresses, not only a reply. It must say why in one line, and security messages (codes, password resets) are refused.
+- Sending uses the mailbox's own account. Gmail, Microsoft 365, Yahoo and iCloud are known; a hosted domain uses the mailbox's own server on ports 465 and 587, or the one set under "Sending server" on that mailbox. A send that fails stays waiting with the reason and a "Try sending again" button.
+- The sent copy is filed in the mailbox's Sent folder where the provider does not do that itself.
+
 ## [0.94.1] — 2026-12-07
 
 The Chat assistant knows its own name

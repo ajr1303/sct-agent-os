@@ -59,3 +59,22 @@
 .sm-act-h{font-size:11px;letter-spacing:.08em;text-transform:uppercase;opacity:.6;margin-bottom:4px}
 .sm-act-row{display:flex;gap:12px;font-size:13px;line-height:1.4}
 .sm-act-when{flex:none;opacity:.55;font-variant-numeric:tabular-nums}
+
+/* Email waiting for the owner's approval */
+.sm-out{margin:0 0 18px;display:flex;flex-direction:column;gap:10px}
+.sm-out-h{font-size:15px;font-weight:700;display:flex;gap:10px;align-items:center}
+.sm-out-item{padding:14px 16px;display:flex;flex-direction:column;gap:8px}
+.sm-out-meta{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:12.5px;color:#b9cad8}
+.sm-out-why{font-size:13.5px;color:#d5e2ec}
+.sm-out-line{font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.sm-out-body{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14.5px;line-height:1.55;color:#f1f7fb;background:rgba(255,255,255,.04);border:1px solid var(--color-border,rgba(255,255,255,.14));padding:12px 14px;margin-top:6px;max-height:340px;overflow:auto}
+.sm-out-edit{display:flex;flex-direction:column;gap:8px}
+.sm-out-ta{resize:vertical;line-height:1.5;min-height:160px}
+.sm-out-recent{margin-top:4px}
+.sm-smtp{padding:0 16px 10px;font-size:13px}
+.sm-link{background:none;border:0;padding:0;font:inherit;color:#8fdcf0;cursor:pointer;text-align:left}
+.sm-link:hover{text-decoration:underline}
+.sm-link:focus-visible,.sm-btn:focus-visible{outline:2px solid var(--color-primary,#25c9ee);outline-offset:2px}
+.sm-smtp-row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.sm-smtp-row .sm-input{flex:1;min-width:200px}
+.sm-smtp-row .sm-smtp-port{flex:none;width:120px;min-width:0}
