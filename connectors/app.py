@@ -15394,7 +15394,7 @@ def t_generate_video(a):
     return _vid_wait(jid)
 
 
-_BRAND_FONTS = "Inter, IBM Plex Sans, Montserrat, Roboto, Open Sans, Lato, Liberation Sans (looks like Arial), DejaVu Sans, DejaVu Serif"
+_BRAND_FONTS = "Inter, Roboto, Open Sans, Lato, Liberation Sans (looks like Arial), DejaVu Sans, DejaVu Serif"
 _RENDER_HELP = ("Write ONE complete web page (starting with <!doctype html>): CSS, inline SVG, canvas and plain JavaScript all work. "
                 "The page is %s; size things in vw and vh so it fills the frame, and keep text large and well inside the edges. A "
                 "video plays by itself from the moment it loads, shows its opening words in the very first frame, and holds a steady "
@@ -15519,6 +15519,14 @@ def _render_prepare(html, size):
     return html
 
 
+def _render_broken(h):
+    """Stop early when the renderer has found it cannot render at all."""
+    if h.get("works") is False:
+        raise ToolError("The video and picture maker on this install is broken: it cannot start its browser (%s). Trying again will "
+                        "not help. Tell the owner exactly that, and that running the update rebuilds it. Do not hand this to "
+                        "another agent to fix." % (h.get("why") or "no reason given"))
+
+
 _RENDER_OFF = ("The video and picture maker is not running on this install, so this cannot be made right now. Tell the owner "
                "exactly that, and that running the update starts it.")
 
@@ -15532,6 +15540,7 @@ def t_render_image(a):
     h = _render_health()
     if h is None:
         raise ToolError(_RENDER_OFF + " Do not use generate_image in its place unless the owner agrees: it costs money and cannot be trusted with exact words.")
+    _render_broken(h)
     if not h.get("images"):
         raise ToolError("The maker on this install is an older build that only makes videos. Tell the owner that running the update "
                         "adds designed pictures and carousels.")
@@ -15594,6 +15603,7 @@ def t_render_video(a):
     h = _render_health()
     if h is None:
         raise ToolError(_RENDER_OFF + " Do not make a picture in its place: tell the owner the video could not be made, and why.")
+    _render_broken(h)
     if track and track not in (h.get("music") or []):
         raise ToolError("The video maker on this install is an older build without music. Make the video with music set to none, "
                         "and tell the owner that running the update adds music.")
