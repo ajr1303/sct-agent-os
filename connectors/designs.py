@@ -16,8 +16,8 @@ class DesignError(ValueError):
 
 
 STYLES = ("glow", "bold", "paper")
-SLIDE_KINDS = ("cover", "point", "list", "steps", "number", "compare", "quote", "cta")
-SCENE_KINDS = ("hook", "statement", "list", "number", "chat", "cta")
+SLIDE_KINDS = ("cover", "point", "photo", "list", "steps", "number", "chart", "compare", "screen", "quote", "cta")
+SCENE_KINDS = ("hook", "statement", "list", "number", "chat", "card", "screen", "clip", "cta")
 
 # Simple line icons, drawn on a 24 by 24 grid.
 ICONS = {
@@ -83,6 +83,41 @@ def _icon(name):
         raise DesignError("icon \"%s\" is not one of: %s." % (name, ", ".join(sorted(ICONS))))
     return ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" '
             'stroke-linejoin="round">%s</svg>' % ICONS[name])
+
+
+def _pic(v, what):
+    """A picture already turned into a data: address by the caller, or ''."""
+    v = str(v or "").strip()
+    if not v:
+        return ""
+    if not v.startswith("data:image/"):
+        raise DesignError("%s must be the file number of a picture (one the owner attached, or one made with generate_image)." % what)
+    return v
+
+
+def _window(s, where):
+    """A drawn app window: a title bar and up to five rows of "label | value"."""
+    rows = _items(s.get("rows"), "%s rows" % where, most=5, limit=60)
+    name = _html.escape(_txt(s.get("window") or "Dashboard", 30, "%s window" % where))
+    out = ""
+    for n, r in enumerate(rows):
+        label, _, value = r.partition("|")
+        out += ('<div class="wr rise" style="--d:%.2fs"><span>%s</span>%s</div>'
+                % (0.5 + n * 0.45, _rich(label.strip()), '<b>%s</b>' % _rich(value.strip()) if value.strip() else ""))
+    return '<div class="win"><div class="wt"><i></i><i></i><i></i><span>%s</span></div>%s</div>' % (name, out)
+
+
+def _words(title, start=0.0, step=0.09):
+    """A title whose words arrive one after another. *Stars* still colour words."""
+    out, hot, d = [], False, start
+    for tok in re.split(r"(\*)", title):
+        if tok == "*":
+            hot = not hot
+            continue
+        for w in tok.split():
+            out.append('<span class="w%s" style="--d:%.2fs">%s</span>' % (" hl" if hot else "", d, _html.escape(w, quote=False)))
+            d += step
+    return " ".join(out), d
 
 
 _CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4.500 12.500l5 5L20 7"/></svg>'
@@ -161,6 +196,22 @@ h2{font-weight:800;line-height:1.06;letter-spacing:-.01em;font-size:calc(8.200re
 .btn{align-self:flex-start;background:var(--a);color:var(--b);font-weight:800;font-size:calc(4.500rem*var(--k));
  padding:calc(2.300rem*var(--k)) calc(5.200rem*var(--k));border-radius:1.800rem}
 .site{font-size:calc(3.800rem*var(--k));font-weight:600;color:var(--soft)}
+.bgpic{position:absolute;inset:0;background-size:cover;background-position:center}
+.scrim{position:absolute;inset:0;background:linear-gradient(180deg,color-mix(in srgb,var(--b) 55%%,transparent) 0%%,color-mix(in srgb,var(--b) 78%%,transparent) 45%%,var(--b) 100%%)}
+.shot{width:100%%;height:calc(52rem*var(--k));border-radius:3rem;background-size:cover;background-position:center;border:1px solid var(--line);box-shadow:0 3rem 8rem rgba(0,0,0,.35)}
+.win{border-radius:3rem;border:1px solid var(--line);background:var(--panel);overflow:hidden;box-shadow:0 3rem 8rem rgba(0,0,0,.35)}
+.wt{display:flex;align-items:center;gap:1.200rem;padding:calc(2.200rem*var(--k)) calc(3rem*var(--k));border-bottom:1px solid var(--line);font-weight:700;font-size:calc(3rem*var(--k));color:var(--mut)}
+.wt i{width:1.800rem;height:1.800rem;border-radius:50%%;background:var(--line)}.wt span{margin-left:1.400rem}
+.wr{display:flex;align-items:center;justify-content:space-between;gap:3rem;padding:calc(2.400rem*var(--k)) calc(3rem*var(--k));font-size:calc(3.900rem*var(--k));font-weight:600;border-bottom:1px solid var(--line)}
+.wr:last-child{border-bottom:0}
+.wr b{flex:none;font-weight:800;color:var(--a);background:color-mix(in srgb,var(--a) 14%%,transparent);padding:.6rem 2rem;border-radius:3rem;font-size:calc(3.400rem*var(--k))}
+.bars{display:flex;flex-direction:column;gap:calc(2.400rem*var(--k))}
+.barrow{display:flex;flex-direction:column;gap:calc(.9rem*var(--k))}
+.barrow span{display:flex;justify-content:space-between;font-size:calc(3.600rem*var(--k));font-weight:600}
+.barrow span b{font-weight:800}
+.barrow div{height:calc(3.600rem*var(--k));border-radius:2rem;background:var(--panel);border:1px solid var(--line);overflow:hidden}
+.barrow div i{display:block;height:100%%;border-radius:2rem;background:var(--mut)}
+.barrow.top div i{background:linear-gradient(90deg,var(--a),var(--a2))}.barrow.top span b{color:var(--a)}
 """
 
 _FIT_JS = """
@@ -217,11 +268,49 @@ def _slide_body(s, i, brand):
     text = _txt(s.get("text"), 150, "%s text" % where)
     icon = _icon(s.get("icon"))
     out = []
+    if kind == "photo":
+        pic = _pic(s.get("image"), "%s image" % where)
+        if not pic or not title:
+            raise DesignError("%s (photo) needs image, the file number of a picture, and a title." % where)
+        out.append('<div class="shot" style="background-image:url(%s)"></div>' % pic)
     if icon and kind in ("cover", "point", "list", "steps", "number"):
         out.append('<div class="ico">%s</div>' % icon)
     if eyebrow:
         out.append('<div class="eyebrow">%s</div>' % _html.escape(eyebrow))
-    if kind in ("cover", "point"):
+    if kind == "photo":
+        out.append("<h2>%s</h2>" % _rich(title))
+        if text:
+            out.append('<p class="lead">%s</p>' % _rich(text))
+    elif kind == "chart":
+        bars = s.get("bars")
+        source = _txt(s.get("source"), 90, "%s source" % where)
+        if not isinstance(bars, list) or not 2 <= len(bars) <= 5 or not all(isinstance(b, dict) for b in bars):
+            raise DesignError("%s (chart) needs bars: 2 to 5 objects, each with a label and a value (a number)." % where)
+        if not source:
+            raise DesignError("%s is a chart of figures, so it needs a source (who measured them, and the year), or \"our own records\"." % where)
+        vals = []
+        for b in bars:
+            try:
+                vals.append(float(str(b.get("value")).replace(",", "").replace("%", "").replace("$", "")))
+            except ValueError:
+                raise DesignError("%s: every bar needs a value that is a number." % where)
+        top = max(vals) or 1.0
+        unit = _html.escape(_txt(s.get("unit"), 6, "%s unit" % where))
+        if title:
+            out.append("<h2>%s</h2>" % _rich(title))
+        rows = ""
+        for b, v in zip(bars, vals):
+            shown = ("%g" % v) + unit if unit != "$" else "$%g" % v
+            rows += ('<div class="barrow%s"><span>%s<b>%s</b></span><div><i style="width:%.1f%%"></i></div></div>'
+                     % (" top" if v == top else "", _html.escape(_txt(b.get("label"), 30, "A bar label in %s" % where)), shown, max(4.0, v * 100.0 / top)))
+        out.append('<div class="bars">%s</div><div class="src">Source: %s</div>' % (rows, _html.escape(source)))
+    elif kind == "screen":
+        if title:
+            out.append("<h2>%s</h2>" % _rich(title))
+        out.append(_window(s, where).replace(" rise", ""))
+        if text:
+            out.append('<p class="lead">%s</p>' % _rich(text))
+    elif kind in ("cover", "point"):
         if not title:
             raise DesignError("%s needs a title." % where)
         out.append("<h1>%s</h1>" % _rich(title) if kind == "cover" else "<h2>%s</h2>" % _rich(title))
@@ -304,7 +393,10 @@ def carousel(slides, brand, style="glow"):
     dark = _colour(brand.get("background"), _DEFAULT["background"])
     parts = []
     for i, s in enumerate(slides):
-        inv = style == "bold" and str(s.get("kind")).lower() in ("cover", "cta")
+        k0 = str(s.get("kind")).lower()
+        # a picture behind the words, under a wash of the background colour so they stay readable
+        back = _pic(s.get("image"), "Slide %d image" % (i + 1)) if k0 in ("cover", "point", "quote", "cta") else ""
+        inv = style == "bold" and k0 in ("cover", "cta") and not back
         light = inv or style == "paper"
         kind, body = _slide_body(dict(s, _plate=light), i, brand)
         count = "<span>%d / %d</span>" % (i + 1, n) if n > 1 else ""
@@ -314,9 +406,11 @@ def carousel(slides, brand, style="glow"):
                     % ((i + 1) * 100.0 / n, '<div class="sw">Swipe %s</div>' % _ARROW if i < n - 1 else ""))
         mark = ("<b class=\"hd\">%s</b>" % name) if light else head
         top = "<header>%s%s</header>" % ("" if kind == "cta" and logo else mark, count)
-        parts.append('<section class="slide k-%s%s" data-k><div class="glow"></div><div class="grid"></div>%s'
+        under = ('<div class="bgpic" style="background-image:url(%s)"></div><div class="scrim"></div>' % back) if back else \
+            '<div class="glow"></div><div class="grid"></div>'
+        parts.append('<section class="slide k-%s%s" data-k>%s%s'
                      '<main data-fit="%s"><div class="in">%s</div></main>%s</section>'
-                     % (kind, " inv" if inv else "", top, "1.300" if kind in ("cover", "cta") else "1.180", body, foot))
+                     % (kind, " inv" if inv else "", under, top, "1.300" if kind in ("cover", "cta") else "1.180", body, foot))
     css = (_BASE_CSS % {"vars": _vars(brand, style), "head": _font(brand.get("heading_font")), "body": _font(brand.get("body_font"))}
            + _SLIDE_CSS % {"dark": dark})
     return ("<!doctype html><html><head><meta charset=\"utf-8\"><style>%s</style></head><body>%s<script>%s</script></body></html>"
@@ -352,6 +446,40 @@ h1{font-size:calc(12.500rem*var(--k))}h2{font-size:calc(10.500rem*var(--k))}
 @keyframes pulse{from{box-shadow:0 0 0 transparent}to{box-shadow:0 0 9rem color-mix(in srgb,var(--a) 70%%,transparent)}}
 .s-cta .logo{height:calc(26rem*var(--k));max-width:76rem;object-fit:contain}
 .btn{font-size:calc(5.400rem*var(--k))}.site{font-size:calc(4.600rem*var(--k))}
+.w{display:inline-block;animation:word .5s cubic-bezier(.2,.9,.2,1) calc(var(--at) + var(--d,0s)) both}
+.scene.first .w{animation:none}
+@keyframes word{from{opacity:0;transform:translateY(60%%) rotate(4deg)}to{opacity:1;transform:none}}
+.back{position:absolute;inset:0;opacity:0;animation:show var(--len) linear var(--at) both}
+.back.first{opacity:1;animation:hide .35s linear calc(var(--len) - .35s) both}
+.back.last{animation:in .45s ease var(--at) both}
+.back .bgpic,.back .clipimg{position:absolute;inset:0;width:100%%;height:100%%;object-fit:cover;background-size:cover;background-position:center}
+.back .bgpic{animation:zoom calc(var(--len) + 1s) linear var(--at) both}
+@keyframes zoom{from{transform:scale(1.020)}to{transform:scale(1.140)}}
+.back .scrim{background:linear-gradient(180deg,color-mix(in srgb,var(--b) 62%%,transparent) 0%%,color-mix(in srgb,var(--b) 72%%,transparent) 45%%,color-mix(in srgb,var(--b) 92%%,transparent) 80%%,var(--b) 100%%)}
+.back.film .scrim{background:linear-gradient(180deg,color-mix(in srgb,var(--b) 30%%,transparent) 0%%,transparent 30%%,color-mix(in srgb,var(--b) 80%%,transparent) 72%%,var(--b) 100%%)}
+.s-clip>.box{align-items:flex-end}
+.s-clip .in{padding-bottom:2vh}
+.win .wr,.s-screen .wr{font-size:calc(4.600rem*var(--k))}.s-screen .wr b{font-size:calc(4rem*var(--k))}.s-screen .wt{font-size:calc(3.500rem*var(--k))}
+/* card: a decision waiting for the owner, and the tap that answers it */
+.acard{position:relative;border-radius:3.400rem;border:1px solid color-mix(in srgb,var(--a2) 60%%,transparent);background:var(--panel);padding:calc(3.400rem*var(--k));
+ box-shadow:0 4rem 10rem rgba(0,0,0,.4);display:flex;flex-direction:column;gap:calc(1.800rem*var(--k))}
+.acard .who{display:flex;align-items:center;gap:2rem;font-weight:700;font-size:calc(3.800rem*var(--k))}
+.acard .who i{width:calc(7rem*var(--k));height:calc(7rem*var(--k));border-radius:50%%;display:grid;place-items:center;font-style:normal;font-weight:800;
+ background:color-mix(in srgb,var(--a) 18%%,transparent);color:var(--a);border:1px solid var(--a)}
+.acard .who em{margin-left:auto;font-style:normal;font-size:calc(2.800rem*var(--k));font-weight:800;color:var(--b);background:var(--a2);padding:.7rem 2rem;border-radius:3rem}
+.acard .ask{font-family:%(head)s;font-weight:800;font-size:calc(5.600rem*var(--k));line-height:1.12}
+.acard .det{font-size:calc(4rem*var(--k));color:var(--soft);line-height:1.3}
+.acard .acts{position:relative;height:calc(10.500rem*var(--k));margin-top:calc(1rem*var(--k))}
+.acard .bts{position:absolute;inset:0;display:flex;gap:1.600rem;animation:hide .2s linear calc(var(--at) + var(--tap) + .25s) both}
+.acard .bt{flex:1;display:grid;place-items:center;text-align:center;border-radius:1.800rem;border:1px solid var(--line);font-weight:700;font-size:calc(3.100rem*var(--k));color:var(--soft);white-space:nowrap}
+.acard .bt.go{flex:1.200;font-size:calc(3.800rem*var(--k));background:var(--a);border-color:var(--a);color:var(--b);animation:press .3s ease calc(var(--at) + var(--tap)) both}
+@keyframes press{50%%{transform:scale(.9)}}
+.acard .res{position:absolute;inset:0;display:flex;align-items:center;gap:1.800rem;padding:0 3rem;border-radius:1.800rem;font-weight:800;font-size:calc(4rem*var(--k));
+ color:#4ade80;background:color-mix(in srgb,#4ade80 14%%,transparent);border:1px solid color-mix(in srgb,#4ade80 60%%,transparent);opacity:0;animation:in .3s ease calc(var(--at) + var(--tap) + .35s) both}
+.acard .res svg{width:calc(4.600rem*var(--k));height:calc(4.600rem*var(--k));flex:none}
+.acard .tapdot{position:absolute;left:22%%;bottom:calc(2rem*var(--k));width:11rem;height:11rem;margin:0 0 0 -5.500rem;border-radius:50%%;background:rgba(255,255,255,.28);border:.5rem solid rgba(255,255,255,.9);
+ opacity:0;animation:tap 1.100s cubic-bezier(.4,0,.2,1) calc(var(--at) + var(--tap) - .8s) both}
+@keyframes tap{0%%{opacity:0;transform:translate(16rem,22rem)}25%%{opacity:1}68%%{opacity:1;transform:none}78%%{opacity:1;transform:scale(.72)}88%%{opacity:1;transform:none}100%%{opacity:0;transform:scale(1.500)}}
 /* chat: a phone with a conversation typed out in real time */
 .s-chat>.box{flex-direction:column;align-items:stretch;gap:3rem}
 .s-chat .cap{flex:none;text-align:center}.s-chat .cap h2{font-size:8.400rem}
@@ -394,6 +522,17 @@ function step(){var now=performance.now()/1000;
     thread.style.transform='translateY('+(-off)+'px)'});
   requestAnimationFrame(step)}
 requestAnimationFrame(step)})();
+"""
+
+
+# Footage plays as numbered stills the renderer serves, one for each frame of the video.
+_CLIP_JS = """
+(function(){function step(){var now=performance.now()/1000;
+  document.querySelectorAll('img.clipimg').forEach(function(im){var t=now-parseFloat(im.getAttribute('data-at'));
+    var n=Math.max(1,Math.floor(Math.max(0,t)*30)+1),src='/clip/'+im.getAttribute('data-clip')+'/'+('0000'+n).slice(-5)+'.jpg';
+    if(im.getAttribute('src')!==src)im.setAttribute('src',src)});
+  requestAnimationFrame(step)}
+step()})();
 """
 
 
@@ -456,10 +595,54 @@ def _scene_body(s, i, brand):
             add("div", "ico", icon, "pop")
         if eyebrow:
             add("div", "eyebrow", _html.escape(eyebrow))
-        add("h1" if kind == "hook" else "h2", "", _rich(title))
+        if kind == "hook":
+            add("h1", "", _rich(title))
+        else:       # the words of a statement arrive one after another
+            inner, d[0] = _words(title, d[0])
+            out.append("<h2>%s</h2>" % inner)
+            d[0] += 0.25
         if text:
             add("p", "lead", _rich(text))
         length = max(3.0, min(6.5, 1.9 + words * 0.3))
+    elif kind == "clip":
+        if eyebrow:
+            add("div", "eyebrow", _html.escape(eyebrow))
+        if title:
+            inner, d[0] = _words(title, d[0] + 0.3)
+            out.append("<h2>%s</h2>" % inner)
+        if text:
+            add("p", "lead", _rich(text))
+        try:
+            length = max(3.0, min(10.0, float(s.get("seconds") or 5)))
+        except (TypeError, ValueError):
+            raise DesignError("%s seconds must be a number from 3 to 10." % where)
+    elif kind == "screen":
+        if eyebrow:
+            add("div", "eyebrow", _html.escape(eyebrow))
+        if title:
+            add("h2", "", _rich(title))
+        win = _window(s, where)
+        out.append(win)
+        length = 2.6 + win.count('class="wr') * 0.45 + 1.6
+    elif kind == "card":
+        ask = _txt(s.get("ask"), 60, "%s ask" % where)
+        if not ask:
+            raise DesignError("%s (card) needs ask: the decision put to the owner, as the card's headline." % where)
+        who = _txt(s.get("who") or "Your assistant", 24, "%s who" % where)
+        detail = _txt(s.get("detail"), 110, "%s detail" % where)
+        button = _txt(s.get("button") or "Approve", 14, "%s button" % where)
+        result = _txt(s.get("result") or "Approved", 30, "%s result" % where)
+        if eyebrow:
+            add("div", "eyebrow", _html.escape(eyebrow))
+        if title:
+            add("h2", "", _rich(title))
+        tap = d[0] + 2.6 + len((ask + " " + detail).split()) * 0.16
+        out.append('<div class="acard rise" style="--d:%.2fs;--tap:%.2fs"><div class="who"><i>%s</i>%s<em>Needs you</em></div>'
+                   '<div class="ask">%s</div>%s<div class="acts"><div class="bts"><div class="bt go">%s</div><div class="bt">Decline</div>'
+                   '<div class="bt">Tell me more</div></div><div class="res">%s%s</div></div><div class="tapdot"></div></div>'
+                   % (d[0], tap, _html.escape(who[:1].upper()), _html.escape(who), _rich(ask),
+                      '<div class="det">%s</div>' % _rich(detail) if detail else "", _html.escape(button), _CHECK, _html.escape(result)))
+        length = tap + 2.6
     elif kind == "list":
         rows = _items(s.get("points") or s.get("items"), "%s points" % where, most=4, limit=44)
         if eyebrow:
@@ -513,11 +696,13 @@ def reel(scenes, brand, style="glow"):
     n = len(scenes)
     if not 3 <= n <= 9:
         raise DesignError("Give 3 to 9 scenes: a hook, the middle, and a cta.")
-    if str(scenes[0].get("kind")).lower() not in ("hook", "chat"):
-        raise DesignError("A reel opens with a hook scene (or a chat scene with a title): the words on screen in the first frame.")
+    if str(scenes[0].get("kind")).lower() not in ("hook", "chat", "clip"):
+        raise DesignError("A reel opens with a hook scene (or a chat or clip scene with a title): the words on screen in the first frame.")
+    if sum(1 for s in scenes if str(s.get("kind")).lower() == "clip") > 4:
+        raise DesignError("A video can use up to 4 clips.")
     if str(scenes[-1].get("kind")).lower() != "cta":
         raise DesignError("A reel ends with a cta scene: what to do next.")
-    at, parts, chats = 0.0, [], []
+    at, parts, chats, clips = 0.0, [], [], 0
     for i, s in enumerate(scenes):
         where = "Scene %d" % (i + 1)
         if str(s.get("kind") or "").strip().lower() == "chat":
@@ -528,14 +713,28 @@ def reel(scenes, brand, style="glow"):
             kind, body, length = _scene_body(s, i, brand)
             box = '<div class="box" data-fit="1.150"><div class="in">%s</div></div>' % body
         cls = "first" if i == 0 else ("last" if i == n - 1 else "")
+        back = ""
+        if kind == "clip":
+            clip = str(s.get("video") or "").strip()
+            if not re.match(r"^clip:[A-Za-z0-9]{1,12}$", clip):
+                raise DesignError("%s (clip) needs video: the file number of a finished video, for example one made with generate_video." % where)
+            clips += 1
+            back = '<img class="clipimg" data-clip="%s" data-at="%.2f">' % (clip[5:], at)
+        elif kind in ("hook", "statement", "cta"):
+            pic = _pic(s.get("image"), "%s image" % where)
+            if pic:
+                back = '<div class="bgpic" style="background-image:url(%s)"></div>' % pic
+        if back:
+            parts.append('<div class="back %s%s" style="--at:%.2fs;--len:%.2fs">%s<div class="scrim"></div></div>'
+                         % (cls, " film" if kind == "clip" else "", at, length, back))
         parts.append('<section class="scene s-%s %s" data-k style="--at:%.2fs;--len:%.2fs">%s</section>' % (kind, cls, at, length, box))
         at += length - (0.15 if i < n - 1 else 0)
     total = int(at + 0.999)
     if total > 60:
         raise DesignError("These scenes run about %d seconds; a reel can be 60 at most. Cut a scene or shorten the words." % total)
     css = (_BASE_CSS % {"vars": _vars(brand, style), "head": _font(brand.get("heading_font")), "body": _font(brand.get("body_font"))}
-           + _REEL_CSS % {})
-    script = _FIT_JS + (_CHAT_JS % json.dumps(chats) if chats else "")
+           + _REEL_CSS % {"head": _font(brand.get("heading_font"))})
+    script = _FIT_JS + (_CHAT_JS % json.dumps(chats) if chats else "") + (_CLIP_JS if clips else "")
     page = ("<!doctype html><html><head><meta charset=\"utf-8\"><style>%s</style></head><body><div class=\"glow\"></div><div class=\"grid\"></div>"
             "%s<script>%s</script></body></html>" % (css, "".join(parts), script))
     return page, max(6, total)
@@ -580,14 +779,53 @@ A good opening line is under ten words, names a problem or a stake, and never na
 | What using the product feels like | Reel | hook, chat, statement, cta |
 | An announcement or one sharp point | Reel | hook, statement, list, cta |
 | One line worth sharing | Single picture | one cover or quote slide |
+| Numbers worth seeing | Carousel | cover, chart or number, point, cta |
+| A look inside the product | Carousel or reel | cover or hook, screen, card, cta |
+| A promotion that should feel filmed | Commercial (reel with clips) | clip, statement, clip, card or screen, cta |
 
 Rules that keep a feed from looking the same every day:
 - Do not use the same structure twice in a row. Before you start, call `social_calendar` and look
   at the last three posts; use a different structure and a different style (glow, bold, paper).
 - Never build a carousel from point slides alone. Use at least three different kinds.
 - Give most slides an icon. Colour one or two words in each title with *stars*.
-- In a reel, a `chat` scene is the most lifelike thing you can show. Write it the way two people
-  actually text: short, specific, one idea per message.
+- In a reel, show the thing happening: a `chat` scene (write it the way two people actually text:
+  short, specific, one idea per message), a `card` being approved, or a `screen` of results.
+
+## 3a. Photos and footage
+
+Real-looking pictures and film make a post feel like it came from a studio. They cost money per
+picture and per second, so use them where they earn it: the cover, one inside slide, the opening
+and middle of a commercial. Make one, look at it, and only then make the next.
+- **Pictures:** `generate_image`, then pass its file number as `image`. Ask for a scene with no
+  words in it (the layout adds the words): the subject, the setting, the light, the mood. "A small
+  business owner at a counter checking a phone at dawn, warm light, shallow depth of field,
+  photograph." Keep the main subject away from where the words sit, and keep one look across a set.
+- **Footage:** `generate_video` (4 to 15 seconds), then pass its file number as `video` in a `clip`
+  scene. Describe one simple action and a camera move: "slow push in on a laptop on a tidy desk,
+  morning light through blinds." Its sound is not kept; set `music`.
+- **Never** a real, named person, a real brand's product, or anything meant to pass as real
+  footage of a real event. People in pictures are generic.
+- If no picture or video service is set up, the tool says so. Make the piece without, and tell the
+  owner in one line that photos and footage need a service connected on the Account page.
+
+### A commercial
+
+A commercial is a reel that opens on footage. A dependable shape for 25 to 40 seconds:
+1. `clip` with the hook over it (the viewer's problem, in their world).
+2. `statement`: the turn ("What if it was already done?").
+3. `clip` or `card` or `screen`: the product doing it.
+4. `list`: three things they get.
+5. `cta`.
+
+## 3b. Look at what you made
+
+`render_image` and `render_video` hand you a preview. Look at it before the owner does, the way a
+designer checks a proof:
+- Can every word be read at a glance on a phone?
+- Is anything cut off, crowded, or lost against a picture behind it?
+- Would the first slide or frame make this person stop?
+- Does each slide look different from the one before?
+Fix what fails and render again, twice at most. Show the owner only the best one.
 
 ## 4. Write it tight
 

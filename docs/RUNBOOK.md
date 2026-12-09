@@ -1620,7 +1620,13 @@ access: the brand kit is handed in. Every size is in `rem` with `html{font-size:
 slide or scene carries a `--k` multiplier that a small script lowers until the content fits its
 box, so short text comes out large and long text still fits. To add a slide or scene kind, add
 it to `SLIDE_KINDS` or `SCENE_KINDS`, give it a branch in `_slide_body` or `_scene_body`, and
-describe it in the tool's description in `app.py`. `designs.GUIDE` is the text behind the
+describe it in the tool's description in `app.py`. Pictures and clips arrive as file numbers;
+`_design_media` in `app.py` swaps them for the files themselves before `designs` is called. Clips
+go to the renderer beside the page (`clips`: name to base64 MP4); it cuts each into 30 stills a
+second under its temp folder and serves them to the page at `/clip/<name>/<frame>.jpg`, holding
+the last frame when a clip runs out. A preview for the agent is made by asking the renderer for
+stills (`ats`) and then for one more picture of them side by side; it is returned as an MCP image
+block and never filed. `designs.GUIDE` is the text behind the
 `content_guide` tool; `skills/agent-os/creating-social-content/SKILL.md` is the same text under
 a header, and the two are kept the same by hand.
 

@@ -44,14 +44,53 @@ A good opening line is under ten words, names a problem or a stake, and never na
 | What using the product feels like | Reel | hook, chat, statement, cta |
 | An announcement or one sharp point | Reel | hook, statement, list, cta |
 | One line worth sharing | Single picture | one cover or quote slide |
+| Numbers worth seeing | Carousel | cover, chart or number, point, cta |
+| A look inside the product | Carousel or reel | cover or hook, screen, card, cta |
+| A promotion that should feel filmed | Commercial (reel with clips) | clip, statement, clip, card or screen, cta |
 
 Rules that keep a feed from looking the same every day:
 - Do not use the same structure twice in a row. Before you start, call `social_calendar` and look
   at the last three posts; use a different structure and a different style (glow, bold, paper).
 - Never build a carousel from point slides alone. Use at least three different kinds.
 - Give most slides an icon. Colour one or two words in each title with *stars*.
-- In a reel, a `chat` scene is the most lifelike thing you can show. Write it the way two people
-  actually text: short, specific, one idea per message.
+- In a reel, show the thing happening: a `chat` scene (write it the way two people actually text:
+  short, specific, one idea per message), a `card` being approved, or a `screen` of results.
+
+## 3a. Photos and footage
+
+Real-looking pictures and film make a post feel like it came from a studio. They cost money per
+picture and per second, so use them where they earn it: the cover, one inside slide, the opening
+and middle of a commercial. Make one, look at it, and only then make the next.
+- **Pictures:** `generate_image`, then pass its file number as `image`. Ask for a scene with no
+  words in it (the layout adds the words): the subject, the setting, the light, the mood. "A small
+  business owner at a counter checking a phone at dawn, warm light, shallow depth of field,
+  photograph." Keep the main subject away from where the words sit, and keep one look across a set.
+- **Footage:** `generate_video` (4 to 15 seconds), then pass its file number as `video` in a `clip`
+  scene. Describe one simple action and a camera move: "slow push in on a laptop on a tidy desk,
+  morning light through blinds." Its sound is not kept; set `music`.
+- **Never** a real, named person, a real brand's product, or anything meant to pass as real
+  footage of a real event. People in pictures are generic.
+- If no picture or video service is set up, the tool says so. Make the piece without, and tell the
+  owner in one line that photos and footage need a service connected on the Account page.
+
+### A commercial
+
+A commercial is a reel that opens on footage. A dependable shape for 25 to 40 seconds:
+1. `clip` with the hook over it (the viewer's problem, in their world).
+2. `statement`: the turn ("What if it was already done?").
+3. `clip` or `card` or `screen`: the product doing it.
+4. `list`: three things they get.
+5. `cta`.
+
+## 3b. Look at what you made
+
+`render_image` and `render_video` hand you a preview. Look at it before the owner does, the way a
+designer checks a proof:
+- Can every word be read at a glance on a phone?
+- Is anything cut off, crowded, or lost against a picture behind it?
+- Would the first slide or frame make this person stop?
+- Does each slide look different from the one before?
+Fix what fails and render again, twice at most. Show the owner only the best one.
 
 ## 4. Write it tight
 
