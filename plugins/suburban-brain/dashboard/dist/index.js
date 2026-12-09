@@ -33,8 +33,8 @@
     }
     // One colour per author, chosen to stay apart on a dark background. The owner is always white.
     var PALETTE = ["#25c9ee", "#ffb454", "#7ee787", "#ff7b9c", "#b592ff", "#f2e05c", "#4dd4ac", "#ff9466", "#79b8ff", "#e384ff", "#a5d66b", "#ffa8d9", "#5fe0e6", "#d9b38c"];
-    var KIND = { note: "Note", pnote: "Project note", pfile: "Project file", file: "File", project: "Project", task: "Task", ghost: "Not written yet" };
-    var DID = { read: "read", write: "wrote", found: "found", link: "linked", search: "searched for" };
+    var KIND = { note: "Note", pnote: "Project note", pfile: "Project file", file: "File", project: "Project", folder: "Folder", task: "Task", ghost: "Not written yet" };
+    var DID = { read: "read", write: "wrote", found: "found", link: "linked", search: "searched for", "import": "brought in" };
 
     // ---- The graph: a small force layout drawn on a canvas. Nothing is loaded from outside.
     function Graph(props) {
@@ -60,7 +60,7 @@
           data.edges.forEach(function (e) { var a = byId[e[0]], b = byId[e[1]]; if (a && b && a !== b) { edges.push([a, b]); a.deg++; b.deg++; } });
           nodes.forEach(function (nd) {
             var k = nd.d.k;
-            nd.r = k === "project" ? 9 : k === "task" ? 5.5 : k === "note" ? 5 + Math.min(5, nd.deg * 0.7) : k === "ghost" ? 4 : 3.6;
+            nd.r = k === "project" || k === "folder" ? 9 : k === "task" ? 5.5 : k === "note" ? 5 + Math.min(5, nd.deg * 0.7) : k === "ghost" ? 4 : 3.6;
           });
           var fresh = !S.nodes.length; S.nodes = nodes; S.edges = edges; S.byId = byId; S.alpha = fresh ? 1 : 0.35;
           if (fresh) S.cam = { x: 0, y: 0, k: Math.max(0.25, Math.min(1.2, Math.min(S.w, S.h) / (R * 2.6))) };
@@ -102,7 +102,7 @@
           function dim(nd) {
             if (p.hits && !p.hits[nd.id]) return true;
             if (p.kinds && p.kinds[nd.d.k] === false) return true;
-            if (p.who && nd.d.who !== p.who && nd.d.k !== "project" && nd.d.k !== "task") return true;
+            if (p.who && nd.d.who !== p.who && nd.d.k !== "project" && nd.d.k !== "folder" && nd.d.k !== "task") return true;
             return hot ? !near[nd.id] : false;
           }
           g.lineWidth = 1 / cam.k;
@@ -112,18 +112,18 @@
             g.beginPath(); g.moveTo(e[0].x, e[0].y); g.lineTo(e[1].x, e[1].y); g.stroke();
           }
           for (i = 0; i < S.nodes.length; i++) {
-            nd = S.nodes[i]; var d = nd.d, k = d.k, col = k === "project" || k === "task" || k === "ghost" ? "#9fb4c4" : p.color(d.who), off = dim(nd);
+            nd = S.nodes[i]; var d = nd.d, k = d.k, col = k === "project" || k === "folder" || k === "task" || k === "ghost" ? "#9fb4c4" : p.color(d.who), off = dim(nd);
             g.globalAlpha = off ? 0.16 : 1; g.fillStyle = col; g.strokeStyle = col; g.lineWidth = 1.6 / cam.k;
             g.beginPath();
-            if (k === "project") { g.moveTo(nd.x, nd.y - nd.r); g.lineTo(nd.x + nd.r, nd.y); g.lineTo(nd.x, nd.y + nd.r); g.lineTo(nd.x - nd.r, nd.y); g.closePath(); g.stroke(); }
+            if (k === "project" || k === "folder") { g.moveTo(nd.x, nd.y - nd.r); g.lineTo(nd.x + nd.r, nd.y); g.lineTo(nd.x, nd.y + nd.r); g.lineTo(nd.x - nd.r, nd.y); g.closePath(); g.stroke(); }
             else if (k === "task") { g.arc(nd.x, nd.y, nd.r, 0, 6.2832); g.stroke(); }
             else if (k === "ghost") { g.setLineDash([2, 2]); g.arc(nd.x, nd.y, nd.r, 0, 6.2832); g.stroke(); g.setLineDash([]); }
             else if (k === "file" || k === "pfile") { g.rect(nd.x - nd.r, nd.y - nd.r, nd.r * 2, nd.r * 2); g.fill(); }
             else { g.arc(nd.x, nd.y, nd.r, 0, 6.2832); g.fill(); if (d.private) { g.strokeStyle = "#fff"; g.setLineDash([2, 2]); g.beginPath(); g.arc(nd.x, nd.y, nd.r + 2.5, 0, 6.2832); g.stroke(); g.setLineDash([]); } }
             if (nd.id === sel) { g.strokeStyle = "#fff"; g.lineWidth = 2 / cam.k; g.beginPath(); g.arc(nd.x, nd.y, nd.r + 4, 0, 6.2832); g.stroke(); }
-            var label = !off && (near[nd.id] || k === "project" || (cam.k > 1.25 && (k === "note" || k === "task")) || cam.k > 2.2);
+            var label = !off && (near[nd.id] || k === "project" || k === "folder" || (cam.k > 1.25 && (k === "note" || k === "task")) || cam.k > 2.2);
             if (label) {
-              g.font = (k === "project" ? "600 " : "") + (12 / cam.k) + "px system-ui, sans-serif"; g.fillStyle = "#eaf4fb"; g.textAlign = "center";
+              g.font = (k === "project" || k === "folder" ? "600 " : "") + (12 / cam.k) + "px system-ui, sans-serif"; g.fillStyle = "#eaf4fb"; g.textAlign = "center";
               var t = d.label.length > 34 ? d.label.slice(0, 33) + "…" : d.label; g.fillText(t, nd.x, nd.y + nd.r + 13 / cam.k);
             }
           }
@@ -177,6 +177,8 @@
       }));
     }
 
+    function props_agents(data) { return (data.agents || []).filter(function (a) { return a !== "You"; }); }
+
     function Brain() {
       var s;
       s = useState(null);  var data = s[0], setData = s[1];
@@ -192,6 +194,7 @@
       s = useState(null);  var edit = s[0], setEdit = s[1];          // {id|null, title, body, tags, private}
       s = useState(null);  var msg = s[0], setMsg = s[1];
       s = useState(null);  var removed = s[0], setRemoved = s[1];
+      s = useState(null);  var imp = s[0], setImp = s[1];            // {file, author, other, private, preview, busy, done}
       var G = useRef(null), last = useRef(0), dataRef = useRef(null); dataRef.current = data;
       function color(name) {
         if (!name || name === "You") return "#ffffff";
@@ -228,7 +231,7 @@
         setSel(id); setEdit(null); setMsg(null);
         if (!id) { setItem(null); return; }
         var n = (data.nodes.filter(function (x) { return x.id === id; })[0]) || {};
-        if (n.k === "project" || n.k === "task" || n.k === "ghost") { setItem({ kind: n.k, title: n.label }); return; }
+        if (n.k === "project" || n.k === "folder" || n.k === "task" || n.k === "ghost") { setItem({ kind: n.k, title: n.label }); return; }
         setItem({ loading: true, title: n.label });
         api("/brain/item?ref=" + encodeURIComponent(id)).then(setItem).catch(function (e) { setItem({ error: String(e.message || e), title: n.label }); });
       }
@@ -252,6 +255,29 @@
       function flag(n, k) {
         var b = {}; b[k] = !n[k];
         api("/brain/notes/" + n.id, { method: "PUT", body: JSON.stringify(b) }).then(function () { return load(); }).then(function () { open("n:" + n.id); }).catch(function (e) { setMsg(String(e.message || e)); });
+      }
+      // A zipped vault goes up as the request body. First pass only reports; second pass writes.
+      function impSend(go) {
+        var who = imp.author === "__other" ? (imp.other || "").trim() : imp.author;
+        if (!imp.file) { setMsg("Choose the zip of the vault first."); return; }
+        if (!who) { setMsg("Say whose notes these are."); return; }
+        setMsg(null); setImp(Object.assign({}, imp, { busy: true }));
+        fetch("/api/connectors/brain/import?author=" + encodeURIComponent(who) + "&go=" + (go ? 1 : 0) + "&private=" + (imp.private ? 1 : 0),
+          { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/zip" }, body: imp.file })
+          .then(function (r) { return r.text().then(function (t) { var j = {}; try { j = JSON.parse(t); } catch (e) {} if (!r.ok) throw new Error(j.error || j.detail || (r.status === 413 ? "That zip is too big (the limit is 24 MB). Zip the vault without its pictures and attachments." : "That did not work. Try again in a moment.")); return j; }); })
+          .then(function (j) {
+            if (go) { setImp(Object.assign({}, imp, { busy: false, preview: null, done: j })); load(); }
+            else setImp(Object.assign({}, imp, { busy: false, preview: j }));
+          })
+          .catch(function (e) { setImp(Object.assign({}, imp, { busy: false })); setMsg(String(e.message || e)); });
+      }
+      function impLine(c) {
+        var b = [];
+        if (c["new"]) b.push(c["new"] + " new");
+        if (c.updated) b.push(c.updated + " changed since last time");
+        if (c.renamed) b.push(c.renamed + " kept beside a note that already has that name");
+        if (c.same) b.push(c.same + " already here and unchanged");
+        return b.join(", ") || "nothing new";
       }
       function remove(n) { api("/brain/notes/" + n.id, { method: "DELETE" }).then(function (j) { setSel(null); setItem(null); setMsg(j.message); load(); }).catch(function (e) { setMsg(String(e.message || e)); }); }
       function restore(id, version) {
@@ -278,6 +304,34 @@
           msg ? h("div", { className: "sb-msg sb-err" }, msg) : null,
           h("div", { className: "sb-row" }, h("button", { type: "button", className: "sb-btn sb-ghost", onClick: function () { setEdit(null); setMsg(null); } }, "Cancel"),
             h("button", { type: "button", className: "sb-btn", onClick: save }, "Save note")))
+        : imp ? h("div", { className: "sb-panel" },
+          h("div", { className: "sb-ph" }, "Bring in a vault", h("button", { type: "button", className: "sb-x", "aria-label": "Close", onClick: function () { setImp(null); setMsg(null); } }, "✕")),
+          imp.done ? h("div", null,
+              h("div", { className: "sb-msg sb-ok" }, "Done. " + imp.done.author + "'s notes: " + impLine(imp.done.counts) + "."),
+              h("div", { className: "sb-row", style: { marginTop: 10 } }, h("button", { type: "button", className: "sb-btn", onClick: function () { setImp(null); setWho(imp.done.author); } }, "Show them on the map")))
+          : h("div", { className: "sb-imp" },
+              h("div", { className: "sb-empty" }, "Zip the vault folder (an Obsidian vault, or any folder of .md notes) and choose the zip. Only the notes come in; pictures and attachments are left out. Anything that looks like a password or key is removed on the way in."),
+              h("label", { className: "sb-f" }, h("span", null, "The zip"),
+                h("input", { className: "sb-in", type: "file", accept: ".zip,application/zip", onChange: function (e) { setImp(Object.assign({}, imp, { file: e.target.files[0] || null, preview: null })); } })),
+              h("label", { className: "sb-f" }, h("span", null, "Whose notes are these? They show in that colour on the map."),
+                h("select", { className: "sb-in", value: imp.author, onChange: function (e) { setImp(Object.assign({}, imp, { author: e.target.value, preview: null })); } },
+                  h("option", { value: "" }, "Choose…"), h("option", { value: "You" }, "Mine"),
+                  (props_agents(data)).map(function (a) { return h("option", { key: a, value: a }, a); }),
+                  h("option", { value: "__other" }, "Someone else…"))),
+              imp.author === "__other" ? h("label", { className: "sb-f" }, h("span", null, "Their name"), h("input", { className: "sb-in", value: imp.other || "", onChange: function (e) { setImp(Object.assign({}, imp, { other: e.target.value, preview: null })); } })) : null,
+              h("label", { className: "sb-check" }, h("input", { type: "checkbox", checked: !!imp.private, onChange: function (e) { setImp(Object.assign({}, imp, { private: e.target.checked })); } }),
+                h("span", null, "Keep these only for me. My agents cannot read or find them.")),
+              imp.preview ? h("div", { className: "sb-msg sb-info" },
+                h("div", null, h("b", null, "This would bring in: "), impLine(imp.preview.counts) + "."),
+                imp.preview.counts.cleaned ? h("div", null, (imp.preview.counts.cleaned === 1 ? "1 note holds" : imp.preview.counts.cleaned + " notes hold") + " something that looks like a password or key. It will be removed on the way in.") : null,
+                imp.preview.counts.empty + imp.preview.counts.long ? h("div", null, "Empty or over-long files skipped or cut short: " + (imp.preview.counts.empty + imp.preview.counts.long) + ".") : null,
+                imp.preview.counts.other_files ? h("div", null, "Other files left out (pictures, settings): " + imp.preview.counts.other_files + ".") : null,
+                imp.preview.sample.length ? h("div", { className: "sb-meta" }, "For example: " + imp.preview.sample.join(", ")) : null) : null,
+              msg ? h("div", { className: "sb-msg sb-err" }, msg) : null,
+              h("div", { className: "sb-row" },
+                h("button", { type: "button", className: "sb-btn sb-ghost", disabled: imp.busy, onClick: function () { impSend(false); } }, imp.busy && !imp.preview ? "Checking…" : "Check the zip"),
+                imp.preview && (imp.preview.counts["new"] + imp.preview.counts.updated + imp.preview.counts.renamed) ? h("button", { type: "button", className: "sb-btn", disabled: imp.busy, onClick: function () { impSend(true); } },
+                  imp.busy ? "Bringing them in…" : "Bring in " + (imp.preview.counts["new"] + imp.preview.counts.updated + imp.preview.counts.renamed) + " notes") : null)))
         : removed ? h("div", { className: "sb-panel" },
           h("div", { className: "sb-ph" }, "Removed notes", h("button", { type: "button", className: "sb-x", "aria-label": "Close", onClick: function () { setRemoved(null); } }, "✕")),
           removed.length ? removed.map(function (r) {
@@ -314,7 +368,7 @@
               h("div", { className: "sb-body" }, item.text),
               h("a", { className: "sb-btn sb-ghost sb-a", href: item.open }, item.kind === "file" ? "Open the Files page" : "Open the Projects page"))
           : h("div", { className: "sb-empty" }, item.kind === "ghost" ? "A note links to this title, but nobody has written it yet. The notes that mention it are the lit dots."
-              : item.kind === "task" ? "A task. The lit dots are the notes and files that came from it." : "A project. The lit dots are its notes and files."))
+              : item.kind === "task" ? "A task. The lit dots are the notes and files that came from it." : item.kind === "folder" ? "A folder from a vault that was brought in. The lit dots are the notes that sat in it." : "A project. The lit dots are its notes and files."))
         : h("div", { className: "sb-panel" },
           h("div", { className: "sb-ph" }, "Recent notes"),
           recent.length ? recent.map(function (r) {
@@ -330,7 +384,9 @@
             h("div", { className: "sb-sub" }, "What your team knows, and how it connects. Each dot is a note or a file, coloured by who wrote it. A dot pulses when an agent reads it or adds to it.")),
           h("div", { className: "sb-head-r" },
             h("input", { className: "sb-in sb-search", type: "search", placeholder: "Search the Brain", "aria-label": "Search the Brain", value: q, onChange: function (e) { search(e.target.value); } }),
-            h("button", { type: "button", className: "sb-btn", onClick: function () { setRemoved(null); setMsg(null); setEdit({ id: null, title: "", body: "", tags: "", private: false }); } }, "New note"))),
+            h("button", { type: "button", className: "sb-btn", onClick: function () { setRemoved(null); setImp(null); setMsg(null); setEdit({ id: null, title: "", body: "", tags: "", private: false }); } }, "New note"),
+            h("button", { type: "button", className: "sb-btn sb-ghost", onClick: function () { setRemoved(null); setEdit(null); setMsg(null); setImp({ author: "", private: false }); } }, "Bring in a vault"),
+            h("a", { className: "sb-btn sb-ghost", href: "/api/connectors/brain/export", download: "brain-vault.zip", title: "A copy of every note as a folder you can open in Obsidian" }, "Download for Obsidian"))),
         h("div", { className: "sb-bar" },
           h("button", { type: "button", className: "sb-chip" + (!who ? " sb-chip-on" : ""), "aria-pressed": !who, onClick: function () { setWho(""); } }, "Everyone"),
           data.agents.map(function (a) {
@@ -343,7 +399,7 @@
             h(Graph, { handle: G, color: color, selected: sel, who: who, kinds: kinds, hits: hits, onPick: open, onHover: setHover }),
             h("div", { className: "sb-zoom" }, h("button", { type: "button", "aria-label": "Zoom in", onClick: function () { G.current.zoom(1.3); } }, "+"), h("button", { type: "button", "aria-label": "Zoom out", onClick: function () { G.current.zoom(1 / 1.3); } }, "−")),
             hover ? h("div", { className: "sb-tip" }, h("b", null, hover.label), h("span", null, " · " + (KIND[hover.k] || "") + (hover.who ? " · " + hover.who : ""))) : null,
-            h("div", { className: "sb-key" }, "● note   ■ file   ◇ project   ○ task   ┄ only you / not written yet"),
+            h("div", { className: "sb-key" }, "● note   ■ file   ◇ project or folder   ○ task   ┄ only you / not written yet"),
             feed.length ? h("div", { className: "sb-feed", role: "log", "aria-live": "polite" }, feed.map(function (e) {
               return h("div", { key: e.id }, h("span", { className: "sb-dot", style: { background: color(e.who) } }), (e.who || "Someone") + " " + (DID[e.action] || e.action) + (e.detail ? " “" + e.detail + "”" : " a note") + " · " + when(e.at));
             })) : null),

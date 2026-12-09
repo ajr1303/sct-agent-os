@@ -2,6 +2,16 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.99.0] — 2026-12-09
+
+The Brain, step 3: bring a vault in, take the Brain out
+- Bring in a vault: on the Brain page, choose a zip of an Obsidian vault (or any folder of Markdown notes) and say whose notes they are. A first pass only reports what would happen; nothing is written until the owner presses the second button.
+- What comes in: the notes, with their tags and the folders they sat in as tags, their own dates, and their `[[links]]` working the way Obsidian resolves them. Pictures, attachments, settings and the trash are left out. Anything that looks like a password or key is removed on the way in, and the preview says how many notes that touched.
+- Merging: a note that is already in the Brain under another author is never overwritten; the imported one is kept beside it with the author's name added. Bringing the same vault in again only updates the notes that changed, and keeps the version before.
+- The top folder each note sat in is kept and shown on the map as a hub, so a vault organised by folders more than by links still shows its shape. The Obsidian download puts the notes back in those folders.
+- Imported notes show in that author's colour, can be kept only for the owner, and cannot be changed by agents.
+- Download for Obsidian: the whole Brain as a zipped folder of notes, one folder per author. Open it in Obsidian as a vault to browse it there. It is a copy; changes made in Obsidian do not come back.
+
 ## [0.98.2] — 2026-12-09
 
 Brain replaces Memory in the menu
