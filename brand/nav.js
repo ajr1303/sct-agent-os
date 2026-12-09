@@ -23,7 +23,7 @@
   // path -> [group, position]. Anything not listed lands at the end of Advanced.
   var GROUPS = [
     { id: "main", label: "", items: ["/chat", "/live", "/tasks", "/social"] },                                                 // Overview is added in front of Chat
-    { id: "work", label: "Work", items: ["/projects", "/plan", "/team-files", "/brain", "/memory"] },
+    { id: "work", label: "Work", items: ["/projects", "/plan", "/team-files", "/brain"] },
     { id: "team", label: "Your team", items: ["/team", "/automations", "/usage", "/orchestration"] },
     { id: "sys", label: "Your systems", items: ["/devices", "/backups"] },
     { id: "conn", label: "Connections", items: ["/connections", "/mailboxes", "/bookings", "/website", "/channels", "/pairing"] },
@@ -31,9 +31,10 @@
     { id: "adv", label: "Operator tools", items: ["/models", "/profiles", "/mcp", "/plugins", "/cron", "/files", "/webhooks",
         "/config", "/system", "/logs"] }
   ];
-  // Hermes pages left out of the menu: its own task board (Tasks replaces it), usage
-  // badges, and its own manual.
-  var GONE = { "/kanban": 1, "/achievements": 1, "/docs": 1 };
+  // Pages left out of the menu: Hermes' own task board (Tasks replaces it), usage badges
+  // and its own manual, and the Memory page, which Brain replaces. Memory still opens at
+  // /memory for anyone who runs the long-term memory service.
+  var GONE = { "/kanban": 1, "/achievements": 1, "/docs": 1, "/memory": 1 };
   // Plain names for Hermes pages an owner uses.
   var RENAME = { "/channels": "Messaging", "/pairing": "Messaging access", "/models": "Advanced models", "/env": "Keys", "/sessions": "Chat history" };
   var OPKEY = "sct-operator";
