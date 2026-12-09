@@ -34,7 +34,7 @@
     // One colour per author, chosen to stay apart on a dark background. The owner is always white.
     var PALETTE = ["#25c9ee", "#ffb454", "#7ee787", "#ff7b9c", "#b592ff", "#f2e05c", "#4dd4ac", "#ff9466", "#79b8ff", "#e384ff", "#a5d66b", "#ffa8d9", "#5fe0e6", "#d9b38c"];
     var KIND = { note: "Note", pnote: "Project note", pfile: "Project file", file: "File", project: "Project", task: "Task", ghost: "Not written yet" };
-    var DID = { read: "read", write: "wrote", found: "found", link: "linked", search: "searched for" };
+    var DID = { read: "read", write: "wrote", found: "found", link: "linked", search: "searched for", "import": "brought in" };
 
     // ---- The graph: a small force layout drawn on a canvas. Nothing is loaded from outside.
     function Graph(props) {
@@ -177,6 +177,8 @@
       }));
     }
 
+    function props_agents(data) { return (data.agents || []).filter(function (a) { return a !== "You"; }); }
+
     function Brain() {
       var s;
       s = useState(null);  var data = s[0], setData = s[1];
@@ -192,6 +194,7 @@
       s = useState(null);  var edit = s[0], setEdit = s[1];          // {id|null, title, body, tags, private}
       s = useState(null);  var msg = s[0], setMsg = s[1];
       s = useState(null);  var removed = s[0], setRemoved = s[1];
+      s = useState(null);  var imp = s[0], setImp = s[1];            // {file, author, other, private, preview, busy, done}
       var G = useRef(null), last = useRef(0), dataRef = useRef(null); dataRef.current = data;
       function color(name) {
         if (!name || name === "You") return "#ffffff";
@@ -253,6 +256,29 @@
         var b = {}; b[k] = !n[k];
         api("/brain/notes/" + n.id, { method: "PUT", body: JSON.stringify(b) }).then(function () { return load(); }).then(function () { open("n:" + n.id); }).catch(function (e) { setMsg(String(e.message || e)); });
       }
+      // A zipped vault goes up as the request body. First pass only reports; second pass writes.
+      function impSend(go) {
+        var who = imp.author === "__other" ? (imp.other || "").trim() : imp.author;
+        if (!imp.file) { setMsg("Choose the zip of the vault first."); return; }
+        if (!who) { setMsg("Say whose notes these are."); return; }
+        setMsg(null); setImp(Object.assign({}, imp, { busy: true }));
+        fetch("/api/connectors/brain/import?author=" + encodeURIComponent(who) + "&go=" + (go ? 1 : 0) + "&private=" + (imp.private ? 1 : 0),
+          { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/zip" }, body: imp.file })
+          .then(function (r) { return r.text().then(function (t) { var j = {}; try { j = JSON.parse(t); } catch (e) {} if (!r.ok) throw new Error(j.error || j.detail || (r.status === 413 ? "That zip is too big (the limit is 24 MB). Zip the vault without its pictures and attachments." : "That did not work. Try again in a moment.")); return j; }); })
+          .then(function (j) {
+            if (go) { setImp(Object.assign({}, imp, { busy: false, preview: null, done: j })); load(); }
+            else setImp(Object.assign({}, imp, { busy: false, preview: j }));
+          })
+          .catch(function (e) { setImp(Object.assign({}, imp, { busy: false })); setMsg(String(e.message || e)); });
+      }
+      function impLine(c) {
+        var b = [];
+        if (c["new"]) b.push(c["new"] + " new");
+        if (c.updated) b.push(c.updated + " changed since last time");
+        if (c.renamed) b.push(c.renamed + " kept beside a note that already has that name");
+        if (c.same) b.push(c.same + " already here and unchanged");
+        return b.join(", ") || "nothing new";
+      }
       function remove(n) { api("/brain/notes/" + n.id, { method: "DELETE" }).then(function (j) { setSel(null); setItem(null); setMsg(j.message); load(); }).catch(function (e) { setMsg(String(e.message || e)); }); }
       function restore(id, version) {
         api("/brain/notes/" + id + "/restore" + (version ? "?version=" + version : ""), { method: "POST" })
@@ -278,6 +304,34 @@
           msg ? h("div", { className: "sb-msg sb-err" }, msg) : null,
           h("div", { className: "sb-row" }, h("button", { type: "button", className: "sb-btn sb-ghost", onClick: function () { setEdit(null); setMsg(null); } }, "Cancel"),
             h("button", { type: "button", className: "sb-btn", onClick: save }, "Save note")))
+        : imp ? h("div", { className: "sb-panel" },
+          h("div", { className: "sb-ph" }, "Bring in a vault", h("button", { type: "button", className: "sb-x", "aria-label": "Close", onClick: function () { setImp(null); setMsg(null); } }, "✕")),
+          imp.done ? h("div", null,
+              h("div", { className: "sb-msg sb-ok" }, "Done. " + imp.done.author + "'s notes: " + impLine(imp.done.counts) + "."),
+              h("div", { className: "sb-row", style: { marginTop: 10 } }, h("button", { type: "button", className: "sb-btn", onClick: function () { setImp(null); setWho(imp.done.author); } }, "Show them on the map")))
+          : h("div", { className: "sb-imp" },
+              h("div", { className: "sb-empty" }, "Zip the vault folder (an Obsidian vault, or any folder of .md notes) and choose the zip. Only the notes come in; pictures and attachments are left out. Anything that looks like a password or key is removed on the way in."),
+              h("label", { className: "sb-f" }, h("span", null, "The zip"),
+                h("input", { className: "sb-in", type: "file", accept: ".zip,application/zip", onChange: function (e) { setImp(Object.assign({}, imp, { file: e.target.files[0] || null, preview: null })); } })),
+              h("label", { className: "sb-f" }, h("span", null, "Whose notes are these? They show in that colour on the map."),
+                h("select", { className: "sb-in", value: imp.author, onChange: function (e) { setImp(Object.assign({}, imp, { author: e.target.value, preview: null })); } },
+                  h("option", { value: "" }, "Choose…"), h("option", { value: "You" }, "Mine"),
+                  (props_agents(data)).map(function (a) { return h("option", { key: a, value: a }, a); }),
+                  h("option", { value: "__other" }, "Someone else…"))),
+              imp.author === "__other" ? h("label", { className: "sb-f" }, h("span", null, "Their name"), h("input", { className: "sb-in", value: imp.other || "", onChange: function (e) { setImp(Object.assign({}, imp, { other: e.target.value, preview: null })); } })) : null,
+              h("label", { className: "sb-check" }, h("input", { type: "checkbox", checked: !!imp.private, onChange: function (e) { setImp(Object.assign({}, imp, { private: e.target.checked })); } }),
+                h("span", null, "Keep these only for me. My agents cannot read or find them.")),
+              imp.preview ? h("div", { className: "sb-msg sb-info" },
+                h("div", null, h("b", null, "This would bring in: "), impLine(imp.preview.counts) + "."),
+                imp.preview.counts.cleaned ? h("div", null, (imp.preview.counts.cleaned === 1 ? "1 note holds" : imp.preview.counts.cleaned + " notes hold") + " something that looks like a password or key. It will be removed on the way in.") : null,
+                imp.preview.counts.empty + imp.preview.counts.long ? h("div", null, "Empty or over-long files skipped or cut short: " + (imp.preview.counts.empty + imp.preview.counts.long) + ".") : null,
+                imp.preview.counts.other_files ? h("div", null, "Other files left out (pictures, settings): " + imp.preview.counts.other_files + ".") : null,
+                imp.preview.sample.length ? h("div", { className: "sb-meta" }, "For example: " + imp.preview.sample.join(", ")) : null) : null,
+              msg ? h("div", { className: "sb-msg sb-err" }, msg) : null,
+              h("div", { className: "sb-row" },
+                h("button", { type: "button", className: "sb-btn sb-ghost", disabled: imp.busy, onClick: function () { impSend(false); } }, imp.busy && !imp.preview ? "Checking…" : "Check the zip"),
+                imp.preview && (imp.preview.counts["new"] + imp.preview.counts.updated + imp.preview.counts.renamed) ? h("button", { type: "button", className: "sb-btn", disabled: imp.busy, onClick: function () { impSend(true); } },
+                  imp.busy ? "Bringing them in…" : "Bring in " + (imp.preview.counts["new"] + imp.preview.counts.updated + imp.preview.counts.renamed) + " notes") : null)))
         : removed ? h("div", { className: "sb-panel" },
           h("div", { className: "sb-ph" }, "Removed notes", h("button", { type: "button", className: "sb-x", "aria-label": "Close", onClick: function () { setRemoved(null); } }, "✕")),
           removed.length ? removed.map(function (r) {
@@ -330,7 +384,9 @@
             h("div", { className: "sb-sub" }, "What your team knows, and how it connects. Each dot is a note or a file, coloured by who wrote it. A dot pulses when an agent reads it or adds to it.")),
           h("div", { className: "sb-head-r" },
             h("input", { className: "sb-in sb-search", type: "search", placeholder: "Search the Brain", "aria-label": "Search the Brain", value: q, onChange: function (e) { search(e.target.value); } }),
-            h("button", { type: "button", className: "sb-btn", onClick: function () { setRemoved(null); setMsg(null); setEdit({ id: null, title: "", body: "", tags: "", private: false }); } }, "New note"))),
+            h("button", { type: "button", className: "sb-btn", onClick: function () { setRemoved(null); setImp(null); setMsg(null); setEdit({ id: null, title: "", body: "", tags: "", private: false }); } }, "New note"),
+            h("button", { type: "button", className: "sb-btn sb-ghost", onClick: function () { setRemoved(null); setEdit(null); setMsg(null); setImp({ author: "", private: false }); } }, "Bring in a vault"),
+            h("a", { className: "sb-btn sb-ghost", href: "/api/connectors/brain/export", download: "brain-vault.zip", title: "A copy of every note as a folder you can open in Obsidian" }, "Download for Obsidian"))),
         h("div", { className: "sb-bar" },
           h("button", { type: "button", className: "sb-chip" + (!who ? " sb-chip-on" : ""), "aria-pressed": !who, onClick: function () { setWho(""); } }, "Everyone"),
           data.agents.map(function (a) {

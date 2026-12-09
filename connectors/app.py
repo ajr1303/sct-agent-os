@@ -13457,6 +13457,9 @@ BRAIN_NOTES_MAX = int(os.environ.get("BRAIN_NOTES_MAX") or 20000)
 _BRAIN_COLS = ("id", "title", "body", "tags", "author", "author_id", "source", "outside", "private", "pinned",
                "task_id", "task_key", "project", "created_at", "updated_at")
 _BRAIN_LINK_RE = re.compile(r"\[\[([^\[\]|#\n]{1,120})(?:#[^\[\]|\n]*)?(?:\|[^\[\]\n]*)?\]\]")
+_BRAIN_ATTACH_RE = re.compile(r"(?i)\.(png|jpe?g|gif|webp|svg|bmp|pdf|mp3|mp4|mov|wav|m4a|webm|zip|xlsx?|docx?|pptx?|csv|canvas|base)$")
+BRAIN_IMPORT_MAX = 24 * 1048576          # the proxy allows 25 MB on this path
+BRAIN_IMPORT_NOTES = 5000
 _brain_ready = False
 _brain_fts = True
 
@@ -13540,7 +13543,10 @@ def _brain_index(con, nid, title, body, tags):
     con.execute("DELETE FROM brain_links WHERE src=? AND in_text=1", (nid,))
     seen = set()
     for m in _BRAIN_LINK_RE.finditer(body):
-        t = _brain_title(m.group(1))
+        raw = m.group(1).strip().replace("\\", "/").rsplit("/", 1)[-1]        # [[folder/Note]] means the note called Note
+        if body[max(0, m.start() - 1):m.start()] == "!" or _BRAIN_ATTACH_RE.search(raw):
+            continue                                                           # an embedded picture or file, not a note
+        t = _brain_title(re.sub(r"(?i)\.md$", "", raw))
         k = _brain_key(t)
         if k and k not in seen and k != _brain_key(title):
             seen.add(k)
@@ -13577,7 +13583,7 @@ def _brain_no_secrets(text):
 
 def _brain_write(con, n, title, body, tags, who, **extra):
     """Create (n is None) or change one note, keeping the version before the change."""
-    now = _now().isoformat()
+    now = extra.get("at") or _now().isoformat()
     if n is None:
         nid = con.execute(
             "INSERT INTO brain_notes(title, title_key, body, tags, author, author_id, source, outside, private, pinned, task_id, "
@@ -13758,6 +13764,183 @@ def t_brain_link(a):
         _brain_event(con, who, "link", src["id"], dst["title"])
         con.commit()
     return "Linked #%d '%s' to #%d '%s'. Neither note's text was changed." % (src["id"], src["title"], dst["id"], dst["title"])
+
+
+# ---- Bringing an existing vault in, and taking the Brain out as one. A vault is a folder of
+# Markdown files; Obsidian names a note by its file name and links by that name. Imported notes
+# belong to whoever the owner says wrote them and, like the owner's own, cannot be changed by
+# agents. Anything that looks like a password or key is stripped on the way in.
+def _brain_frontmatter(text):
+    """(tags, body) with a leading YAML block removed. Only tags are read from it."""
+    m = re.match(r"\A﻿?---[ \t]*\n(.*?\n)---[ \t]*\n?", text, re.S)
+    if not m:
+        return [], text.lstrip("﻿")
+    fm, tags = m.group(1), []
+    t = re.search(r"(?mi)^tags?:[ \t]*(.*)$", fm)
+    if t:
+        inline = t.group(1).strip()
+        if inline:
+            tags = re.split(r"[,\s]+", inline.strip("[]"))
+        else:
+            tags = re.findall(r"(?m)^[ \t]*-[ \t]*(.+?)[ \t]*$", fm[t.end():].split("\n\n")[0])
+    return [x.strip("'\" ") for x in tags], text[m.end():]
+
+
+def _brain_import_plan(raw, author):
+    """Read a zipped vault and decide, note by note, what importing it would do. Nothing is
+    written. Returns (plan, summary)."""
+    import zipfile
+    try:
+        z = zipfile.ZipFile(io.BytesIO(raw))
+    except Exception:
+        raise HTTPException(status_code=400, detail="That is not a zip file. Zip the vault folder and choose the zip.")
+    infos = [i for i in z.infolist() if not i.is_dir()]
+    md = [i for i in infos if i.filename.lower().endswith(".md")
+          and not any(part.startswith(".") or part.lower() in ("node_modules", "templates") for part in i.filename.replace("\\", "/").split("/")[:-1])]
+    if not md:
+        raise HTTPException(status_code=400, detail="There are no notes (.md files) in that zip.")
+    if len(md) > BRAIN_IMPORT_NOTES:
+        raise HTTPException(status_code=400, detail="That vault has %s notes. The most that can come in at once is %s; zip it in parts by folder." % (
+            format(len(md), ","), format(BRAIN_IMPORT_NOTES, ",")))
+    if sum(i.file_size for i in md) > 120 * 1048576:
+        raise HTTPException(status_code=400, detail="The notes in that zip are too large when unpacked.")
+    aid = "import:" + author.lower()
+    firsts = {i.filename.replace("\\", "/").split("/")[0] for i in md if "/" in i.filename.replace("\\", "/")}
+    root = 1 if len(firsts) == 1 and all("/" in i.filename.replace("\\", "/") for i in md) else 0    # the vault folder itself is not a tag
+    with closing(_brain_db()) as con:
+        have = {r[1]: {"id": r[0], "body": r[2], "author_id": r[3], "source": r[4], "title": r[5]}
+                for r in con.execute("SELECT id, title_key, body, author_id, source, title FROM brain_notes").fetchall()}
+    plan, counts, taken = [], {"new": 0, "updated": 0, "same": 0, "renamed": 0, "empty": 0, "cleaned": 0, "long": 0}, set()
+    for i in sorted(md, key=lambda x: x.filename.lower()):
+        path = i.filename.replace("\\", "/")
+        title = _brain_title(path.rsplit("/", 1)[-1][:-3])
+        if len(title) < 2 or i.file_size > 400000:
+            counts["long" if i.file_size > 400000 else "empty"] += 1
+            continue
+        try:
+            text = z.read(i).decode("utf-8", "replace")
+        except Exception:
+            counts["empty"] += 1
+            continue
+        ftags, body = _brain_frontmatter(text.replace("\r\n", "\n"))
+        body = _brain_text(body)
+        if len(body) < 3:
+            counts["empty"] += 1
+            continue
+        if len(body) > BRAIN_NOTE_MAX * 3:
+            body = body[:BRAIN_NOTE_MAX * 3]
+            counts["long"] += 1
+        clean = _proj_scrub(body)
+        if clean != body:
+            counts["cleaned"] += 1
+        folders = [f for f in path.split("/")[:-1] if f][root:][-2:]
+        tags = _brain_tags(ftags + folders)
+        try:
+            at = datetime.datetime(*i.date_time).isoformat()
+        except Exception:
+            at = None
+        key, ex = _brain_key(title), None
+        ex = have.get(key)
+        if key in taken:                                 # the same file name in two folders: keep both apart
+            title = _brain_title("%s (%s)" % (title, folders[-1] if folders else "2"))
+            key = _brain_key(title)
+            ex = have.get(key)
+        if ex and ex["author_id"] == aid and ex["source"] == "import":
+            what = "same" if ex["body"] == clean else "updated"
+        elif ex or key in taken or key in have:          # someone else already has a note by that name: keep both
+            what, title, ex = "renamed", _brain_title("%s (%s)" % (title, author)), None
+            key = _brain_key(title)
+            ex2 = have.get(key)
+            if ex2 and ex2["author_id"] == aid:
+                what, ex = ("same" if ex2["body"] == clean else "updated"), ex2
+            elif ex2 or key in taken:
+                counts["empty"] += 1
+                continue
+        else:
+            what = "new"
+        taken.add(key)
+        counts[what] += 1
+        plan.append({"what": what, "title": title, "body": clean, "tags": tags, "at": at, "id": ex["id"] if ex else None})
+    counts["other_files"] = len(infos) - len(md)
+    return plan, counts
+
+
+@app.post("/brain/import")
+async def brain_import(request: Request, author: str = "", go: int = 0, private: int = 0, _auth=Depends(require_auth)):
+    """A zipped vault as the request body. Without go=1 it only reports what would happen."""
+    who = _clean_agent_name(author)[:60] or "Imported"
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        declared = 0
+    too_big = "That zip is too big (the limit is 24 MB). Notes are small: zip the vault without its pictures and attachments."
+    if declared > BRAIN_IMPORT_MAX:
+        raise HTTPException(status_code=413, detail=too_big)
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > BRAIN_IMPORT_MAX:
+            raise HTTPException(status_code=413, detail=too_big)
+    from starlette.concurrency import run_in_threadpool
+    plan, counts = await run_in_threadpool(_brain_import_plan, bytes(buf), who)
+    if not go:
+        return {"ok": True, "preview": True, "author": who, "counts": counts,
+                "sample": [p["title"] for p in plan if p["what"] in ("new", "updated", "renamed")][:8]}
+
+    def write():
+        with closing(_brain_db()) as con:
+            room = BRAIN_NOTES_MAX - con.execute("SELECT count(*) FROM brain_notes").fetchone()[0]
+            if sum(1 for p in plan if p["what"] in ("new", "renamed")) > room:
+                raise HTTPException(status_code=400, detail="The Brain does not have room for that many notes. Remove some first.")
+            for p in plan:
+                if p["what"] in ("new", "renamed"):
+                    _brain_write(con, None, p["title"], p["body"], p["tags"], who, author=who, author_id="import:" + who.lower(),
+                                 source="import", private=bool(private), at=p["at"])
+                elif p["what"] == "updated":
+                    n = _brain_get(con, str(p["id"]), agents_view=False)
+                    if n:
+                        _brain_write(con, n, n["title"], p["body"], p["tags"], who)
+            _brain_event(con, "You", "import", None, "%s's vault" % who)
+            con.commit()
+    await run_in_threadpool(write)
+    return {"ok": True, "author": who, "counts": counts}
+
+
+@app.get("/brain/export")
+def brain_export(_auth=Depends(require_auth)):
+    """The whole Brain as a folder of Markdown notes, zipped: open the folder in Obsidian as a vault."""
+    import zipfile
+    out = io.BytesIO()
+    with closing(_brain_db()) as con:
+        rows = con.execute("SELECT %s FROM brain_notes WHERE deleted=0 ORDER BY id" % ", ".join(_BRAIN_COLS)).fetchall()
+    used = set()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for r in rows:
+            n = dict(zip(_BRAIN_COLS, r))
+            folder = re.sub(r"[^\w .-]", "", n["author"] or "You").strip() or "You"
+            name = "%s/%s.md" % (folder, n["title"])
+            if name.lower() in used:
+                continue
+            used.add(name.lower())
+
+            def y(v):
+                return '"%s"' % str(v).replace("\\", "\\\\").replace('"', '\\"')
+            fm = ["---", "author: " + y(n["author"] or "You"), "updated: " + (n["updated_at"] or "")[:19]]
+            if n["tags"]:
+                fm.append("tags: [%s]" % ", ".join(n["tags"].split()))
+            for k, label in (("task_key", "task"), ("project", "project")):
+                if n[k]:
+                    fm.append("%s: %s" % (label, y(n[k])))
+            if n["private"]:
+                fm.append("only_me: true")
+            if n["outside"]:
+                fm.append("from_outside: true")
+            z.writestr("Brain/" + name, "\n".join(fm) + "\n---\n\n" + n["body"] + "\n")
+        z.writestr("Brain/README.md", "# Brain\n\nA copy of the team's notes from Agent OS, taken %s.\n\nOpen this folder in Obsidian "
+                   "(Open folder as vault) to browse it and see the graph. It is a copy: changes made here do not go back to Agent OS.\n"
+                   % _now().strftime("%Y-%m-%d"))
+    return Response(content=out.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="brain-vault-%s.zip"' % _now().strftime("%Y-%m-%d")})
 
 
 # ---- The Brain page: what the owner sees and may do. The owner can read everything, change or
