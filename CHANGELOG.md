@@ -2,6 +2,11 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.99.3] — 2026-12-09
+
+Chat on a phone: a full-width message box
+- On a phone the message box shared one line with the attach, conversation, microphone and Stop or Send buttons, which left it about a third of the screen wide. It now has the full width on its own line, with the buttons on a line under it.
+
 ## [0.99.2] — 2026-12-09
 
 Bringing in a vault works for zips over 1 MB
