@@ -22,6 +22,20 @@ if [ -d skills/agent-os ]; then
   chown -R --reference="$H" "$H/skills/agent-os" 2>/dev/null || true
 fi
 
+# Skills every agent on the team needs, not only the chat assistant: each agent profile keeps
+# its own skills folder, so a skill copied only to the default profile never reaches them.
+for skill in creating-social-content writing-to-the-owner; do
+  [ -d "skills/agent-os/$skill" ] || continue
+  for prof in "$H"/profiles/*/; do
+    [ -d "${prof}skills" ] || continue
+    mkdir -p "${prof}skills/agent-os/$skill"
+    cp -r "skills/agent-os/$skill/." "${prof}skills/agent-os/$skill/"
+    find "${prof}skills/agent-os/$skill" -type d -exec chmod 755 {} +
+    find "${prof}skills/agent-os/$skill" -type f -exec chmod 644 {} +
+    chown -R --reference="${prof}skills" "${prof}skills/agent-os" 2>/dev/null || true
+  done
+done
+
 # Writing style -> the assistant's standing instructions (SOUL.md in the Hermes home).
 # Only the block between the two markers is ours; anything else in the file is the
 # owner's and is left exactly as it is.

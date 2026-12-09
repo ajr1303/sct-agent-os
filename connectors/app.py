@@ -48,6 +48,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 import business_apps as BA
+import designs
 
 DB_PATH = os.environ.get("CONNECTORS_DB", "/data/connectors.db")
 HERMES_AUTH_URL = os.environ.get("HERMES_AUTH_URL", "http://hermes:9119/api/auth/me")
@@ -16267,12 +16268,34 @@ _RENDER_OFF = ("The video and picture maker is not running on this install, so t
                "exactly that, and that running the update starts it.")
 
 
+def t_content_guide(a):
+    return designs.GUIDE.strip()
+
+
+def _design_brand():
+    """The brand kit in the shape the ready-made designs take."""
+    d = dict(_brand())
+    d["logo"] = _brand_logo()
+    return d
+
+
 def t_render_image(a):
     html = str(a.get("html") or "")
     shape = str(a.get("shape") or "portrait").strip().lower()
     if shape not in _PIC_SHAPES:
         raise ToolError("shape must be portrait, square, tall or wide.")
-    html = _render_prepare(html, _PIC_SHAPES[shape])
+    if a.get("slides"):
+        if html.strip():
+            raise ToolError("Give slides or html, not both. Use slides unless the owner asked for a custom design.")
+        try:
+            html = designs.carousel(a["slides"], _design_brand(), a.get("style"))
+        except designs.DesignError as e:
+            raise ToolError(str(e))
+    elif not html.strip():
+        raise ToolError("Give slides: a list of slide objects, each with a kind (%s). See the tool description for what each kind takes."
+                        % ", ".join(designs.SLIDE_KINDS))
+    else:
+        html = _render_prepare(html, _PIC_SHAPES[shape])
     h = _render_health()
     if h is None:
         raise ToolError(_RENDER_OFF + " Do not use generate_image in its place unless the owner agrees: it costs money and cannot be trusted with exact words.")
@@ -16332,10 +16355,23 @@ def t_render_video(a):
     track = "" if track in ("", "none", "no", "false", "silent") else track
     if track and track not in _RENDER_MUSIC:
         raise ToolError("music must be upbeat, calm or none.")
-    html = _render_prepare(html, size)
-    secs = int(_num(a.get("seconds"), 3) or 8)
-    if secs > 60:
-        raise ToolError("seconds can be 3 to 60. Make a 60 second video, or split it into parts.")
+    if a.get("scenes"):
+        if html.strip():
+            raise ToolError("Give scenes or html, not both. Use scenes unless the owner asked for a custom design.")
+        if shape != "tall":
+            raise ToolError("Scenes make a tall video. Leave shape out, or write the page yourself with html for another shape.")
+        try:
+            html, secs = designs.reel(a["scenes"], _design_brand(), a.get("style"))
+        except designs.DesignError as e:
+            raise ToolError(str(e))
+    elif not html.strip():
+        raise ToolError("Give scenes: a list of scene objects, each with a kind (%s). See the tool description for what each kind takes."
+                        % ", ".join(designs.SCENE_KINDS))
+    else:
+        html = _render_prepare(html, size)
+        secs = int(_num(a.get("seconds"), 3) or 8)
+        if secs > 60:
+            raise ToolError("seconds can be 3 to 60. Make a 60 second video, or split it into parts.")
     h = _render_health()
     if h is None:
         raise ToolError(_RENDER_OFF + " Do not make a picture in its place: tell the owner the video could not be made, and why.")
@@ -16865,42 +16901,59 @@ MCP_TOOLS = {
         _schema({"file": {"type": "string", "description": "The number N from [attached file #N ...]"},
                  "start": {"type": "integer", "description": "Character to start from (default 0)"}}, ("file",))),
     "render_video": (t_render_video, "all",
-        "Make a short video (3 to 60 seconds) by writing it as an animated web page, which is then filmed frame by frame "
-        "into an MP4. Best for branded reels, announcements, tips, quotes, statistics, and slideshows of the owner's pictures: "
-        "moving text, shapes, colours and pictures. It costs nothing per video. Pass the whole page as html: one complete page "
-        "that plays by itself from the moment it loads, sized with vw and vh, with nothing loaded from the internet. Call "
-        "brand_kit first so it matches the business, and load the making-reels-and-carousels skill if you have it. Put the "
-        "opening words on screen in the very first frame, put every spoken idea on screen as text (most people watch without "
-        "sound), keep text out of the top 12% and bottom 20% of a tall video, and end on a steady card that says what to do "
-        "next. Set music to upbeat or calm for a background track made on this server (free to use anywhere); it is silent "
-        "otherwise. A picture from Chat can be shown with its address, for example "
-        "<img src=\"/api/connectors/chat/files/4\">. Tall (540 by 960) is "
-        "the default, for reels. If the answer says it is still rendering, call video_status. It cannot make realistic footage "
-        "of people, places or products: use generate_video for that.",
-        _schema({"html": {"type": "string", "description": "The complete animated page, starting with <!doctype html>"},
-                 "seconds": {"type": "integer", "description": "3 to 60. Default 8. Use the length the owner asked for."},
-                 "shape": {"type": "string", "enum": ["tall", "wide", "square"], "description": "tall for reels and stories (the default)"},
+        "Make a short video: a reel, an announcement, a tip, a short commercial. It costs nothing per video. Give scenes and "
+        "the design is done for you: the brand's colours, typefaces and logo, large type sized to fit, motion, timing and the "
+        "safe area. scenes is a list of 3 to 9 objects, each with a kind. hook: title (the opening words, on screen in the "
+        "first frame; a problem or a question the viewer has, never the product name), optional text. statement: title, "
+        "optional eyebrow, text, icon. list: title and points (2 to 4 short lines, shown one at a time). number: number, "
+        "title, source (required; no source, no figure). chat: a phone conversation typed out in real time, the most lifelike "
+        "scene; give title, name (the assistant's name), role, and messages, a list of 2 to 6 objects with from (owner or "
+        "assistant) and text. cta: title (what to do next), optional text, button, website; always last. Put *stars* round "
+        "the one or two words in a title to colour them. Keep titles under 56 characters: few words, large type. The length "
+        "is worked out from the words. style is glow (dark, the default) or paper (light). Set music to upbeat or calm. "
+        "Call content_guide first. Only for a design the scenes cannot make, pass html "
+        "instead: one complete page that plays by itself, sized in vw and vh, with nothing loaded from the internet, and "
+        "seconds. If the answer says it is still rendering, call video_status. It cannot make filmed footage of people, "
+        "places or products: use generate_video for that.",
+        _schema({"scenes": {"type": "array", "items": {"type": "object"}, "description": "The scenes, in order. First a hook (or a chat with a title), last a cta."},
+                 "style": {"type": "string", "enum": ["glow", "paper"], "description": "glow: dark with a soft glow (default). paper: light."},
                  "music": {"type": "string", "enum": ["none", "upbeat", "calm"], "description": "A background track. upbeat suits promotions and announcements, calm suits tips and quotes. Default none."},
+                 "html": {"type": "string", "description": "Only for a custom design: the complete animated page, starting with <!doctype html>"},
+                 "seconds": {"type": "integer", "description": "Only with html: 3 to 60. Default 8."},
+                 "shape": {"type": "string", "enum": ["tall", "wide", "square"], "description": "Only with html. tall is the default."},
                  "title": {"type": "string", "description": "Two or three words to name the file"},
                  "about": {"type": "string", "description": "One line on what the video shows"},
-                 "agent_id": {"type": "string"}}, ("html",))),
+                 "agent_id": {"type": "string"}}, ())),
     "render_image": (t_render_image, "all",
-        "Make designed pictures by writing them as a web page, which is then photographed: a post graphic, a quote card, an "
-        "announcement, a flyer, or a swipeable carousel of up to 10 slides. Use this, not generate_image, whenever the picture "
-        "carries words, numbers, a logo or the business's colours: the text comes out exactly as written and it costs nothing "
-        "per picture. For a carousel, make each slide an element with class \"slide\" that is exactly 100vw wide and 100vh "
-        "tall, one after another down the page; every slide becomes one picture, in order. A page with no slide elements "
-        "becomes one picture. Call brand_kit first so it matches the business. Make slide 1 a bold claim that earns the swipe, "
-        "give each slide one idea in few words, show progress (2 of 6), and make the last slide say what to do next. Size "
-        "things in vw and vh, keep text large, and load nothing from the internet. Portrait (540 by 675) is the default and "
-        "takes the most room in a feed. It cannot make photographs or illustrations: use generate_image for those.",
-        _schema({"html": {"type": "string", "description": "The complete page, starting with <!doctype html>"},
+        "Make designed pictures: a swipeable carousel of up to 10 slides, a post graphic, a quote card, an announcement. Use "
+        "this, not generate_image, whenever the picture carries words, numbers or the logo: the words come out exactly as "
+        "written and it costs nothing. Give slides and the design is done for you: the brand's colours, typefaces and logo, "
+        "large type sized to fill each slide, an icon, the slide count and a progress bar. slides is a list of objects, each "
+        "with a kind. cover: title (the claim or question that earns the swipe), optional eyebrow, text, icon; always first. "
+        "point: title, text, optional eyebrow, icon. list: title and points (2 to 5 short lines). steps: the same, numbered. "
+        "number: number, title, source (required; no source, no figure). compare: title, left and right, each with a title "
+        "and 1 to 3 points (left the old way, right the better way). quote: quote and by (real words from a real person "
+        "only). cta: title (what to do next), optional text, button, website; always last. Put *stars* round the one or two "
+        "words in a title to colour them. One idea per slide; titles under 60 characters. Vary the kinds: a carousel of six "
+        "point slides is dull. Icons: " + ", ".join(sorted(designs.ICONS)) + ". style is glow (dark, the default), bold "
+        "(the first and last slides are a block of the accent colour) or paper (light). One slide makes a single picture. "
+        "Call content_guide first. Only for a design the slides cannot make, pass html "
+        "instead: one complete page, each slide an element with class \"slide\" exactly 100vw by 100vh, sized in vw and vh, "
+        "nothing loaded from the internet. It cannot make photographs or illustrations: use generate_image for those.",
+        _schema({"slides": {"type": "array", "items": {"type": "object"}, "description": "The slides, in order. For three or more: first a cover, last a cta."},
+                 "style": {"type": "string", "enum": list(designs.STYLES), "description": "glow (default), bold or paper"},
                  "shape": {"type": "string", "enum": ["portrait", "square", "tall", "wide"],
                            "description": "portrait for feed posts and carousels (the default), square for feed posts, tall for stories, wide for banners and link previews"},
+                 "html": {"type": "string", "description": "Only for a custom design: the complete page, starting with <!doctype html>"},
                  "title": {"type": "string", "description": "Two or three words to name the files"},
                  "about": {"type": "string", "description": "One line on what the pictures show"},
                  "made_by": {"type": "string", "description": "Your agent name"},
-                 "agent_id": {"type": "string"}}, ("html",))),
+                 "agent_id": {"type": "string"}}, ())),
+    "content_guide": (t_content_guide, "all",
+        "How to make social content worth stopping for: finding the angle, choosing a carousel, a reel or a single picture, "
+        "writing the slides and scenes, staying honest about figures, and the caption for each kind of account, with worked "
+        "examples. Read it once before your first render_image or render_video in a task.",
+        _schema({"agent_id": {"type": "string"}}, ())),
     "brand_kit": (t_brand_kit, "all",
         "The business's look: its name, colours, typefaces, how it sounds, and how to show its logo. Call it before you "
         "design a picture or a video with render_image or render_video, and before writing a post in the business's voice.",
@@ -17076,7 +17129,7 @@ _REMOTE_TOOL_NAMES = ("list_agents", "complete_task", "need_owner_input", "split
                       "save_project_note", "connected_apps", "app_action", "app_get", "propose_action", "my_devices", "social_accounts", "draft_social_post",
                       "social_calendar", "social_results", "propose_social_change",
                       "discord_overview", "discord_read", "social_history", "social_comments",
-                      "social_inbox", "draft_comment_reply", "generate_video", "render_video", "video_status", "render_image", "brand_kit",
+                      "social_inbox", "draft_comment_reply", "generate_video", "render_video", "video_status", "render_image", "brand_kit", "content_guide",
                       "vault_list", "vault_run", "vault_files", "vault_result", "vault_read", "vault_new_login",
                       "brain_search", "brain_read", "brain_save", "brain_link")
 _REMOTE_HELP = ("Task tools for an agent working an assigned task: split_task when the job will not fit in "
