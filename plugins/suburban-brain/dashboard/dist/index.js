@@ -33,7 +33,7 @@
     }
     // One colour per author, chosen to stay apart on a dark background. The owner is always white.
     var PALETTE = ["#25c9ee", "#ffb454", "#7ee787", "#ff7b9c", "#b592ff", "#f2e05c", "#4dd4ac", "#ff9466", "#79b8ff", "#e384ff", "#a5d66b", "#ffa8d9", "#5fe0e6", "#d9b38c"];
-    var KIND = { note: "Note", pnote: "Project note", pfile: "Project file", file: "File", project: "Project", task: "Task", ghost: "Not written yet" };
+    var KIND = { note: "Note", pnote: "Project note", pfile: "Project file", file: "File", project: "Project", folder: "Folder", task: "Task", ghost: "Not written yet" };
     var DID = { read: "read", write: "wrote", found: "found", link: "linked", search: "searched for", "import": "brought in" };
 
     // ---- The graph: a small force layout drawn on a canvas. Nothing is loaded from outside.
@@ -60,7 +60,7 @@
           data.edges.forEach(function (e) { var a = byId[e[0]], b = byId[e[1]]; if (a && b && a !== b) { edges.push([a, b]); a.deg++; b.deg++; } });
           nodes.forEach(function (nd) {
             var k = nd.d.k;
-            nd.r = k === "project" ? 9 : k === "task" ? 5.5 : k === "note" ? 5 + Math.min(5, nd.deg * 0.7) : k === "ghost" ? 4 : 3.6;
+            nd.r = k === "project" || k === "folder" ? 9 : k === "task" ? 5.5 : k === "note" ? 5 + Math.min(5, nd.deg * 0.7) : k === "ghost" ? 4 : 3.6;
           });
           var fresh = !S.nodes.length; S.nodes = nodes; S.edges = edges; S.byId = byId; S.alpha = fresh ? 1 : 0.35;
           if (fresh) S.cam = { x: 0, y: 0, k: Math.max(0.25, Math.min(1.2, Math.min(S.w, S.h) / (R * 2.6))) };
@@ -102,7 +102,7 @@
           function dim(nd) {
             if (p.hits && !p.hits[nd.id]) return true;
             if (p.kinds && p.kinds[nd.d.k] === false) return true;
-            if (p.who && nd.d.who !== p.who && nd.d.k !== "project" && nd.d.k !== "task") return true;
+            if (p.who && nd.d.who !== p.who && nd.d.k !== "project" && nd.d.k !== "folder" && nd.d.k !== "task") return true;
             return hot ? !near[nd.id] : false;
           }
           g.lineWidth = 1 / cam.k;
@@ -112,18 +112,18 @@
             g.beginPath(); g.moveTo(e[0].x, e[0].y); g.lineTo(e[1].x, e[1].y); g.stroke();
           }
           for (i = 0; i < S.nodes.length; i++) {
-            nd = S.nodes[i]; var d = nd.d, k = d.k, col = k === "project" || k === "task" || k === "ghost" ? "#9fb4c4" : p.color(d.who), off = dim(nd);
+            nd = S.nodes[i]; var d = nd.d, k = d.k, col = k === "project" || k === "folder" || k === "task" || k === "ghost" ? "#9fb4c4" : p.color(d.who), off = dim(nd);
             g.globalAlpha = off ? 0.16 : 1; g.fillStyle = col; g.strokeStyle = col; g.lineWidth = 1.6 / cam.k;
             g.beginPath();
-            if (k === "project") { g.moveTo(nd.x, nd.y - nd.r); g.lineTo(nd.x + nd.r, nd.y); g.lineTo(nd.x, nd.y + nd.r); g.lineTo(nd.x - nd.r, nd.y); g.closePath(); g.stroke(); }
+            if (k === "project" || k === "folder") { g.moveTo(nd.x, nd.y - nd.r); g.lineTo(nd.x + nd.r, nd.y); g.lineTo(nd.x, nd.y + nd.r); g.lineTo(nd.x - nd.r, nd.y); g.closePath(); g.stroke(); }
             else if (k === "task") { g.arc(nd.x, nd.y, nd.r, 0, 6.2832); g.stroke(); }
             else if (k === "ghost") { g.setLineDash([2, 2]); g.arc(nd.x, nd.y, nd.r, 0, 6.2832); g.stroke(); g.setLineDash([]); }
             else if (k === "file" || k === "pfile") { g.rect(nd.x - nd.r, nd.y - nd.r, nd.r * 2, nd.r * 2); g.fill(); }
             else { g.arc(nd.x, nd.y, nd.r, 0, 6.2832); g.fill(); if (d.private) { g.strokeStyle = "#fff"; g.setLineDash([2, 2]); g.beginPath(); g.arc(nd.x, nd.y, nd.r + 2.5, 0, 6.2832); g.stroke(); g.setLineDash([]); } }
             if (nd.id === sel) { g.strokeStyle = "#fff"; g.lineWidth = 2 / cam.k; g.beginPath(); g.arc(nd.x, nd.y, nd.r + 4, 0, 6.2832); g.stroke(); }
-            var label = !off && (near[nd.id] || k === "project" || (cam.k > 1.25 && (k === "note" || k === "task")) || cam.k > 2.2);
+            var label = !off && (near[nd.id] || k === "project" || k === "folder" || (cam.k > 1.25 && (k === "note" || k === "task")) || cam.k > 2.2);
             if (label) {
-              g.font = (k === "project" ? "600 " : "") + (12 / cam.k) + "px system-ui, sans-serif"; g.fillStyle = "#eaf4fb"; g.textAlign = "center";
+              g.font = (k === "project" || k === "folder" ? "600 " : "") + (12 / cam.k) + "px system-ui, sans-serif"; g.fillStyle = "#eaf4fb"; g.textAlign = "center";
               var t = d.label.length > 34 ? d.label.slice(0, 33) + "…" : d.label; g.fillText(t, nd.x, nd.y + nd.r + 13 / cam.k);
             }
           }
@@ -231,7 +231,7 @@
         setSel(id); setEdit(null); setMsg(null);
         if (!id) { setItem(null); return; }
         var n = (data.nodes.filter(function (x) { return x.id === id; })[0]) || {};
-        if (n.k === "project" || n.k === "task" || n.k === "ghost") { setItem({ kind: n.k, title: n.label }); return; }
+        if (n.k === "project" || n.k === "folder" || n.k === "task" || n.k === "ghost") { setItem({ kind: n.k, title: n.label }); return; }
         setItem({ loading: true, title: n.label });
         api("/brain/item?ref=" + encodeURIComponent(id)).then(setItem).catch(function (e) { setItem({ error: String(e.message || e), title: n.label }); });
       }
@@ -368,7 +368,7 @@
               h("div", { className: "sb-body" }, item.text),
               h("a", { className: "sb-btn sb-ghost sb-a", href: item.open }, item.kind === "file" ? "Open the Files page" : "Open the Projects page"))
           : h("div", { className: "sb-empty" }, item.kind === "ghost" ? "A note links to this title, but nobody has written it yet. The notes that mention it are the lit dots."
-              : item.kind === "task" ? "A task. The lit dots are the notes and files that came from it." : "A project. The lit dots are its notes and files."))
+              : item.kind === "task" ? "A task. The lit dots are the notes and files that came from it." : item.kind === "folder" ? "A folder from a vault that was brought in. The lit dots are the notes that sat in it." : "A project. The lit dots are its notes and files."))
         : h("div", { className: "sb-panel" },
           h("div", { className: "sb-ph" }, "Recent notes"),
           recent.length ? recent.map(function (r) {
@@ -399,7 +399,7 @@
             h(Graph, { handle: G, color: color, selected: sel, who: who, kinds: kinds, hits: hits, onPick: open, onHover: setHover }),
             h("div", { className: "sb-zoom" }, h("button", { type: "button", "aria-label": "Zoom in", onClick: function () { G.current.zoom(1.3); } }, "+"), h("button", { type: "button", "aria-label": "Zoom out", onClick: function () { G.current.zoom(1 / 1.3); } }, "−")),
             hover ? h("div", { className: "sb-tip" }, h("b", null, hover.label), h("span", null, " · " + (KIND[hover.k] || "") + (hover.who ? " · " + hover.who : ""))) : null,
-            h("div", { className: "sb-key" }, "● note   ■ file   ◇ project   ○ task   ┄ only you / not written yet"),
+            h("div", { className: "sb-key" }, "● note   ■ file   ◇ project or folder   ○ task   ┄ only you / not written yet"),
             feed.length ? h("div", { className: "sb-feed", role: "log", "aria-live": "polite" }, feed.map(function (e) {
               return h("div", { key: e.id }, h("span", { className: "sb-dot", style: { background: color(e.who) } }), (e.who || "Someone") + " " + (DID[e.action] || e.action) + (e.detail ? " “" + e.detail + "”" : " a note") + " · " + when(e.at));
             })) : null),

@@ -13833,7 +13833,8 @@ def _brain_import_plan(raw, author):
         clean = _proj_scrub(body)
         if clean != body:
             counts["cleaned"] += 1
-        folders = [f for f in path.split("/")[:-1] if f][root:][-2:]
+        allf = [f for f in path.split("/")[:-1] if f][root:]
+        folders = allf[-2:]
         tags = _brain_tags(ftags + folders)
         try:
             at = datetime.datetime(*i.date_time).isoformat()
@@ -13860,7 +13861,8 @@ def _brain_import_plan(raw, author):
             what = "new"
         taken.add(key)
         counts[what] += 1
-        plan.append({"what": what, "title": title, "body": clean, "tags": tags, "at": at, "id": ex["id"] if ex else None})
+        plan.append({"what": what, "title": title, "body": clean, "tags": tags, "at": at, "id": ex["id"] if ex else None,
+                     "folder": _brain_title(allf[0])[:60] if allf else ""})
     counts["other_files"] = len(infos) - len(md)
     return plan, counts
 
@@ -13894,8 +13896,10 @@ async def brain_import(request: Request, author: str = "", go: int = 0, private:
                 raise HTTPException(status_code=400, detail="The Brain does not have room for that many notes. Remove some first.")
             for p in plan:
                 if p["what"] in ("new", "renamed"):
-                    _brain_write(con, None, p["title"], p["body"], p["tags"], who, author=who, author_id="import:" + who.lower(),
-                                 source="import", private=bool(private), at=p["at"])
+                    nid = _brain_write(con, None, p["title"], p["body"], p["tags"], who, author=who, author_id="import:" + who.lower(),
+                                       source="import", private=bool(private), at=p["at"])
+                    if p["folder"]:
+                        con.execute("UPDATE brain_notes SET folder=? WHERE id=?", (p["folder"], nid))
                 elif p["what"] == "updated":
                     n = _brain_get(con, str(p["id"]), agents_view=False)
                     if n:
@@ -13912,13 +13916,14 @@ def brain_export(_auth=Depends(require_auth)):
     import zipfile
     out = io.BytesIO()
     with closing(_brain_db()) as con:
-        rows = con.execute("SELECT %s FROM brain_notes WHERE deleted=0 ORDER BY id" % ", ".join(_BRAIN_COLS)).fetchall()
+        rows = con.execute("SELECT %s, folder FROM brain_notes WHERE deleted=0 ORDER BY id" % ", ".join(_BRAIN_COLS)).fetchall()
     used = set()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for r in rows:
-            n = dict(zip(_BRAIN_COLS, r))
+            n = dict(zip(_BRAIN_COLS + ("folder",), r))
             folder = re.sub(r"[^\w .-]", "", n["author"] or "You").strip() or "You"
-            name = "%s/%s.md" % (folder, n["title"])
+            sub = re.sub(r"[^\w .-]", "", n["folder"] or "").strip()
+            name = "%s/%s%s.md" % (folder, (sub + "/") if sub else "", n["title"])
             if name.lower() in used:
                 continue
             used.add(name.lower())
@@ -13969,6 +13974,9 @@ def _brain_deleted_col(con):
         con.execute("ALTER TABLE brain_notes ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
         con.execute("ALTER TABLE brain_notes ADD COLUMN deleted_at TEXT")
         con.commit()
+    if "folder" not in [c[1] for c in con.execute("PRAGMA table_info(brain_notes)").fetchall()]:
+        con.execute("ALTER TABLE brain_notes ADD COLUMN folder TEXT NOT NULL DEFAULT ''")      # where an imported note sat in its vault
+        con.commit()
 
 
 @app.get("/brain/graph")
@@ -13995,17 +14003,17 @@ def brain_graph(_auth=Depends(require_auth)):
 
     with closing(_brain_db()) as con:
         _brain_deleted_col(con)
-        notes = con.execute("SELECT id, title, title_key, author, updated_at, private, pinned, outside, task_key, project, source, length(body) "
+        notes = con.execute("SELECT id, title, title_key, author, updated_at, private, pinned, outside, task_key, project, source, length(body), folder "
                             "FROM brain_notes WHERE deleted=0 ORDER BY pinned DESC, updated_at DESC LIMIT 900").fetchall()
         links = con.execute("SELECT l.src, l.dst_key, l.dst_title FROM brain_links l JOIN brain_notes n ON n.id=l.src WHERE n.deleted=0").fetchall()
         last_event = con.execute("SELECT coalesce(max(id), 0) FROM brain_events").fetchone()[0]
         removed = con.execute("SELECT count(*) FROM brain_notes WHERE deleted>0").fetchone()[0]
     by_key = {}
-    for nid, title, key, author, at, private, pinned, outside, task_key, project, source, size in notes:
+    for nid, title, key, author, at, private, pinned, outside, task_key, project, source, size, folder in notes:
         by_key[key] = "n:%d" % nid
         node("n:%d" % nid, "note", title, author or "You", at, private=bool(private), pinned=bool(pinned), outside=bool(outside),
              src=source if source != "agent" else "", size=size)
-        for h_ in (hub("task", task_key), hub("project", project)):
+        for h_ in (hub("task", task_key), hub("project", project), hub("folder", folder)):
             if h_:
                 edges.append(["n:%d" % nid, h_])
     for src, dst_key, dst_title in links:
