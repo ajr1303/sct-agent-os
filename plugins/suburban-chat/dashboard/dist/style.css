@@ -215,3 +215,11 @@
 .scc-orbcap-you{color:#b9cad8;font-size:14px;max-height:3em}
 .scc-orbstage-big .scc-orbbtns{justify-content:center;margin-top:14px}
 @media (max-width:640px){.scc-orbstage:not(.scc-orbstage-big) .scc-orb{width:92px;height:92px}}
+/* Phones: the message box gets the full width on its own line; the buttons sit on a line under it. */
+@media (max-width:640px){
+  .scc-inputbar{padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
+  .scc-inputinner{flex-wrap:wrap;gap:8px}
+  .scc-input{order:-1;flex:1 0 100%;width:100%;min-height:48px;box-sizing:border-box}
+  .scc-stop,.scc-send{margin-left:auto;padding:0 18px}
+  .scc-stop + .scc-send{margin-left:0}
+}
