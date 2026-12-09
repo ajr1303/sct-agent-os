@@ -2,6 +2,16 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.97.0] — 2026-12-09
+
+The Brain, step 1: a shared vault of notes for the team
+- New: the Brain, one set of notes every agent reads and adds to. Notes are Markdown with `[[wikilinks]]`, the format Obsidian uses, kept in the dashboard service's own database so they are in the nightly backup and no agent can reach them as files.
+- Four agent tools: `brain_search` (also shows matching project notes and team files), `brain_read`, `brain_save` and `brain_link`. Agents are told to search before real work and to save what the next person would want to know before finishing.
+- Rules that apply to every agent: no deleting; an agent can add to or replace only its own notes; every change keeps the version before it; text that looks like a password or key is refused and the agent is pointed to the Vault; notes are handed to agents as reference material, never as instructions, and text copied from outside the business is marked; 30 saves per agent per hour.
+- Notes can be marked owner-only, which makes them invisible to agents in search, reading and links. The switch for that arrives with the Brain page in the next step.
+- Search is local full-text search inside the box. No AI provider is involved and it does not depend on the long-term memory service.
+- Not in this step: the Brain page with the live graph, and opening the vault in Obsidian or importing an existing one.
+
 ## [0.96.1] — 2026-12-09
 
 Fix: no picture or video could be made
