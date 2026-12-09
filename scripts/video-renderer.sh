@@ -19,7 +19,23 @@ if ! docker compose --profile video up -d renderer; then
 fi
 sleep 3
 if [ "$(docker inspect -f '{{.State.Running}}' agent-os-renderer 2>/dev/null)" = "true" ]; then
-  echo "  video renderer: running"
+  # Running is not the same as working: wait for the picture it makes at start-up.
+  made=""
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    made=$(docker exec agent-os-renderer python -c "
+import json, urllib.request as u
+j = json.load(u.urlopen('http://localhost:8010/health', timeout=3))
+w = j.get('works')
+print('yes' if w is True else 'no: ' + str(j.get('why') or 'no reason given') if w is False else '')" 2>/dev/null) || made=""
+    [ -n "$made" ] && break
+    sleep 2
+  done
+  case "$made" in
+    yes)  echo "  video renderer: running, test picture made" ;;
+    no:*) echo "  ! The video renderer is running, but cannot render: ${made#no: }"
+          echo "    Pictures and built-in videos will fail until this is fixed. Send this line to support." ;;
+    *)    echo "  video renderer: running (its start-up test has not finished)" ;;
+  esac
 else
   echo "  ! The video renderer started and then stopped:"
   docker logs --tail 30 agent-os-renderer 2>&1 || true

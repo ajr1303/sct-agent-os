@@ -246,11 +246,35 @@ class ImageIn(BaseModel):
     at: float = 4.0
 
 
+# One real render when the service starts. A build can import every library and still be unable
+# to start its browser (a missing system library, for example), and then every request fails the
+# same way. "works" says which it is, so the caller can tell the owner the cause once instead of
+# trying again and again.
+_self = {"works": None, "why": ""}
+
+
+def _self_test():
+    try:
+        with _lock:
+            pic = render_images("<!doctype html><html><body style='margin:0;background:#123'><h1>ok</h1></body></html>", "square", 0)
+        if not pic or pic[0][:4] != b"\x89PNG":
+            raise RuntimeError("no picture came back")
+        _self.update(works=True, why="")
+    except Exception as e:
+        _self.update(works=False, why=(str(e).strip().splitlines() or ["unknown error"])[-1][:300])
+        print("self-test failed: %s" % _self["why"], flush=True)
+
+
+@app.on_event("startup")
+def _startup():
+    threading.Thread(target=_self_test, daemon=True).start()
+
+
 @app.get("/health")
 def health():
     # "images" and "music" tell the caller what this build can do: an older one answers with neither.
     return {"ok": True, "max_seconds": MAX_SECONDS, "images": True, "max_slides": MAX_SLIDES,
-            "music": list(MUSIC) if np is not None else []}
+            "music": list(MUSIC) if np is not None else [], "works": _self["works"], "why": _self["why"]}
 
 
 def _locked(work):

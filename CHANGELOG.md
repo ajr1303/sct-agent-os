@@ -2,6 +2,14 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.96.1] — 2026-12-09
+
+Fix: no picture or video could be made
+- Found on the production install: every `render_image` and `render_video` call failed with `libatomic.so.1: cannot open shared object file`. Playwright drives the browser through its own copy of Node, which needs that library, and the slim base image does not have it. The renderer image now installs `libatomic1`.
+- The renderer now makes one real picture when it starts and reports the result in `/health` (`works`, `why`). When it cannot render, agents get one plain answer with the reason and are told not to retry or hand it to another agent, where before each attempt failed the same way and the job was passed around.
+- `./scripts/video-renderer.sh` waits for that first picture and says "running, but cannot render" with the reason when it fails.
+- IBM Plex Sans and Montserrat are not packaged for the base image, so they are no longer listed as installed typefaces. Inter, Roboto, Open Sans and Lato are.
+
 ## [0.96.0] — 2026-12-08
 
 Designed pictures, carousels, music and a brand kit
@@ -10,7 +18,7 @@ Designed pictures, carousels, music and a brand kit
 - `render_video` takes `music`: `upbeat` or `calm`. The track is made on the server from plain tones to fit the video's length, so there is nothing to license. Videos stay silent unless music is chosen.
 - Brand kit: the business's name, colours, typefaces, tagline, a line on how it sounds, and its logo, kept once. The owner sets it by telling the Chat assistant ("save our brand kit: ...", with the logo attached); agents read it with `brand_kit` before they design anything, and a page shows the logo with `<img src="/api/connectors/brand/logo">`.
 - New skill `making-reels-and-carousels`: how to open a reel, keep words inside the area apps do not cover, make it readable without sound, lay out a carousel, and end on what to do next, with a starting page for each.
-- More typefaces in the renderer: IBM Plex Sans, Montserrat, Roboto, Open Sans and Lato beside Inter.
+- More typefaces in the renderer: Roboto, Open Sans and Lato beside Inter.
 - An install whose renderer has not been rebuilt yet says so plainly when a picture or music is asked for, and videos without music work as before. `./scripts/video-renderer.sh` (run by every update) rebuilds it.
 
 ## [0.95.0] — 2026-12-08

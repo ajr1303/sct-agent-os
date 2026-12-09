@@ -9,8 +9,11 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 # Inter is the font most pages ask for. It is a separate step and optional: without it pages fall back to Liberation Sans.
 RUN (apt-get update && apt-get install -y --no-install-recommends fonts-inter; rm -rf /var/lib/apt/lists/*) || true
+# Playwright drives the browser through its own copy of Node, which needs libatomic. The slim
+# base image does not have it, and without it every render fails before the browser starts.
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*
 # More typefaces for pictures and videos, one at a time so a missing package costs only itself.
-RUN apt-get update; for p in fonts-ibm-plex fonts-montserrat fonts-roboto fonts-open-sans fonts-lato; do \
+RUN apt-get update; for p in fonts-roboto fonts-open-sans fonts-lato; do \
       apt-get install -y --no-install-recommends "$p" || true; done; rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt
