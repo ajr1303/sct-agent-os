@@ -2,6 +2,15 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.98.0] — 2026-12-09
+
+The Brain, step 2: the Brain page
+- New page, Brain: what the team knows as a live map. Each dot is a note or a file, coloured by who wrote it; lines are the links between notes and the projects and tasks they belong to. Notes, project notes and files the team already had appear on it from the start.
+- A dot pulses in its author's colour when an agent reads a note or adds one, and a short running line says who did what.
+- Press a dot to read it. For a note the owner can change the text, mark it "only mine" so agents cannot read or find it, pin it, or remove it. Removed notes are kept for 30 days and can be brought back, and any earlier version of a note can be put back.
+- Filter by agent or by kind, search the Brain, zoom and drag, and write a note of your own with New note. Links written as `[[Note title]]` can be pressed.
+- The map is drawn by the dashboard itself; nothing is loaded from outside. It holds still for people who have asked their device for reduced motion, and the same notes are listed under Recent notes.
+
 ## [0.97.0] — 2026-12-09
 
 The Brain, step 1: a shared vault of notes for the team

@@ -1,0 +1,10 @@
+{
+  "name": "suburban-brain",
+  "label": "Brain",
+  "description": "Everything your team knows, as a live map of linked notes coloured by who wrote them",
+  "icon": "Network",
+  "version": "0.1.0",
+  "tab": { "path": "/brain" },
+  "entry": "dist/index.js",
+  "css": "dist/style.css"
+}

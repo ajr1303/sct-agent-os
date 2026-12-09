@@ -13495,6 +13495,7 @@ def _brain_db():
         except sqlite3.OperationalError:
             _brain_fts = False               # a build without full text: search falls back to plain matching
         con.commit()
+        _brain_deleted_col(con)
         _brain_ready = True
     return con
 
@@ -13757,6 +13758,236 @@ def t_brain_link(a):
         _brain_event(con, who, "link", src["id"], dst["title"])
         con.commit()
     return "Linked #%d '%s' to #%d '%s'. Neither note's text was changed." % (src["id"], src["title"], dst["id"], dst["title"])
+
+
+# ---- The Brain page: what the owner sees and may do. The owner can read everything, change or
+# remove any note, bring an old version back, and mark a note owner-only.
+class BrainNoteIn(BaseModel):
+    title: str | None = None
+    body: str | None = None
+    tags: str | None = None
+    private: bool | None = None
+    pinned: bool | None = None
+
+
+def _brain_owner_note(con, nid):
+    row = con.execute("SELECT %s, deleted FROM brain_notes WHERE id=?" % ", ".join(_BRAIN_COLS), (int(nid),)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="That note no longer exists.")
+    n = dict(zip(_BRAIN_COLS + ("deleted",), row))
+    return n
+
+
+def _brain_deleted_col(con):
+    """Removed notes are kept for 30 days so a mistake can be undone. While removed, a note is also
+    private, which is what hides it from agents everywhere; 'deleted' remembers what it was before
+    (1 = was open to agents, 2 = was already owner-only)."""
+    if "deleted" not in [c[1] for c in con.execute("PRAGMA table_info(brain_notes)").fetchall()]:
+        con.execute("ALTER TABLE brain_notes ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+        con.execute("ALTER TABLE brain_notes ADD COLUMN deleted_at TEXT")
+        con.commit()
+
+
+@app.get("/brain/graph")
+def brain_graph(_auth=Depends(require_auth)):
+    """Everything the team knows, as dots and lines: Brain notes, project notes, the team's files,
+    and the projects and tasks they belong to. Newest first, capped so the page stays quick."""
+    nodes, edges, seen = [], [], set()
+
+    def node(nid, kind, label, who="", at="", **extra):
+        if nid in seen:
+            return
+        seen.add(nid)
+        d = {"id": nid, "k": kind, "label": _clip(label or "", 90), "who": who or "", "at": (at or "")[:19]}
+        d.update({k: v for k, v in extra.items() if v})
+        nodes.append(d)
+
+    def hub(kind, name):
+        name = str(name or "").strip()
+        if not name:
+            return None
+        nid = "%s:%s" % (kind, name.lower())
+        node(nid, kind, name)
+        return nid
+
+    with closing(_brain_db()) as con:
+        _brain_deleted_col(con)
+        notes = con.execute("SELECT id, title, title_key, author, updated_at, private, pinned, outside, task_key, project, source, length(body) "
+                            "FROM brain_notes WHERE deleted=0 ORDER BY pinned DESC, updated_at DESC LIMIT 900").fetchall()
+        links = con.execute("SELECT l.src, l.dst_key, l.dst_title FROM brain_links l JOIN brain_notes n ON n.id=l.src WHERE n.deleted=0").fetchall()
+        last_event = con.execute("SELECT coalesce(max(id), 0) FROM brain_events").fetchone()[0]
+        removed = con.execute("SELECT count(*) FROM brain_notes WHERE deleted>0").fetchone()[0]
+    by_key = {}
+    for nid, title, key, author, at, private, pinned, outside, task_key, project, source, size in notes:
+        by_key[key] = "n:%d" % nid
+        node("n:%d" % nid, "note", title, author or "You", at, private=bool(private), pinned=bool(pinned), outside=bool(outside),
+             src=source if source != "agent" else "", size=size)
+        for h_ in (hub("task", task_key), hub("project", project)):
+            if h_:
+                edges.append(["n:%d" % nid, h_])
+    for src, dst_key, dst_title in links:
+        if "n:%d" % src not in seen:
+            continue
+        dst = by_key.get(dst_key)
+        if not dst:                               # a link to a note nobody has written yet, as Obsidian shows it
+            dst = "g:" + dst_key
+            node(dst, "ghost", dst_title)
+        edges.append(["n:%d" % src, dst])
+    try:
+        with closing(_proj_db()) as con:
+            prows = con.execute("SELECT f.id, f.name, f.kind, f.added_by, f.updated_at, p.name FROM project_files f JOIN projects p "
+                                "ON p.id=f.project_id ORDER BY f.updated_at DESC LIMIT 400").fetchall()
+            trows = con.execute("SELECT p.name, t.task_key FROM project_tasks t JOIN projects p ON p.id=t.project_id LIMIT 400").fetchall()
+        for fid, name, kind, who, at, pname in prows:
+            node("p:%d" % fid, "pnote" if kind == "note" else "pfile", name, who, at)
+            edges.append(["p:%d" % fid, hub("project", pname)])
+        for pname, key in trows:
+            if "task:" + str(key).lower() in seen:
+                edges.append([hub("task", key), hub("project", pname)])
+        with closing(_files_db()) as con:
+            frows = con.execute("SELECT id, name, agent, task_key, created_at, summary FROM team_files ORDER BY id DESC LIMIT 500").fetchall()
+        for fid, name, agent, task_key, at, summary in frows:
+            node("f:%d" % fid, "file", name, agent, at, sum=_clip(summary or "", 200))
+            t = hub("task", task_key)
+            if t:
+                edges.append(["f:%d" % fid, t])
+    except Exception:
+        pass
+    whos = sorted({n["who"] for n in nodes if n["who"]}, key=lambda w: (w == "You", w.lower()))
+    return {"nodes": nodes, "edges": [e for e in edges if e[0] and e[1]], "agents": whos, "last_event": last_event, "removed": removed,
+            "counts": {"notes": len(notes), "all": len(nodes)}}
+
+
+@app.get("/brain/activity")
+def brain_activity(since: int = 0, _auth=Depends(require_auth)):
+    """What agents did with the Brain since event number `since`: drives the pulses on the graph."""
+    with closing(_brain_db()) as con:
+        rows = con.execute("SELECT id, at, agent, action, note_id, detail FROM brain_events WHERE id>? ORDER BY id DESC LIMIT 60", (int(since),)).fetchall()
+    return {"events": [{"id": r[0], "at": r[1], "who": r[2], "action": r[3], "node": ("n:%d" % r[4]) if r[4] else "", "detail": r[5]} for r in reversed(rows)]}
+
+
+@app.get("/brain/item")
+def brain_item(ref: str, _auth=Depends(require_auth)):
+    """The text behind one dot."""
+    kind, _, raw = ref.partition(":")
+    if kind == "n" and raw.isdigit():
+        with closing(_brain_db()) as con:
+            _brain_deleted_col(con)
+            n = _brain_owner_note(con, raw)
+            back = con.execute("SELECT n.id, n.title FROM brain_links l JOIN brain_notes n ON n.id=l.src WHERE l.dst_key=? AND n.deleted=0 LIMIT 30",
+                               (_brain_key(n["title"]),)).fetchall()
+            vers = con.execute("SELECT id, by, at, length(body) FROM brain_versions WHERE note_id=? ORDER BY id DESC LIMIT 40", (n["id"],)).fetchall()
+        return {"kind": "note", "note": n, "linked_from": [{"ref": "n:%d" % r[0], "title": r[1]} for r in back],
+                "versions": [{"id": v[0], "by": v[1], "at": v[2], "size": v[3]} for v in vers]}
+    if kind == "p" and raw.isdigit():
+        with closing(_proj_db()) as con:
+            r = con.execute("SELECT f.name, f.kind, f.added_by, f.updated_at, f.text, p.name FROM project_files f JOIN projects p ON p.id=f.project_id "
+                            "WHERE f.id=?", (int(raw),)).fetchone()
+        if r:
+            return {"kind": "project", "title": r[0], "who": r[2], "at": r[3], "text": _clip(r[4] or "", 12000) or "This file has no readable text.",
+                    "where": "Project: " + r[5], "open": "/projects"}
+    if kind == "f" and raw.isdigit():
+        with closing(_files_db()) as con:
+            r = con.execute("SELECT name, agent, created_at, text, summary, task_key FROM team_files WHERE id=?", (int(raw),)).fetchone()
+        if r:
+            return {"kind": "file", "title": r[0], "who": r[1], "at": r[2], "text": _clip(r[3] or r[4] or "", 12000) or "This file has no readable text.",
+                    "where": ("Task " + r[5]) if r[5] else "Files", "open": "/team-files"}
+    raise HTTPException(status_code=404, detail="That item no longer exists.")
+
+
+@app.post("/brain/notes")
+def brain_note_new(b: BrainNoteIn, _auth=Depends(require_auth)):
+    title, body = _brain_title(b.title), _brain_text(b.body)
+    if len(title) < 2 or not body:
+        raise HTTPException(status_code=400, detail="A note needs a title and some text.")
+    if len(body) > BRAIN_NOTE_MAX * 3:
+        raise HTTPException(status_code=400, detail="That note is too long.")
+    with closing(_brain_db()) as con:
+        _brain_deleted_col(con)
+        if _brain_get(con, title, agents_view=False):
+            raise HTTPException(status_code=400, detail="A note with that title already exists. Open it, or pick another title.")
+        nid = _brain_write(con, None, title, body, _brain_tags(b.tags), "You", author="You", author_id="owner", source="owner",
+                           private=bool(b.private), pinned=bool(b.pinned))
+        _brain_event(con, "You", "write", nid, title)
+        con.commit()
+    return {"ok": True, "ref": "n:%d" % nid}
+
+
+@app.put("/brain/notes/{nid}")
+def brain_note_edit(nid: int, b: BrainNoteIn, _auth=Depends(require_auth)):
+    with closing(_brain_db()) as con:
+        _brain_deleted_col(con)
+        n = _brain_owner_note(con, nid)
+        if n["deleted"]:
+            raise HTTPException(status_code=400, detail="Bring that note back before changing it.")
+        title = _brain_title(b.title) if b.title is not None else n["title"]
+        body = _brain_text(b.body) if b.body is not None else n["body"]
+        tags = _brain_tags(b.tags) if b.tags is not None else n["tags"]
+        if len(title) < 2 or not body or len(body) > BRAIN_NOTE_MAX * 3:
+            raise HTTPException(status_code=400, detail="A note needs a title and some text, and cannot be longer than 60,000 characters.")
+        clash = _brain_get(con, title, agents_view=False)
+        if clash and clash["id"] != n["id"]:
+            raise HTTPException(status_code=400, detail="Another note already has that title.")
+        flags = {k: getattr(b, k) for k in ("private", "pinned") if getattr(b, k) is not None}
+        if (title, body, tags) != (n["title"], n["body"], n["tags"]):
+            _brain_write(con, n, title, body, tags, "You", **flags)
+        elif flags:
+            con.execute("UPDATE brain_notes SET %s WHERE id=?" % ", ".join(k + "=?" for k in flags), tuple(int(v) for v in flags.values()) + (n["id"],))
+        con.commit()
+    return {"ok": True}
+
+
+@app.delete("/brain/notes/{nid}")
+def brain_note_remove(nid: int, _auth=Depends(require_auth)):
+    with closing(_brain_db()) as con:
+        _brain_deleted_col(con)
+        n = _brain_owner_note(con, nid)
+        if not n["deleted"]:
+            con.execute("UPDATE brain_notes SET deleted=?, private=1, deleted_at=? WHERE id=?", (2 if n["private"] else 1, _now().isoformat(), n["id"]))
+        con.execute("DELETE FROM brain_notes WHERE deleted>0 AND deleted_at<?", ((_now() - datetime.timedelta(days=30)).isoformat(),))
+        con.commit()
+    return {"ok": True, "message": "Removed. It stays under Removed notes for 30 days in case you want it back."}
+
+
+@app.get("/brain/removed")
+def brain_removed(_auth=Depends(require_auth)):
+    with closing(_brain_db()) as con:
+        _brain_deleted_col(con)
+        rows = con.execute("SELECT id, title, author, deleted_at FROM brain_notes WHERE deleted>0 ORDER BY deleted_at DESC LIMIT 100").fetchall()
+    return {"notes": [{"id": r[0], "title": r[1], "who": r[2], "at": r[3]} for r in rows]}
+
+
+@app.post("/brain/notes/{nid}/restore")
+def brain_note_restore(nid: int, version: int = 0, _auth=Depends(require_auth)):
+    """Bring back a removed note, or (with version) put an earlier text back."""
+    with closing(_brain_db()) as con:
+        _brain_deleted_col(con)
+        n = _brain_owner_note(con, nid)
+        if version:
+            v = con.execute("SELECT title, body FROM brain_versions WHERE id=? AND note_id=?", (int(version), n["id"])).fetchone()
+            if not v:
+                raise HTTPException(status_code=404, detail="That earlier version is no longer kept.")
+            clash = _brain_get(con, v[0], agents_view=False)
+            _brain_write(con, n, v[0] if not clash or clash["id"] == n["id"] else n["title"], v[1], n["tags"], "You")
+        elif n["deleted"]:
+            con.execute("UPDATE brain_notes SET private=?, deleted=0, deleted_at=NULL WHERE id=?", (1 if n["deleted"] == 2 else 0, n["id"]))
+        con.commit()
+    return {"ok": True}
+
+
+@app.get("/brain/search")
+def brain_search_owner(q: str, _auth=Depends(require_auth)):
+    words, match = _brain_fts_query(q[:200])
+    if not words:
+        return {"hits": []}
+    with closing(_brain_db()) as con:
+        _brain_deleted_col(con)
+        try:
+            rows = con.execute("SELECT n.id FROM brain_fts f JOIN brain_notes n ON n.id=f.rowid WHERE brain_fts MATCH ? AND n.deleted=0 "
+                               "ORDER BY bm25(brain_fts, 6.0, 1.0, 3.0) LIMIT 40", (match,)).fetchall() if _brain_fts else []
+        except sqlite3.OperationalError:
+            rows = []
+    return {"hits": ["n:%d" % r[0] for r in rows], "words": words}
 
 
 def t_save_project_note(a):
