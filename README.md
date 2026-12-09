@@ -382,6 +382,7 @@ plugins/
   suburban-website/         Website visitors from Google Analytics
   suburban-projects/        Projects: documents, notes and tasks for one piece of work
   suburban-memory/          Memory: what the assistant has learned about you, and why
+  suburban-brain/           Brain: the team's shared notes as a live graph
   suburban-models/          AI models: choose the main model and connect AI providers
   suburban-plan/            Plan: the one-page business plan, kept by the lead agent, every version saved
   suburban-files/           Files: what the team has handed over, linked to the task it came from

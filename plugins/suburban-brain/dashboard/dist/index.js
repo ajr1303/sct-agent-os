@@ -1,0 +1,356 @@
+(function () {
+  "use strict";
+  var TAG = "[suburban-brain]";
+  function whenReady(cb, tries) {
+    tries = tries || 0;
+    var P = window.__HERMES_PLUGINS__, S = window.__HERMES_PLUGIN_SDK__;
+    if (P && S && S.React) { cb(P, S); return; }
+    if (tries > 200) { try { console.warn(TAG, "SDK not ready"); } catch (e) {} return; }
+    setTimeout(function () { whenReady(cb, tries + 1); }, 50);
+  }
+  whenReady(function (PLUGINS, SDK) {
+    var h = SDK.React.createElement, hooks = SDK.hooks || {}, useState = hooks.useState, useEffect = hooks.useEffect, useRef = hooks.useRef;
+    function api(path, opts) {
+      opts = opts || {}; opts.credentials = "same-origin";
+      opts.headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+      return fetch("/api/connectors" + path, opts).then(function (r) {
+        return r.text().then(function (txt) {
+          var j = {}; try { j = txt ? JSON.parse(txt) : {}; } catch (e) {}
+          if (!r.ok) throw new Error((j && (j.error || j.detail)) || "That didn't work. Please try again.");
+          return j;
+        });
+      });
+    }
+    function when(iso) {
+      try {
+        var d = new Date(/[zZ+]/.test(String(iso).slice(10)) ? iso : iso + "Z"), mins = Math.round((Date.now() - d.getTime()) / 60000);
+        if (isNaN(mins)) return "";
+        if (mins < 1) return "just now";
+        if (mins < 60) return mins + " min ago";
+        if (mins < 1440) return Math.round(mins / 60) + " h ago";
+        return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+      } catch (e) { return ""; }
+    }
+    // One colour per author, chosen to stay apart on a dark background. The owner is always white.
+    var PALETTE = ["#25c9ee", "#ffb454", "#7ee787", "#ff7b9c", "#b592ff", "#f2e05c", "#4dd4ac", "#ff9466", "#79b8ff", "#e384ff", "#a5d66b", "#ffa8d9", "#5fe0e6", "#d9b38c"];
+    var KIND = { note: "Note", pnote: "Project note", pfile: "Project file", file: "File", project: "Project", task: "Task", ghost: "Not written yet" };
+    var DID = { read: "read", write: "wrote", found: "found", link: "linked", search: "searched for" };
+
+    // ---- The graph: a small force layout drawn on a canvas. Nothing is loaded from outside.
+    function Graph(props) {
+      var cv = useRef(null), st = useRef(null), pr = useRef(props); pr.current = props;
+      useEffect(function () {
+        var c = cv.current; if (!c) return;
+        var g = c.getContext("2d"), S = st.current = { nodes: [], edges: [], byId: {}, cam: { x: 0, y: 0, k: 1 }, alpha: 0, pulses: [], hover: null, drag: null, raf: 0, w: 0, h: 0 };
+        var still = false; try { still = window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) {}
+        function size() {
+          var dpr = Math.min(2, window.devicePixelRatio || 1); S.w = c.clientWidth; S.h = c.clientHeight;
+          c.width = Math.round(S.w * dpr); c.height = Math.round(S.h * dpr); S.dpr = dpr; wake();
+        }
+        function wake() { if (!S.raf) S.raf = requestAnimationFrame(frame); }
+        S.wake = wake;
+        S.load = function (data) {
+          var old = S.byId, nodes = [], byId = {}, n = data.nodes.length, R = 40 * Math.sqrt(n + 1);
+          data.nodes.forEach(function (d, i) {
+            var o = old[d.id], a = i * 2.39996, r = R * Math.sqrt((i + 0.5) / n);
+            var nd = { id: d.id, d: d, x: o ? o.x : Math.cos(a) * r, y: o ? o.y : Math.sin(a) * r, vx: 0, vy: 0, deg: 0 };
+            nodes.push(nd); byId[d.id] = nd;
+          });
+          var edges = [];
+          data.edges.forEach(function (e) { var a = byId[e[0]], b = byId[e[1]]; if (a && b && a !== b) { edges.push([a, b]); a.deg++; b.deg++; } });
+          nodes.forEach(function (nd) {
+            var k = nd.d.k;
+            nd.r = k === "project" ? 9 : k === "task" ? 5.5 : k === "note" ? 5 + Math.min(5, nd.deg * 0.7) : k === "ghost" ? 4 : 3.6;
+          });
+          var fresh = !S.nodes.length; S.nodes = nodes; S.edges = edges; S.byId = byId; S.alpha = fresh ? 1 : 0.35;
+          if (fresh) S.cam = { x: 0, y: 0, k: Math.max(0.25, Math.min(1.2, Math.min(S.w, S.h) / (R * 2.6))) };
+          wake();
+        };
+        S.pulse = function (id, color) { if (S.byId[id]) { S.pulses.push({ id: id, t: performance.now(), color: color }); wake(); } };
+        S.focus = function (id) { var nd = S.byId[id]; if (nd) { S.cam.x = nd.x; S.cam.y = nd.y; S.cam.k = Math.max(S.cam.k, 1.1); wake(); } };
+        function tick() {
+          var N = S.nodes, n = N.length, i, j, a, b, dx, dy, d2, f, step = n > 1100 ? 2 : 1, al = S.alpha;
+          for (i = 0; i < n; i++) {
+            a = N[i];
+            for (j = i + 1 + (step > 1 ? (i % 2) : 0); j < n; j += step) {
+              b = N[j]; dx = a.x - b.x; dy = a.y - b.y; d2 = dx * dx + dy * dy;
+              if (d2 > 90000) continue;
+              if (d2 < 1) { dx = (Math.random() - 0.5); dy = (Math.random() - 0.5); d2 = 1; }
+              f = 900 * step / d2 * al; a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
+            }
+            a.vx -= a.x * 0.006 * al; a.vy -= a.y * 0.006 * al;
+          }
+          for (i = 0; i < S.edges.length; i++) {
+            a = S.edges[i][0]; b = S.edges[i][1]; dx = b.x - a.x; dy = b.y - a.y;
+            var d = Math.sqrt(dx * dx + dy * dy) || 1, want = 46 + (a.r + b.r) * 2; f = (d - want) / d * 0.06 * al;
+            a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
+          }
+          for (i = 0; i < n; i++) {
+            a = N[i]; if (S.drag && S.drag.node === a) { a.vx = a.vy = 0; continue; }
+            a.vx *= 0.62; a.vy *= 0.62; a.x += Math.max(-30, Math.min(30, a.vx)); a.y += Math.max(-30, Math.min(30, a.vy));
+          }
+          S.alpha *= 0.985; if (S.alpha < 0.012) S.alpha = 0;
+        }
+        function frame(now) {
+          S.raf = 0;
+          var p = pr.current, cam = S.cam, dpr = S.dpr || 1, i, nd, e;
+          if (S.alpha > 0) tick();
+          g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, S.w, S.h);
+          g.translate(S.w / 2, S.h / 2); g.scale(cam.k, cam.k); g.translate(-cam.x, -cam.y);
+          var sel = p.selected, hot = S.hover ? S.hover.id : sel, near = {};
+          if (hot) { near[hot] = 1; for (i = 0; i < S.edges.length; i++) { e = S.edges[i]; if (e[0].id === hot) near[e[1].id] = 1; else if (e[1].id === hot) near[e[0].id] = 1; } }
+          function dim(nd) {
+            if (p.hits && !p.hits[nd.id]) return true;
+            if (p.kinds && p.kinds[nd.d.k] === false) return true;
+            if (p.who && nd.d.who !== p.who && nd.d.k !== "project" && nd.d.k !== "task") return true;
+            return hot ? !near[nd.id] : false;
+          }
+          g.lineWidth = 1 / cam.k;
+          for (i = 0; i < S.edges.length; i++) {
+            e = S.edges[i]; var lit = hot && (e[0].id === hot || e[1].id === hot);
+            g.strokeStyle = lit ? "rgba(232,241,247,.75)" : (dim(e[0]) || dim(e[1])) ? "rgba(140,170,190,.06)" : "rgba(140,170,190,.26)";
+            g.beginPath(); g.moveTo(e[0].x, e[0].y); g.lineTo(e[1].x, e[1].y); g.stroke();
+          }
+          for (i = 0; i < S.nodes.length; i++) {
+            nd = S.nodes[i]; var d = nd.d, k = d.k, col = k === "project" || k === "task" || k === "ghost" ? "#9fb4c4" : p.color(d.who), off = dim(nd);
+            g.globalAlpha = off ? 0.16 : 1; g.fillStyle = col; g.strokeStyle = col; g.lineWidth = 1.6 / cam.k;
+            g.beginPath();
+            if (k === "project") { g.moveTo(nd.x, nd.y - nd.r); g.lineTo(nd.x + nd.r, nd.y); g.lineTo(nd.x, nd.y + nd.r); g.lineTo(nd.x - nd.r, nd.y); g.closePath(); g.stroke(); }
+            else if (k === "task") { g.arc(nd.x, nd.y, nd.r, 0, 6.2832); g.stroke(); }
+            else if (k === "ghost") { g.setLineDash([2, 2]); g.arc(nd.x, nd.y, nd.r, 0, 6.2832); g.stroke(); g.setLineDash([]); }
+            else if (k === "file" || k === "pfile") { g.rect(nd.x - nd.r, nd.y - nd.r, nd.r * 2, nd.r * 2); g.fill(); }
+            else { g.arc(nd.x, nd.y, nd.r, 0, 6.2832); g.fill(); if (d.private) { g.strokeStyle = "#fff"; g.setLineDash([2, 2]); g.beginPath(); g.arc(nd.x, nd.y, nd.r + 2.5, 0, 6.2832); g.stroke(); g.setLineDash([]); } }
+            if (nd.id === sel) { g.strokeStyle = "#fff"; g.lineWidth = 2 / cam.k; g.beginPath(); g.arc(nd.x, nd.y, nd.r + 4, 0, 6.2832); g.stroke(); }
+            var label = !off && (near[nd.id] || k === "project" || (cam.k > 1.25 && (k === "note" || k === "task")) || cam.k > 2.2);
+            if (label) {
+              g.font = (k === "project" ? "600 " : "") + (12 / cam.k) + "px system-ui, sans-serif"; g.fillStyle = "#eaf4fb"; g.textAlign = "center";
+              var t = d.label.length > 34 ? d.label.slice(0, 33) + "…" : d.label; g.fillText(t, nd.x, nd.y + nd.r + 13 / cam.k);
+            }
+          }
+          g.globalAlpha = 1;
+          var keep = [];
+          for (i = 0; i < S.pulses.length; i++) {
+            var pu = S.pulses[i], age = (now - pu.t) / 2600; nd = S.byId[pu.id]; if (!nd || age > 1) continue; keep.push(pu);
+            var a2 = still ? 0.5 : age; g.strokeStyle = pu.color; g.globalAlpha = still ? 0.9 : 1 - age; g.lineWidth = 2.5 / cam.k;
+            g.beginPath(); g.arc(nd.x, nd.y, nd.r + 4 + a2 * 34, 0, 6.2832); g.stroke();
+            g.beginPath(); g.arc(nd.x, nd.y, nd.r + 4 + ((a2 + 0.5) % 1) * 34, 0, 6.2832); g.stroke();
+          }
+          g.globalAlpha = 1; S.pulses = keep;
+          if (S.alpha > 0 || keep.length) wake();
+        }
+        function at(ev) {
+          var r = c.getBoundingClientRect(), x = (ev.clientX - r.left - S.w / 2) / S.cam.k + S.cam.x, y = (ev.clientY - r.top - S.h / 2) / S.cam.k + S.cam.y, best = null, bd = 1e9;
+          for (var i = 0; i < S.nodes.length; i++) { var nd = S.nodes[i], dx = nd.x - x, dy = nd.y - y, d = dx * dx + dy * dy, rr = nd.r + 6 / S.cam.k; if (d < rr * rr && d < bd) { bd = d; best = nd; } }
+          return { x: x, y: y, node: best };
+        }
+        function down(ev) { var p = at(ev); S.drag = { node: p.node, sx: ev.clientX, sy: ev.clientY, cx: S.cam.x, cy: S.cam.y, moved: false }; try { c.setPointerCapture(ev.pointerId); } catch (e) {} }
+        function move(ev) {
+          var p = at(ev);
+          if (S.drag) {
+            var dx = ev.clientX - S.drag.sx, dy = ev.clientY - S.drag.sy; if (Math.abs(dx) + Math.abs(dy) > 4) S.drag.moved = true;
+            if (S.drag.node) { S.drag.node.x = p.x; S.drag.node.y = p.y; if (S.alpha < 0.15) S.alpha = 0.15; }
+            else { S.cam.x = S.drag.cx - dx / S.cam.k; S.cam.y = S.drag.cy - dy / S.cam.k; }
+            wake(); return;
+          }
+          if ((S.hover && S.hover.id) !== (p.node && p.node.id)) { S.hover = p.node; c.style.cursor = p.node ? "pointer" : "grab"; pr.current.onHover(p.node ? p.node.d : null); wake(); }
+        }
+        function up(ev) { var dr = S.drag; S.drag = null; if (dr && !dr.moved) pr.current.onPick(dr.node ? dr.node.id : null); wake(); }
+        function wheel(ev) { ev.preventDefault(); var k = Math.max(0.15, Math.min(5, S.cam.k * Math.exp(-ev.deltaY * 0.0015))); S.cam.k = k; wake(); }
+        S.zoom = function (f) { S.cam.k = Math.max(0.15, Math.min(5, S.cam.k * f)); wake(); };
+        c.addEventListener("pointerdown", down); c.addEventListener("pointermove", move); c.addEventListener("pointerup", up);
+        c.addEventListener("pointerleave", function () { if (S.hover) { S.hover = null; pr.current.onHover(null); wake(); } });
+        c.addEventListener("wheel", wheel, { passive: false }); window.addEventListener("resize", size); size();
+        props.handle.current = S;
+        return function () { cancelAnimationFrame(S.raf); window.removeEventListener("resize", size); };
+      }, []);
+      useEffect(function () { if (st.current) st.current.wake(); });
+      return h("canvas", { ref: cv, className: "sb-canvas", role: "img", "aria-label": "Map of the team's notes. The same notes are listed under Recent notes." });
+    }
+
+    // A note's text, with [[links]] you can press.
+    function Body(props) {
+      var parts = String(props.text || "").split(/(\[\[[^\[\]\n]{1,160}\]\])/g);
+      return h("div", { className: "sb-body" }, parts.map(function (p, i) {
+        var m = /^\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]$/.exec(p);
+        if (!m) return p;
+        return h("button", { key: i, type: "button", className: "sb-wl", onClick: function () { props.onLink(m[1].trim()); } }, (m[2] || m[1]).trim());
+      }));
+    }
+
+    function Brain() {
+      var s;
+      s = useState(null);  var data = s[0], setData = s[1];
+      s = useState(null);  var err = s[0], setErr = s[1];
+      s = useState(null);  var sel = s[0], setSel = s[1];
+      s = useState(null);  var item = s[0], setItem = s[1];
+      s = useState(null);  var hover = s[0], setHover = s[1];
+      s = useState("");    var who = s[0], setWho = s[1];
+      s = useState({});    var kinds = s[0], setKinds = s[1];
+      s = useState("");    var q = s[0], setQ = s[1];
+      s = useState(null);  var hits = s[0], setHits = s[1];
+      s = useState([]);    var feed = s[0], setFeed = s[1];
+      s = useState(null);  var edit = s[0], setEdit = s[1];          // {id|null, title, body, tags, private}
+      s = useState(null);  var msg = s[0], setMsg = s[1];
+      s = useState(null);  var removed = s[0], setRemoved = s[1];
+      var G = useRef(null), last = useRef(0), dataRef = useRef(null); dataRef.current = data;
+      function color(name) {
+        if (!name || name === "You") return "#ffffff";
+        var i = data ? data.agents.indexOf(name) : -1; return PALETTE[(i < 0 ? 0 : i) % PALETTE.length];
+      }
+      function load(first) {
+        return api("/brain/graph").then(function (d) {
+          setData(d); setErr(null); if (first) last.current = d.last_event;
+          if (G.current) G.current.load(d);
+        }).catch(function (e) { setErr(String(e.message || e)); });
+      }
+      useEffect(function () { load(true); }, []);
+      useEffect(function () { if (data && G.current && !G.current.nodes.length) G.current.load(data); }, [data]);
+      // Live: what agents are doing with the Brain right now.
+      useEffect(function () {
+        var t = setInterval(function () {
+          if (document.hidden) return;
+          api("/brain/activity?since=" + last.current).then(function (j) {
+            var ev = j.events || []; if (!ev.length) return;
+            last.current = ev[ev.length - 1].id;
+            var need = false, d = dataRef.current, ids = {}; (d ? d.nodes : []).forEach(function (n) { ids[n.id] = 1; });
+            ev.forEach(function (e) {
+              if (e.node && !ids[e.node]) need = true;
+              if (e.action === "write" || e.action === "link") need = true;
+            });
+            var go = function () { ev.forEach(function (e, i) { if (e.node && G.current) setTimeout(function () { G.current.pulse(e.node, color(e.who)); }, i * 180); }); };
+            if (need) load().then(go); else go();
+            setFeed(function (f) { return ev.filter(function (e) { return e.action !== "found"; }).reverse().concat(f).slice(0, 6); });
+          }).catch(function () {});
+        }, 4000);
+        return function () { clearInterval(t); };
+      }, [data && data.agents.join("|")]);
+      function open(id) {
+        setSel(id); setEdit(null); setMsg(null);
+        if (!id) { setItem(null); return; }
+        var n = (data.nodes.filter(function (x) { return x.id === id; })[0]) || {};
+        if (n.k === "project" || n.k === "task" || n.k === "ghost") { setItem({ kind: n.k, title: n.label }); return; }
+        setItem({ loading: true, title: n.label });
+        api("/brain/item?ref=" + encodeURIComponent(id)).then(setItem).catch(function (e) { setItem({ error: String(e.message || e), title: n.label }); });
+      }
+      function byTitle(t) {
+        var key = t.toLowerCase(), n = data.nodes.filter(function (x) { return (x.k === "note" || x.k === "ghost") && x.label.toLowerCase() === key; })[0];
+        if (n) { open(n.id); if (G.current) G.current.focus(n.id); }
+      }
+      function search(v) {
+        setQ(v); var t = v.trim().toLowerCase();
+        if (t.length < 2) { setHits(null); return; }
+        var local = {}; data.nodes.forEach(function (n) { if (n.label.toLowerCase().indexOf(t) >= 0) local[n.id] = 1; });
+        setHits(local);
+        api("/brain/search?q=" + encodeURIComponent(t)).then(function (j) { var m = Object.assign({}, local); (j.hits || []).forEach(function (id) { m[id] = 1; }); setHits(m); }).catch(function () {});
+      }
+      function save() {
+        var body = JSON.stringify({ title: edit.title, body: edit.body, tags: edit.tags, private: !!edit.private });
+        var call = edit.id ? api("/brain/notes/" + edit.id, { method: "PUT", body: body }) : api("/brain/notes", { method: "POST", body: body });
+        call.then(function (j) { var ref = edit.id ? "n:" + edit.id : j.ref; setEdit(null); return load().then(function () { setSel(ref); return api("/brain/item?ref=" + ref).then(setItem); }); })
+          .catch(function (e) { setMsg(String(e.message || e)); });
+      }
+      function flag(n, k) {
+        var b = {}; b[k] = !n[k];
+        api("/brain/notes/" + n.id, { method: "PUT", body: JSON.stringify(b) }).then(function () { return load(); }).then(function () { open("n:" + n.id); }).catch(function (e) { setMsg(String(e.message || e)); });
+      }
+      function remove(n) { api("/brain/notes/" + n.id, { method: "DELETE" }).then(function (j) { setSel(null); setItem(null); setMsg(j.message); load(); }).catch(function (e) { setMsg(String(e.message || e)); }); }
+      function restore(id, version) {
+        api("/brain/notes/" + id + "/restore" + (version ? "?version=" + version : ""), { method: "POST" })
+          .then(function () { setRemoved(null); return load(); }).then(function () { open("n:" + id); }).catch(function (e) { setMsg(String(e.message || e)); });
+      }
+      if (err && !data) return h("div", { className: "sb-wrap" }, h("div", { className: "sb-title" }, "Brain"), h("div", { className: "sb-empty" }, err));
+      if (!data) return h("div", { className: "sb-wrap" }, h("div", { className: "sb-title" }, "Brain"), h("div", { className: "sb-empty" }, "Loading…"));
+      var notes = data.nodes.filter(function (n) { return n.k === "note"; });
+      var recent = notes.slice().sort(function (a, b) { return a.at < b.at ? 1 : -1; }).slice(0, 12);
+      var n = item && item.note;
+      function chip(k, label) {
+        var on = kinds[k] !== false;
+        return h("button", { type: "button", className: "sb-chip" + (on ? " sb-chip-on" : ""), "aria-pressed": on, onClick: function () { var m = Object.assign({}, kinds); m[k] = !on; if (k === "file") m.pfile = !on; setKinds(m); } }, label);
+      }
+      var panel = edit ? h("div", { className: "sb-panel" },
+          h("div", { className: "sb-ph" }, edit.id ? "Change this note" : "New note"),
+          h("label", { className: "sb-f" }, h("span", null, "Title"), h("input", { className: "sb-in", value: edit.title, onChange: function (e) { setEdit(Object.assign({}, edit, { title: e.target.value })); } })),
+          h("label", { className: "sb-f" }, h("span", null, "Text. Link to another note by writing [[its title]]."),
+            h("textarea", { className: "sb-in sb-ta", rows: 12, value: edit.body, onChange: function (e) { setEdit(Object.assign({}, edit, { body: e.target.value })); } })),
+          h("label", { className: "sb-f" }, h("span", null, "Tags (optional)"), h("input", { className: "sb-in", value: edit.tags, onChange: function (e) { setEdit(Object.assign({}, edit, { tags: e.target.value })); } })),
+          h("label", { className: "sb-check" }, h("input", { type: "checkbox", checked: !!edit.private, onChange: function (e) { setEdit(Object.assign({}, edit, { private: e.target.checked })); } }),
+            h("span", null, "Only I can see this. My agents cannot read or find it.")),
+          msg ? h("div", { className: "sb-msg sb-err" }, msg) : null,
+          h("div", { className: "sb-row" }, h("button", { type: "button", className: "sb-btn sb-ghost", onClick: function () { setEdit(null); setMsg(null); } }, "Cancel"),
+            h("button", { type: "button", className: "sb-btn", onClick: save }, "Save note")))
+        : removed ? h("div", { className: "sb-panel" },
+          h("div", { className: "sb-ph" }, "Removed notes", h("button", { type: "button", className: "sb-x", "aria-label": "Close", onClick: function () { setRemoved(null); } }, "✕")),
+          removed.length ? removed.map(function (r) {
+            return h("div", { className: "sb-li", key: r.id }, h("div", null, h("div", { className: "sb-li-t" }, r.title), h("div", { className: "sb-meta" }, "By " + (r.who || "you") + " · removed " + when(r.at))),
+              h("button", { type: "button", className: "sb-btn sb-ghost", onClick: function () { restore(r.id); } }, "Bring back"));
+          }) : h("div", { className: "sb-empty" }, "Nothing has been removed in the last 30 days."))
+        : item ? h("div", { className: "sb-panel" },
+          h("div", { className: "sb-ph" }, h("span", { className: "sb-kind" }, n ? "Note" : KIND[item.kind] || (item.kind === "file" ? "File" : item.kind === "project" ? "Project note or file" : "")),
+            h("button", { type: "button", className: "sb-x", "aria-label": "Close", onClick: function () { open(null); } }, "✕")),
+          h("div", { className: "sb-pt" }, n ? n.title : item.title),
+          item.loading ? h("div", { className: "sb-empty" }, "Loading…") : item.error ? h("div", { className: "sb-msg sb-err" }, item.error)
+          : n ? h("div", null,
+              h("div", { className: "sb-meta" }, h("span", { className: "sb-dot", style: { background: color(n.author) } }), (n.author || "You") + " · updated " + when(n.updated_at),
+                n.task_key ? " · task " + n.task_key : "", n.project ? " · project " + n.project : ""),
+              h("div", { className: "sb-badges" }, n.private ? h("span", { className: "sb-badge" }, "Only you can see this") : null,
+                n.outside ? h("span", { className: "sb-badge sb-badge-warn" }, "Includes text from outside the business") : null,
+                n.pinned ? h("span", { className: "sb-badge" }, "Pinned") : null, n.tags ? n.tags.split(" ").map(function (t) { return h("span", { className: "sb-tag", key: t }, "#" + t); }) : null),
+              h(Body, { text: n.body, onLink: byTitle }),
+              item.linked_from && item.linked_from.length ? h("div", { className: "sb-sec" }, h("div", { className: "sb-sech" }, "Linked from"),
+                item.linked_from.map(function (l) { return h("button", { type: "button", className: "sb-wl sb-wl-row", key: l.ref, onClick: function () { open(l.ref); if (G.current) G.current.focus(l.ref); } }, l.title); })) : null,
+              msg ? h("div", { className: "sb-msg sb-err" }, msg) : null,
+              h("div", { className: "sb-row sb-row-wrap" },
+                h("button", { type: "button", className: "sb-btn", onClick: function () { setMsg(null); setEdit({ id: n.id, title: n.title, body: n.body, tags: n.tags, private: !!n.private }); } }, "Change"),
+                h("button", { type: "button", className: "sb-btn sb-ghost", onClick: function () { flag(n, "private"); } }, n.private ? "Let agents see it" : "Make it only mine"),
+                h("button", { type: "button", className: "sb-btn sb-ghost", onClick: function () { flag(n, "pinned"); } }, n.pinned ? "Unpin" : "Pin"),
+                h("button", { type: "button", className: "sb-btn sb-ghost sb-danger", onClick: function () { remove(n); } }, "Remove")),
+              item.versions && item.versions.length ? h("div", { className: "sb-sec" }, h("div", { className: "sb-sech" }, "Earlier versions"),
+                item.versions.slice(0, 8).map(function (v) {
+                  return h("div", { className: "sb-li", key: v.id }, h("div", { className: "sb-meta" }, "Before " + (v.by || "someone") + " changed it, " + when(v.at)),
+                    h("button", { type: "button", className: "sb-btn sb-ghost", onClick: function () { restore(n.id, v.id); } }, "Put this back"));
+                })) : null)
+          : item.text ? h("div", null,
+              h("div", { className: "sb-meta" }, h("span", { className: "sb-dot", style: { background: color(item.who) } }), (item.who || "Someone") + " · " + when(item.at) + " · " + item.where),
+              h("div", { className: "sb-body" }, item.text),
+              h("a", { className: "sb-btn sb-ghost sb-a", href: item.open }, item.kind === "file" ? "Open the Files page" : "Open the Projects page"))
+          : h("div", { className: "sb-empty" }, item.kind === "ghost" ? "A note links to this title, but nobody has written it yet. The notes that mention it are the lit dots."
+              : item.kind === "task" ? "A task. The lit dots are the notes and files that came from it." : "A project. The lit dots are its notes and files."))
+        : h("div", { className: "sb-panel" },
+          h("div", { className: "sb-ph" }, "Recent notes"),
+          recent.length ? recent.map(function (r) {
+            return h("button", { type: "button", className: "sb-li sb-li-btn", key: r.id, onClick: function () { open(r.id); if (G.current) G.current.focus(r.id); } },
+              h("span", { className: "sb-dot", style: { background: color(r.who) } }), h("span", { className: "sb-li-t" }, r.label), h("span", { className: "sb-meta" }, r.who + " · " + when(r.at)));
+          }) : h("div", { className: "sb-empty" }, "No notes yet. Your agents add a note when they learn something worth keeping, and you can write one with New note. The dots you see now are the files and project notes the team already has."),
+          msg ? h("div", { className: "sb-msg sb-ok" }, msg) : null,
+          data.removed ? h("button", { type: "button", className: "sb-link", onClick: function () { api("/brain/removed").then(function (j) { setRemoved(j.notes); }); } }, "Removed notes (" + data.removed + ")") : null);
+
+      return h("div", { className: "sb-wrap" },
+        h("div", { className: "sb-head" },
+          h("div", null, h("div", { className: "sb-title" }, "Brain"),
+            h("div", { className: "sb-sub" }, "What your team knows, and how it connects. Each dot is a note or a file, coloured by who wrote it. A dot pulses when an agent reads it or adds to it.")),
+          h("div", { className: "sb-head-r" },
+            h("input", { className: "sb-in sb-search", type: "search", placeholder: "Search the Brain", "aria-label": "Search the Brain", value: q, onChange: function (e) { search(e.target.value); } }),
+            h("button", { type: "button", className: "sb-btn", onClick: function () { setRemoved(null); setMsg(null); setEdit({ id: null, title: "", body: "", tags: "", private: false }); } }, "New note"))),
+        h("div", { className: "sb-bar" },
+          h("button", { type: "button", className: "sb-chip" + (!who ? " sb-chip-on" : ""), "aria-pressed": !who, onClick: function () { setWho(""); } }, "Everyone"),
+          data.agents.map(function (a) {
+            return h("button", { type: "button", key: a, className: "sb-chip" + (who === a ? " sb-chip-on" : ""), "aria-pressed": who === a, onClick: function () { setWho(who === a ? "" : a); } },
+              h("span", { className: "sb-dot", style: { background: color(a) } }), a);
+          }),
+          h("span", { className: "sb-gap" }), chip("note", "Notes"), chip("pnote", "Project notes"), chip("file", "Files")),
+        h("div", { className: "sb-main" },
+          h("div", { className: "sb-stage" },
+            h(Graph, { handle: G, color: color, selected: sel, who: who, kinds: kinds, hits: hits, onPick: open, onHover: setHover }),
+            h("div", { className: "sb-zoom" }, h("button", { type: "button", "aria-label": "Zoom in", onClick: function () { G.current.zoom(1.3); } }, "+"), h("button", { type: "button", "aria-label": "Zoom out", onClick: function () { G.current.zoom(1 / 1.3); } }, "−")),
+            hover ? h("div", { className: "sb-tip" }, h("b", null, hover.label), h("span", null, " · " + (KIND[hover.k] || "") + (hover.who ? " · " + hover.who : ""))) : null,
+            h("div", { className: "sb-key" }, "● note   ■ file   ◇ project   ○ task   ┄ only you / not written yet"),
+            feed.length ? h("div", { className: "sb-feed", role: "log", "aria-live": "polite" }, feed.map(function (e) {
+              return h("div", { key: e.id }, h("span", { className: "sb-dot", style: { background: color(e.who) } }), (e.who || "Someone") + " " + (DID[e.action] || e.action) + (e.detail ? " “" + e.detail + "”" : " a note") + " · " + when(e.at));
+            })) : null),
+          panel));
+    }
+
+    try { PLUGINS.register("suburban-brain", Brain); console.info(TAG, "registered"); }
+    catch (e) { try { console.error(TAG, e); } catch (e2) {} }
+  });
+})();

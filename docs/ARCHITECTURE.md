@@ -213,6 +213,7 @@ denies after `RUN_MAX_ATTEMPTS`) → Hermes runs API on the **default profile**.
 - **Files:** plugin `suburban-files`, tab `/team-files`. Agents hand over documents with the `save_file` tool
   (text, or base64 up to 4 MB); `connectors` keeps them in `team_files` / `team_blobs` and serves them at
   `/files*`. Downloads are always attachments with a sandbox policy; only real image types preview inline.
+- **Brain:** plugin `suburban-brain`, tab `/brain`. `connectors` keeps the notes in its own database (`brain_*` tables, full-text index) and serves `/brain/graph`, `/brain/activity`, `/brain/item` and the owner's note endpoints. Agents use the `brain_*` tools only; they never see the notes as files.
 - **Memory:** plugin `suburban-memory`, tab `/memory`. `connectors` routes `/memory*` read Honcho's dream
   history, conclusions and peer card for the owner (`data/hermes/honcho.json` names the workspace and peers).
 - **Projects:** plugin `suburban-projects`, tab `/projects`. Tables `projects`,
