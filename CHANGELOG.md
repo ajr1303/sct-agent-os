@@ -2,6 +2,12 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.98.1] — 2026-12-09
+
+Brain shows in the menu
+- The Brain page was installed by 0.98.0 but had no place in the menu, so it was filed under Operator tools, which owners do not see. It now sits under Work, after Files.
+- The build check now fails when a page has no place in the menu, so this cannot happen to the next new page.
+
 ## [0.98.0] — 2026-12-09
 
 The Brain, step 2: the Brain page
