@@ -64,3 +64,4 @@
 .sb-btn:disabled{opacity:.6;cursor:default}
 select.sb-in{appearance:auto}
 select.sb-in option{background:#0f2030;color:#eaf4fb}
+.sb-zoom .sb-calm{font-size:11px;margin-top:6px}

@@ -41,7 +41,7 @@
       var cv = useRef(null), st = useRef(null), pr = useRef(props); pr.current = props;
       useEffect(function () {
         var c = cv.current; if (!c) return;
-        var g = c.getContext("2d"), S = st.current = { nodes: [], edges: [], byId: {}, cam: { x: 0, y: 0, k: 1 }, alpha: 0, pulses: [], hover: null, drag: null, raf: 0, w: 0, h: 0 };
+        var g = c.getContext("2d"), S = st.current = { nodes: [], edges: [], byId: {}, cam: { x: 0, y: 0, k: 1 }, alpha: 0, pulses: [], sparks: [], fitCount: 0, hover: null, drag: null, raf: 0, w: 0, h: 0 };
         var still = false; try { still = window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) {}
         function size() {
           var dpr = Math.min(2, window.devicePixelRatio || 1); S.w = c.clientWidth; S.h = c.clientHeight;
@@ -60,41 +60,87 @@
           data.edges.forEach(function (e) { var a = byId[e[0]], b = byId[e[1]]; if (a && b && a !== b) { edges.push([a, b]); a.deg++; b.deg++; } });
           nodes.forEach(function (nd) {
             var k = nd.d.k;
-            nd.r = k === "project" || k === "folder" ? 9 : k === "task" ? 5.5 : k === "note" ? 5 + Math.min(5, nd.deg * 0.7) : k === "ghost" ? 4 : 3.6;
+            nd.q = 1 + Math.sqrt(nd.deg) * 0.8;
+            nd.r = k === "project" || k === "folder" ? 9 + Math.min(7, Math.sqrt(nd.deg) * 0.45) : k === "task" ? 5.5 : k === "note" ? 5 + Math.min(5, nd.deg * 0.7) : k === "ghost" ? 4 : 3.6;
+          });
+          // Starting places: each hub (a folder, project or busy task) gets its own patch on a wide ring,
+          // and every note starts beside the hub it belongs to. The forces then only have to tidy up.
+          var hubs = nodes.filter(function (nd) { var k = nd.d.k; return (k === "folder" || k === "project" || k === "task") && nd.deg >= 3; })
+            .sort(function (x, y) { return y.deg - x.deg; });
+          var nbr = {}; edges.forEach(function (e) {
+            [[e[0], e[1]], [e[1], e[0]]].forEach(function (pr2) { var m = pr2[0], hb = pr2[1]; if (hubs.indexOf(hb) >= 0 && (!nbr[m.id] || nbr[m.id].deg < hb.deg)) nbr[m.id] = hb; });
+          });
+          var totw = 0; hubs.forEach(function (hb) { hb.wd = 18 + Math.sqrt(hb.deg) * 7; totw += hb.wd * 1.7; });
+          var ring = Math.max(180, totw / 6.2832), ang = 0, order = [];
+          hubs.forEach(function (hb, i) { if (i % 2) order.push(hb); else order.unshift(hb); });      // big ones apart, not side by side
+          order.forEach(function (hb) {
+            ang += hb.wd * 0.85 / ring;
+            if (!old[hb.id]) { hb.x = Math.cos(ang) * ring; hb.y = Math.sin(ang) * ring; }
+            ang += hb.wd * 0.85 / ring;
+          });
+          nodes.forEach(function (nd, i) {
+            if (old[nd.id] || hubs.indexOf(nd) >= 0) return;
+            var hb = nbr[nd.id], a2 = Math.random() * 6.2832, rr;
+            if (hb) { rr = hb.wd * Math.sqrt(Math.random()); nd.x = hb.x + Math.cos(a2) * rr; nd.y = hb.y + Math.sin(a2) * rr; }
+            else { rr = ring * 0.45 * Math.sqrt(Math.random()); nd.x = Math.cos(a2) * rr; nd.y = Math.sin(a2) * rr; }
           });
           var fresh = !S.nodes.length; S.nodes = nodes; S.edges = edges; S.byId = byId; S.alpha = fresh ? 1 : 0.35;
+          if (fresh || nodes.length > S.fitCount * 1.3) { S.fitNext = true; S.touched = false; } S.fitCount = nodes.length;
           if (fresh) S.cam = { x: 0, y: 0, k: Math.max(0.25, Math.min(1.2, Math.min(S.w, S.h) / (R * 2.6))) };
           wake();
         };
+        function fit() {                                   // show the whole map, with a little room round it
+          var x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, N = S.nodes; if (!N.length || !S.w) return;
+          for (var i = 0; i < N.length; i++) { if (N[i].x < x0) x0 = N[i].x; if (N[i].x > x1) x1 = N[i].x; if (N[i].y < y0) y0 = N[i].y; if (N[i].y > y1) y1 = N[i].y; }
+          S.cam.x = (x0 + x1) / 2; S.cam.y = (y0 + y1) / 2;
+          S.cam.k = Math.max(0.06, Math.min(1.4, Math.min(S.w / (x1 - x0 + 120), S.h / (y1 - y0 + 120))));
+        }
         S.pulse = function (id, color) { if (S.byId[id]) { S.pulses.push({ id: id, t: performance.now(), color: color }); wake(); } };
-        S.focus = function (id) { var nd = S.byId[id]; if (nd) { S.cam.x = nd.x; S.cam.y = nd.y; S.cam.k = Math.max(S.cam.k, 1.1); wake(); } };
+        S.focus = function (id) { var nd = S.byId[id]; if (nd) { S.touched = true; S.cam.x = nd.x; S.cam.y = nd.y; S.cam.k = Math.max(S.cam.k, 1.1); wake(); } };
         function tick() {
           var N = S.nodes, n = N.length, i, j, a, b, dx, dy, d2, f, step = n > 1100 ? 2 : 1, al = S.alpha;
           for (i = 0; i < n; i++) {
             a = N[i];
             for (j = i + 1 + (step > 1 ? (i % 2) : 0); j < n; j += step) {
               b = N[j]; dx = a.x - b.x; dy = a.y - b.y; d2 = dx * dx + dy * dy;
-              if (d2 > 90000) continue;
+              var big = a.q * b.q;                       // hubs push each other apart harder, so folders spread out
+              if (d2 > (big > 6 ? 250000 : 40000)) continue;
               if (d2 < 1) { dx = (Math.random() - 0.5); dy = (Math.random() - 0.5); d2 = 1; }
-              f = 900 * step / d2 * al; a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
+              f = Math.min(420 * step * big / d2, 1.6) * al; a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
             }
-            a.vx -= a.x * 0.006 * al; a.vy -= a.y * 0.006 * al;
+            a.vx -= a.x * 0.0015 * al; a.vy -= a.y * 0.0015 * al;
           }
           for (i = 0; i < S.edges.length; i++) {
             a = S.edges[i][0]; b = S.edges[i][1]; dx = b.x - a.x; dy = b.y - a.y;
-            var d = Math.sqrt(dx * dx + dy * dy) || 1, want = 46 + (a.r + b.r) * 2; f = (d - want) / d * 0.06 * al;
-            a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
+            var d = Math.sqrt(dx * dx + dy * dy) || 1, top = Math.max(a.deg, b.deg), want = 22 + (a.r + b.r) * 2 + Math.min(90, Math.sqrt(top) * 4.5); f = (d - want) / d * 0.07 * al;
+            a.vx += dx * f / a.q; a.vy += dy * f / a.q; b.vx -= dx * f / b.q; b.vy -= dy * f / b.q;   // a hub is heavy: its notes come to it
           }
           for (i = 0; i < n; i++) {
             a = N[i]; if (S.drag && S.drag.node === a) { a.vx = a.vy = 0; continue; }
             a.vx *= 0.62; a.vy *= 0.62; a.x += Math.max(-30, Math.min(30, a.vx)); a.y += Math.max(-30, Math.min(30, a.vy));
           }
-          S.alpha *= 0.985; if (S.alpha < 0.012) S.alpha = 0;
+          S.alpha *= 0.988;
+          if (S.alpha < 0.012) { S.alpha = 0; if (S.fitNext && !S.touched) fit(); S.fitNext = false; }
+          else if (S.fitNext && !S.touched && S.alpha < 0.5 && ((S.ticks = (S.ticks || 0) + 1) % 12 === 0)) fit();
         }
         function frame(now) {
           S.raf = 0;
           var p = pr.current, cam = S.cam, dpr = S.dpr || 1, i, nd, e;
+          var zs = cam.k < 1 ? 1 / Math.sqrt(cam.k) : 1;      // zoomed out, dots are drawn a little larger so they can still be seen
           if (S.alpha > 0) tick();
+          // Alive: every dot drifts a little round its place, and now and then a signal runs along a
+          // line from one note to another, the way the page would look if you could see it thinking.
+          var live = !still && !pr.current.calm, tt = now / 1000, q;
+          for (i = 0; i < S.nodes.length; i++) {
+            q = S.nodes[i];
+            if (q.ph === undefined) { q.ph = Math.random() * 6.2832; q.sp = 0.35 + Math.random() * 0.5; q.am = 1.6 + Math.random() * 2.2; }
+            q.px = q.x + (live ? Math.sin(tt * q.sp + q.ph) * q.am : 0); q.py = q.y + (live ? Math.cos(tt * q.sp * 0.83 + q.ph * 1.7) * q.am : 0);
+          }
+          if (live && S.edges.length && now - (S.lastSpark || 0) > 160 && S.sparks.length < 40) {
+            S.lastSpark = now;
+            var se = S.edges[(Math.random() * S.edges.length) | 0], fwd = Math.random() < 0.5;
+            S.sparks.push({ a: fwd ? se[0] : se[1], b: fwd ? se[1] : se[0], t: now, d: 900 + Math.random() * 900 });
+          }
           g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, S.w, S.h);
           g.translate(S.w / 2, S.h / 2); g.scale(cam.k, cam.k); g.translate(-cam.x, -cam.y);
           var sel = p.selected, hot = S.hover ? S.hover.id : sel, near = {};
@@ -109,41 +155,64 @@
           for (i = 0; i < S.edges.length; i++) {
             e = S.edges[i]; var lit = hot && (e[0].id === hot || e[1].id === hot);
             g.strokeStyle = lit ? "rgba(232,241,247,.75)" : (dim(e[0]) || dim(e[1])) ? "rgba(140,170,190,.06)" : "rgba(140,170,190,.26)";
-            g.beginPath(); g.moveTo(e[0].x, e[0].y); g.lineTo(e[1].x, e[1].y); g.stroke();
+            g.beginPath(); g.moveTo(e[0].px, e[0].py); g.lineTo(e[1].px, e[1].py); g.stroke();
           }
           for (i = 0; i < S.nodes.length; i++) {
             nd = S.nodes[i]; var d = nd.d, k = d.k, col = k === "project" || k === "folder" || k === "task" || k === "ghost" ? "#9fb4c4" : p.color(d.who), off = dim(nd);
             g.globalAlpha = off ? 0.16 : 1; g.fillStyle = col; g.strokeStyle = col; g.lineWidth = 1.6 / cam.k;
             g.beginPath();
-            if (k === "project" || k === "folder") { g.moveTo(nd.x, nd.y - nd.r); g.lineTo(nd.x + nd.r, nd.y); g.lineTo(nd.x, nd.y + nd.r); g.lineTo(nd.x - nd.r, nd.y); g.closePath(); g.stroke(); }
-            else if (k === "task") { g.arc(nd.x, nd.y, nd.r, 0, 6.2832); g.stroke(); }
-            else if (k === "ghost") { g.setLineDash([2, 2]); g.arc(nd.x, nd.y, nd.r, 0, 6.2832); g.stroke(); g.setLineDash([]); }
-            else if (k === "file" || k === "pfile") { g.rect(nd.x - nd.r, nd.y - nd.r, nd.r * 2, nd.r * 2); g.fill(); }
-            else { g.arc(nd.x, nd.y, nd.r, 0, 6.2832); g.fill(); if (d.private) { g.strokeStyle = "#fff"; g.setLineDash([2, 2]); g.beginPath(); g.arc(nd.x, nd.y, nd.r + 2.5, 0, 6.2832); g.stroke(); g.setLineDash([]); } }
-            if (nd.id === sel) { g.strokeStyle = "#fff"; g.lineWidth = 2 / cam.k; g.beginPath(); g.arc(nd.x, nd.y, nd.r + 4, 0, 6.2832); g.stroke(); }
+            if (k === "project" || k === "folder") { g.moveTo(nd.px, nd.py - (nd.r * zs)); g.lineTo(nd.px + (nd.r * zs), nd.py); g.lineTo(nd.px, nd.py + (nd.r * zs)); g.lineTo(nd.px - (nd.r * zs), nd.py); g.closePath(); g.stroke(); }
+            else if (k === "task") { g.arc(nd.px, nd.py, (nd.r * zs), 0, 6.2832); g.stroke(); }
+            else if (k === "ghost") { g.setLineDash([2, 2]); g.arc(nd.px, nd.py, (nd.r * zs), 0, 6.2832); g.stroke(); g.setLineDash([]); }
+            else if (k === "file" || k === "pfile") { g.rect(nd.px - (nd.r * zs), nd.py - (nd.r * zs), (nd.r * zs) * 2, (nd.r * zs) * 2); g.fill(); }
+            else { g.arc(nd.px, nd.py, (nd.r * zs), 0, 6.2832); g.fill(); if (d.private) { g.strokeStyle = "#fff"; g.setLineDash([2, 2]); g.beginPath(); g.arc(nd.px, nd.py, (nd.r * zs) + 2.5, 0, 6.2832); g.stroke(); g.setLineDash([]); } }
+            if (nd.id === sel) { g.strokeStyle = "#fff"; g.lineWidth = 2 / cam.k; g.beginPath(); g.arc(nd.px, nd.py, (nd.r * zs) + 4, 0, 6.2832); g.stroke(); }
             var label = !off && (near[nd.id] || k === "project" || k === "folder" || (cam.k > 1.25 && (k === "note" || k === "task")) || cam.k > 2.2);
             if (label) {
               g.font = (k === "project" || k === "folder" ? "600 " : "") + (12 / cam.k) + "px system-ui, sans-serif"; g.fillStyle = "#eaf4fb"; g.textAlign = "center";
-              var t = d.label.length > 34 ? d.label.slice(0, 33) + "…" : d.label; g.fillText(t, nd.x, nd.y + nd.r + 13 / cam.k);
+              var t = d.label.length > 34 ? d.label.slice(0, 33) + "…" : d.label; g.fillText(t, nd.px, nd.py + (nd.r * zs) + 13 / cam.k);
             }
           }
           g.globalAlpha = 1;
+          if (live) {
+            var ks = [];
+            for (i = 0; i < S.sparks.length; i++) {
+              var sp = S.sparks[i], u = (now - sp.t) / sp.d;
+              if (u >= 1) { sp.b.glow = now; continue; }
+              if (!S.byId[sp.a.id] || !S.byId[sp.b.id]) continue;
+              ks.push(sp);
+              if (dim(sp.a) || dim(sp.b)) continue;
+              var ez = u * u * (3 - 2 * u), sx = sp.a.px + (sp.b.px - sp.a.px) * ez, sy = sp.a.py + (sp.b.py - sp.a.py) * ez;
+              var sc = sp.a.d.k === "note" || sp.a.d.k === "file" || sp.a.d.k === "pnote" || sp.a.d.k === "pfile" ? p.color(sp.a.d.who) : "#cfe6f2";
+              g.fillStyle = sc; g.globalAlpha = 0.9 * Math.sin(u * 3.1416); g.shadowColor = sc; g.shadowBlur = 10;
+              g.beginPath(); g.arc(sx, sy, 2.1 / Math.sqrt(cam.k), 0, 6.2832); g.fill();
+            }
+            g.shadowBlur = 0; g.globalAlpha = 1; S.sparks = ks;
+            for (i = 0; i < S.nodes.length; i++) {            // a note brightens for a moment when a signal reaches it
+              nd = S.nodes[i]; if (!nd.glow) continue;
+              var gl = (now - nd.glow) / 700; if (gl >= 1) { nd.glow = 0; continue; }
+              if (dim(nd)) continue;
+              g.strokeStyle = "#ffffff"; g.globalAlpha = 0.55 * (1 - gl); g.lineWidth = 1.5 / cam.k;
+              g.beginPath(); g.arc(nd.px, nd.py, (nd.r * zs) + 2 + gl * 6, 0, 6.2832); g.stroke();
+            }
+            g.globalAlpha = 1;
+          }
           var keep = [];
           for (i = 0; i < S.pulses.length; i++) {
             var pu = S.pulses[i], age = (now - pu.t) / 2600; nd = S.byId[pu.id]; if (!nd || age > 1) continue; keep.push(pu);
             var a2 = still ? 0.5 : age; g.strokeStyle = pu.color; g.globalAlpha = still ? 0.9 : 1 - age; g.lineWidth = 2.5 / cam.k;
-            g.beginPath(); g.arc(nd.x, nd.y, nd.r + 4 + a2 * 34, 0, 6.2832); g.stroke();
-            g.beginPath(); g.arc(nd.x, nd.y, nd.r + 4 + ((a2 + 0.5) % 1) * 34, 0, 6.2832); g.stroke();
+            g.beginPath(); g.arc(nd.px, nd.py, (nd.r * zs) + 4 + a2 * 34, 0, 6.2832); g.stroke();
+            g.beginPath(); g.arc(nd.px, nd.py, (nd.r * zs) + 4 + ((a2 + 0.5) % 1) * 34, 0, 6.2832); g.stroke();
           }
           g.globalAlpha = 1; S.pulses = keep;
-          if (S.alpha > 0 || keep.length) wake();
+          if (S.alpha > 0 || keep.length || live) wake();
         }
         function at(ev) {
           var r = c.getBoundingClientRect(), x = (ev.clientX - r.left - S.w / 2) / S.cam.k + S.cam.x, y = (ev.clientY - r.top - S.h / 2) / S.cam.k + S.cam.y, best = null, bd = 1e9;
-          for (var i = 0; i < S.nodes.length; i++) { var nd = S.nodes[i], dx = nd.x - x, dy = nd.y - y, d = dx * dx + dy * dy, rr = nd.r + 6 / S.cam.k; if (d < rr * rr && d < bd) { bd = d; best = nd; } }
+          for (var i = 0; i < S.nodes.length; i++) { var nd = S.nodes[i], dx = (nd.px === undefined ? nd.x : nd.px) - x, dy = (nd.py === undefined ? nd.y : nd.py) - y, d = dx * dx + dy * dy, rr = nd.r * (S.cam.k < 1 ? 1 / Math.sqrt(S.cam.k) : 1) + 6 / S.cam.k; if (d < rr * rr && d < bd) { bd = d; best = nd; } }
           return { x: x, y: y, node: best };
         }
-        function down(ev) { var p = at(ev); S.drag = { node: p.node, sx: ev.clientX, sy: ev.clientY, cx: S.cam.x, cy: S.cam.y, moved: false }; try { c.setPointerCapture(ev.pointerId); } catch (e) {} }
+        function down(ev) { S.touched = true; var p = at(ev); S.drag = { node: p.node, sx: ev.clientX, sy: ev.clientY, cx: S.cam.x, cy: S.cam.y, moved: false }; try { c.setPointerCapture(ev.pointerId); } catch (e) {} }
         function move(ev) {
           var p = at(ev);
           if (S.drag) {
@@ -155,8 +224,8 @@
           if ((S.hover && S.hover.id) !== (p.node && p.node.id)) { S.hover = p.node; c.style.cursor = p.node ? "pointer" : "grab"; pr.current.onHover(p.node ? p.node.d : null); wake(); }
         }
         function up(ev) { var dr = S.drag; S.drag = null; if (dr && !dr.moved) pr.current.onPick(dr.node ? dr.node.id : null); wake(); }
-        function wheel(ev) { ev.preventDefault(); var k = Math.max(0.15, Math.min(5, S.cam.k * Math.exp(-ev.deltaY * 0.0015))); S.cam.k = k; wake(); }
-        S.zoom = function (f) { S.cam.k = Math.max(0.15, Math.min(5, S.cam.k * f)); wake(); };
+        function wheel(ev) { S.touched = true; ev.preventDefault(); var k = Math.max(0.06, Math.min(5, S.cam.k * Math.exp(-ev.deltaY * 0.0015))); S.cam.k = k; wake(); }
+        S.zoom = function (f) { S.touched = true; S.cam.k = Math.max(0.06, Math.min(5, S.cam.k * f)); wake(); };
         c.addEventListener("pointerdown", down); c.addEventListener("pointermove", move); c.addEventListener("pointerup", up);
         c.addEventListener("pointerleave", function () { if (S.hover) { S.hover = null; pr.current.onHover(null); wake(); } });
         c.addEventListener("wheel", wheel, { passive: false }); window.addEventListener("resize", size); size();
@@ -194,6 +263,7 @@
       s = useState(null);  var edit = s[0], setEdit = s[1];          // {id|null, title, body, tags, private}
       s = useState(null);  var msg = s[0], setMsg = s[1];
       s = useState(null);  var removed = s[0], setRemoved = s[1];
+      s = useState(function () { try { return localStorage.getItem("sb-calm") === "1"; } catch (e) { return false; } }); var calm = s[0], setCalm = s[1];
       s = useState(null);  var imp = s[0], setImp = s[1];            // {file, author, other, private, preview, busy, done}
       var G = useRef(null), last = useRef(0), dataRef = useRef(null); dataRef.current = data;
       function color(name) {
@@ -396,8 +466,10 @@
           h("span", { className: "sb-gap" }), chip("note", "Notes"), chip("pnote", "Project notes"), chip("file", "Files")),
         h("div", { className: "sb-main" },
           h("div", { className: "sb-stage" },
-            h(Graph, { handle: G, color: color, selected: sel, who: who, kinds: kinds, hits: hits, onPick: open, onHover: setHover }),
-            h("div", { className: "sb-zoom" }, h("button", { type: "button", "aria-label": "Zoom in", onClick: function () { G.current.zoom(1.3); } }, "+"), h("button", { type: "button", "aria-label": "Zoom out", onClick: function () { G.current.zoom(1 / 1.3); } }, "−")),
+            h(Graph, { handle: G, color: color, selected: sel, who: who, kinds: kinds, hits: hits, calm: calm, onPick: open, onHover: setHover }),
+            h("div", { className: "sb-zoom" }, h("button", { type: "button", "aria-label": "Zoom in", onClick: function () { G.current.zoom(1.3); } }, "+"), h("button", { type: "button", "aria-label": "Zoom out", onClick: function () { G.current.zoom(1 / 1.3); } }, "−"),
+              h("button", { type: "button", className: "sb-calm", "aria-pressed": calm, title: calm ? "Let the map move" : "Hold the map still", "aria-label": calm ? "Let the map move" : "Hold the map still",
+                onClick: function () { var v = !calm; setCalm(v); try { localStorage.setItem("sb-calm", v ? "1" : "0"); } catch (e) {} } }, calm ? "▶" : "❚❚")),
             hover ? h("div", { className: "sb-tip" }, h("b", null, hover.label), h("span", null, " · " + (KIND[hover.k] || "") + (hover.who ? " · " + hover.who : ""))) : null,
             h("div", { className: "sb-key" }, "● note   ■ file   ◇ project or folder   ○ task   ┄ only you / not written yet"),
             feed.length ? h("div", { className: "sb-feed", role: "log", "aria-live": "polite" }, feed.map(function (e) {

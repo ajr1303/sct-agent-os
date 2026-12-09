@@ -2,6 +2,13 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.99.1] — 2026-12-09
+
+Brain: the map is alive, and a big vault reads clearly
+- The map now moves all the time: every dot drifts gently round its place, and signals run along the lines from one note to another, lighting the note they reach. A pause button beside the zoom buttons holds it still, and the choice is remembered. People who have asked their device for reduced motion get a still map.
+- Each folder, project and busy task now starts in its own patch with its notes round it, so a vault of several hundred notes shows as separate clusters, not one ball.
+- The whole map is fitted into view once it settles, dots are drawn larger when zoomed out, and it can zoom out further.
+
 ## [0.99.0] — 2026-12-09
 
 The Brain, step 3: bring a vault in, take the Brain out
