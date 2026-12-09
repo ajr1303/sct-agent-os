@@ -19,7 +19,7 @@
       ["/plan", "Plan", "The one-page business plan your team works from. Ask your lead agent to change it, or edit it yourself."],
       ["/team-files", "Files", "Reports, drafts and lists your agents have handed over."],
       ["/projects", "Projects", "Keep the files, notes and tasks for one piece of work together."],
-      ["/memory", "Memory", "What your assistant has learned about you, and a way to remove anything that is wrong."],
+      ["/brain", "Brain", "What your team knows, as a live map of linked notes coloured by who wrote them. Read, change or remove any note, and keep some only for yourself."],
       ["/team", "Agents", "Your agents: what each one does, its instructions and its AI model."],
       ["/automations", "Automations", "Scheduled jobs that run without an agent, and the automatic check that unsticks work."],
       ["/usage", "Usage", "How much AI each provider and agent has used, and what it cost."],

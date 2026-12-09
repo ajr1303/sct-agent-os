@@ -2,6 +2,12 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.98.2] — 2026-12-09
+
+Brain replaces Memory in the menu
+- The Memory page is no longer in the menu; Brain takes its place under Work. Memory needs a separate long-term memory service with its own paid AI provider and showed nothing without one. It still opens at `/memory` for an install that runs that service.
+- Help lists Brain in place of Memory.
+
 ## [0.98.1] — 2026-12-09
 
 Brain shows in the menu
