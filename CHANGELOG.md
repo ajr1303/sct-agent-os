@@ -2,6 +2,11 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.99.2] — 2026-12-09
+
+Bringing in a vault works for zips over 1 MB
+- The dashboard's front door only lets a few named uploads be larger than 1 MB, and the Brain's vault import was not on that list. Any real vault was refused before it reached the import, with a message that wrongly blamed the 24 MB limit. The import is now on the list, with the same 25 MB allowance as file uploads.
+
 ## [0.99.1] — 2026-12-09
 
 Brain: the map is alive, and a big vault reads clearly
