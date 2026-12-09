@@ -6,6 +6,8 @@ Checks, for each folder in plugins/:
   - dashboard/manifest.json exists, and the entry and css files it names exist
   - it is listed in scripts/enable-plugins.sh and scripts/sync-branding.sh
   - its page address is unique and is not one Hermes already uses for a built-in page
+  - its page address has a place in the menu (brand/nav.js); a page with no place is
+    filed under Operator tools, which owners do not see
 """
 import json
 import os
@@ -19,6 +21,7 @@ HERMES = {"/", "/chat", "/sessions", "/analytics", "/models", "/logs", "/cron", 
 bad, seen = [], {}
 enable = open(os.path.join(ROOT, "scripts", "enable-plugins.sh")).read()
 sync = open(os.path.join(ROOT, "scripts", "sync-branding.sh")).read()
+nav = open(os.path.join(ROOT, "brand", "nav.js")).read()
 for name in sorted(os.listdir(os.path.join(ROOT, "plugins"))):
     d = os.path.join(ROOT, "plugins", name)
     if not os.path.isdir(d):
@@ -40,6 +43,8 @@ for name in sorted(os.listdir(os.path.join(ROOT, "plugins"))):
                 bad.append("%s: address %s is already used by %s" % (name, path, seen[path]))
             if path in HERMES and not (m.get("tab") or {}).get("override"):
                 bad.append("%s: address %s belongs to a built-in Hermes page" % (name, path))
+            if '"%s"' % path not in nav and not (m.get("tab") or {}).get("override") and not (m.get("tab") or {}).get("hidden"):
+                bad.append("%s: address %s has no place in the menu (brand/nav.js)" % (name, path))
             seen[path] = name
     for label, text in (("enable-plugins.sh", enable), ("sync-branding.sh", sync)):
         if not re.search(r"\b%s\b" % re.escape(name), text):
