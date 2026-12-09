@@ -1614,6 +1614,22 @@ Video (0.87). Two tools, one job table (`video_jobs`, column `provider`):
   background thread polls every 10 seconds for up to 20 minutes. Limit `VIDEOS_PER_DAY` (6).
 - `/chat/files/{id}` serves a real MP4 as `video/mp4` with byte ranges so phones can play it.
 
+Ready-made designs (0.100). `connectors/designs.py` turns `slides` (render_image) and `scenes`
+(render_video) into the page the renderer photographs or films. It has no network or database
+access: the brand kit is handed in. Every size is in `rem` with `html{font-size:1vw}`, and each
+slide or scene carries a `--k` multiplier that a small script lowers until the content fits its
+box, so short text comes out large and long text still fits. To add a slide or scene kind, add
+it to `SLIDE_KINDS` or `SCENE_KINDS`, give it a branch in `_slide_body` or `_scene_body`, and
+describe it in the tool's description in `app.py`. Pictures and clips arrive as file numbers;
+`_design_media` in `app.py` swaps them for the files themselves before `designs` is called. Clips
+go to the renderer beside the page (`clips`: name to base64 MP4); it cuts each into 30 stills a
+second under its temp folder and serves them to the page at `/clip/<name>/<frame>.jpg`, holding
+the last frame when a clip runs out. A preview for the agent is made by asking the renderer for
+stills (`ats`) and then for one more picture of them side by side; it is returned as an MCP image
+block and never filed. `designs.GUIDE` is the text behind the
+`content_guide` tool; `skills/agent-os/creating-social-content/SKILL.md` is the same text under
+a header, and the two are kept the same by hand.
+
 Designed pictures, music and the brand kit (0.96). All three use the same renderer container.
 - `render_image`: connectors posts the page to `/render-image`. The renderer moves the page's clock
   on four seconds (so anything that animates in has arrived), then photographs each element with

@@ -2,6 +2,19 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.100.0] — 2026-12-09
+
+A design system for pictures and videos, and a creative guide every agent can read
+- Seen on the production install: the social agent's first carousel was six slides of small text in the middle of an empty frame, with no logo and no visual, and its caption stated two figures with no source. It had been given a blank page and a list of tips, and the tips were in a skill that never reached it (see below).
+- `render_image` now takes `slides`: a list of slide objects, each with a kind (cover, point, list, steps, number, compare, quote, cta). The layouts carry the design: the brand kit's colours, typefaces and logo, type sized to fill each slide, an icon, the slide count, a progress bar and a "Swipe" cue. Three looks: `glow`, `bold` and `paper`. Writing the whole page as `html` still works, for a design the slides cannot make.
+- `render_video` now takes `scenes`: hook, statement, list, number, chat and cta. The scenes carry the motion, the timing (worked out from the words), the safe area and the end card. A `chat` scene is a phone conversation typed out in real time.
+- Guard rails are part of the tools, so they hold for every agent and every model: a carousel opens with a cover and ends with a call to action; titles have a character limit; a slide or scene that shows a figure is refused unless it names a source.
+- Photos and footage: cover, point, quote and cta slides, and hook, statement and cta scenes, take `image` (a picture's file number) and put the photo behind the words under a wash of the brand's background colour. A `photo` slide gives the picture the top of the slide. A `clip` scene plays a finished video (for example one from `generate_video`) full screen with words over it: up to four clips in one video, which is how an agent makes a commercial. The renderer turns each clip into stills and the page shows them in step with its own clock. A clip's own sound is not kept; the music track plays instead.
+- More layouts: `chart` (bars from numbers, source required) and `screen` (an app window with rows) for slides; `card` (a decision card that gets tapped and approved) and `screen` for videos. The words of a statement arrive one after another.
+- Agents see their own work: `render_image` and `render_video` hand back a preview picture (every slide side by side, or five moments of the video) with a short list of things to check, and the agent is told to fix and render again, twice at most, before showing the owner. Over MCP the picture travels as an image beside the text. `TOOL_PREVIEWS=0` turns it off.
+- New tool `content_guide`, and the same text as the skill `creating-social-content` (replaces `making-reels-and-carousels`): finding the angle, choosing a carousel, a reel or a single picture, varying structure and look from post to post, honest claims, captions per platform, and two worked examples.
+- Fixed: skills were copied only to the Chat assistant's profile. Each agent keeps its own skills folder, so the social agent never had the skill written for it. `creating-social-content` and `writing-to-the-owner` are now copied to every agent profile on install and update.
+
 ## [0.99.3] — 2026-12-09
 
 Chat on a phone: a full-width message box

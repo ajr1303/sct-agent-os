@@ -138,7 +138,38 @@ def music(kind: str, seconds: float) -> bytes:
     return out.getvalue()
 
 
-def _open(pw, html, w, h):
+MAX_CLIPS, CLIP_SECONDS, MAX_CLIP_BYTES = 4, 12, 40 * 1024 * 1024
+_WAIT_CLIPS = "() => Promise.all([...document.querySelectorAll('img.clipimg')].map(i => i.decode().catch(() => 0)))"
+
+
+def _unpack_clips(clips, tmp, w, h):
+    """Footage for a page: each clip becomes numbered stills, 30 a second, cut to fill the frame.
+    The page shows them one at a time as its clock moves, so footage stays in step with the rest."""
+    if not clips:
+        return ""
+    root = os.path.join(tmp, "clips")
+    for name, b64 in list(clips.items())[:MAX_CLIPS]:
+        if not name.isalnum() or len(name) > 12:
+            continue
+        data = base64.b64decode(b64)
+        if len(data) > MAX_CLIP_BYTES:
+            raise RuntimeError("a clip is over 40 MB")
+        d = os.path.join(root, name)
+        os.makedirs(d, exist_ok=True)
+        src = os.path.join(d, "in.mp4")
+        with open(src, "wb") as f:
+            f.write(data)
+        r = subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-y", "-i", src, "-t", str(CLIP_SECONDS), "-an",
+             "-vf", "fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d" % (FPS, 2 * w, 2 * h, 2 * w, 2 * h),
+             "-q:v", "5", os.path.join(d, "%05d.jpg")], capture_output=True, timeout=180)
+        os.remove(src)
+        if r.returncode != 0 or not any(x.endswith(".jpg") for x in os.listdir(d)):
+            raise RuntimeError("a clip could not be read as video: " + r.stderr.decode("utf-8", "replace")[-200:])
+    return root
+
+
+def _open(pw, html, w, h, clipdir=""):
     """A browser page holding html, with its clock taken over and the network shut."""
     browser = pw.chromium.launch(
         executable_path=os.environ.get("CHROME_PATH") or None,
@@ -153,6 +184,16 @@ def _open(pw, html, w, h):
             u = route.request.url
             if u == PAGE_URL:
                 route.fulfill(status=200, content_type="text/html; charset=utf-8", body=html)
+            elif clipdir and u.startswith(PAGE_URL + "clip/"):
+                name, _, frame = u[len(PAGE_URL) + 5:].partition("/")
+                d = os.path.join(clipdir, name)
+                if not name.isalnum() or not frame.replace(".jpg", "").isdigit() or not os.path.isdir(d):
+                    return route.abort()
+                path = os.path.join(d, frame)
+                if not os.path.exists(path):       # past the end of the clip: hold its last frame
+                    path = os.path.join(d, sorted(os.listdir(d))[-1])
+                with open(path, "rb") as f:
+                    route.fulfill(status=200, content_type="image/jpeg", body=f.read())
             elif u.startswith(("data:", "about:", "blob:")):
                 route.continue_()
             else:
@@ -169,7 +210,7 @@ def _open(pw, html, w, h):
     return browser, page
 
 
-def render(html: str, shape: str = "tall", seconds: float = 8.0, track: str = "") -> bytes:
+def render(html: str, shape: str = "tall", seconds: float = 8.0, track: str = "", clips=None) -> bytes:
     w, h = _SIZES.get(shape, _SIZES["tall"])
     seconds = max(2.0, min(float(seconds), float(MAX_SECONDS)))
     frames = int(round(seconds * FPS))
@@ -189,9 +230,12 @@ def render(html: str, shape: str = "tall", seconds: float = 8.0, track: str = ""
             stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         browser = None
         try:
-            browser, page = _open(pw, html, w, h)
+            clipdir = _unpack_clips(clips, tmp, w, h)
+            browser, page = _open(pw, html, w, h, clipdir)
             for i in range(frames):
                 page.evaluate("t => window.__tick(t)", i * 1000.0 / FPS)
+                if clipdir:
+                    page.evaluate(_WAIT_CLIPS)
                 enc.stdin.write(page.screenshot(type="jpeg", quality=92, animations="allow", caret="hide"))
         finally:
             if browser:
@@ -207,17 +251,30 @@ def render(html: str, shape: str = "tall", seconds: float = 8.0, track: str = ""
             return f.read()
 
 
-def render_images(html: str, shape: str = "portrait", at: float = 4.0) -> list:
+def render_images(html: str, shape: str = "portrait", at: float = 4.0, clips=None, ats=None, jpeg: bool = False) -> list:
     """Still pictures of a page, as PNG. Each element with class "slide" becomes one picture, in
     page order; a page with none is one picture. The clock is moved on first, so anything that
     animates in has arrived."""
     w, h = _SIZES.get(shape, _SIZES["portrait"])
-    at = max(0.0, min(float(at), 30.0))
-    with sync_playwright() as pw:
-        browser, page = _open(pw, html, w, h)
+    at = max(0.0, min(float(at), float(MAX_SECONDS)))
+    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+        clipdir = _unpack_clips(clips, tmp, w, h)
+        browser, page = _open(pw, html, w, h, clipdir)
         try:
+            if ats:        # one still of the whole frame at each moment, for a preview of a video
+                shots = []
+                for t in sorted(max(0.0, min(float(x), float(MAX_SECONDS))) for x in list(ats)[:8]):
+                    page.evaluate("t => window.__tick(t)", t * 1000.0)
+                    if clipdir:
+                        page.evaluate(_WAIT_CLIPS)
+                    shots.append(page.screenshot(type="jpeg", quality=80, animations="allow", caret="hide"))
+                return shots
             for ms in (0.0, at * 500.0, at * 1000.0):
                 page.evaluate("t => window.__tick(t)", ms)
+            if clipdir:
+                page.evaluate(_WAIT_CLIPS)
+            if jpeg:
+                return [page.screenshot(type="jpeg", quality=82, animations="allow", caret="hide")]
             boxes = page.evaluate(
                 "() => [...document.querySelectorAll('.slide')].map(e => { const r = e.getBoundingClientRect();"
                 " return [r.left + window.scrollX, r.top + window.scrollY, r.width, r.height]; })")
@@ -238,12 +295,16 @@ class RenderIn(BaseModel):
     shape: str = "tall"
     seconds: float = 8.0
     music: str = ""
+    clips: dict = {}
 
 
 class ImageIn(BaseModel):
     html: str
     shape: str = "portrait"
     at: float = 4.0
+    clips: dict = {}
+    ats: list = []
+    jpeg: bool = False
 
 
 # One real render when the service starts. A build can import every library and still be unable
@@ -273,7 +334,7 @@ def _startup():
 @app.get("/health")
 def health():
     # "images" and "music" tell the caller what this build can do: an older one answers with neither.
-    return {"ok": True, "max_seconds": MAX_SECONDS, "images": True, "max_slides": MAX_SLIDES,
+    return {"ok": True, "max_seconds": MAX_SECONDS, "images": True, "max_slides": MAX_SLIDES, "clips": MAX_CLIPS, "previews": True,
             "music": list(MUSIC) if np is not None else [], "works": _self["works"], "why": _self["why"]}
 
 
@@ -296,12 +357,12 @@ def _checked(html):
 @app.post("/render-image")
 def render_image_route(b: ImageIn):
     _checked(b.html)
-    pics = _locked(lambda: render_images(b.html, b.shape, b.at))
+    pics = _locked(lambda: render_images(b.html, b.shape, b.at, b.clips, b.ats, b.jpeg))
     return {"images": [base64.b64encode(p).decode() for p in pics]}
 
 
 @app.post("/render")
 def render_route(b: RenderIn):
     _checked(b.html)
-    data = _locked(lambda: render(b.html, b.shape, b.seconds, b.music))
+    data = _locked(lambda: render(b.html, b.shape, b.seconds, b.music, b.clips))
     return Response(content=data, media_type="video/mp4")

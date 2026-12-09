@@ -48,6 +48,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 import business_apps as BA
+import designs
 
 DB_PATH = os.environ.get("CONNECTORS_DB", "/data/connectors.db")
 HERMES_AUTH_URL = os.environ.get("HERMES_AUTH_URL", "http://hermes:9119/api/auth/me")
@@ -16033,10 +16034,11 @@ def _vid_watch(jid):
         pass
 
 
-def _render_run(jid, html, shape, secs, track=""):
+def _render_run(jid, html, shape, secs, track="", clips=None):
     """Background: hand the page to the renderer and file what comes back."""
     try:
-        r = httpx.post(RENDER_URL + "/render", json={"html": html, "shape": shape, "seconds": secs, "music": track}, timeout=900.0)
+        r = httpx.post(RENDER_URL + "/render", timeout=900.0,
+                       json={"html": html, "shape": shape, "seconds": secs, "music": track, "clips": clips or {}})
         if r.status_code != 200:
             try:
                 why = str(r.json().get("detail") or "")
@@ -16267,12 +16269,107 @@ _RENDER_OFF = ("The video and picture maker is not running on this install, so t
                "exactly that, and that running the update starts it.")
 
 
+def t_content_guide(a):
+    return designs.GUIDE.strip()
+
+
+TOOL_PREVIEWS = str(os.environ.get("TOOL_PREVIEWS", "1")).lower() not in ("0", "false", "no", "off")
+
+
+class Shown(str):
+    """A tool's answer with a picture of what was made, so the agent can look at its own work.
+    Over MCP the picture travels beside the text; anywhere else this is just the text."""
+    images = ()
+
+
+_LOOK = (" LOOK AT THE PREVIEW before you show the owner. Check: can every word be read at a glance on a phone; is anything cut "
+         "off, crowded or lost against its background; does the first %s make someone stop; is each one a different layout from "
+         "the one before; is there one clear thing to do at the end. If anything fails, fix the %s and call this tool again "
+         "(twice at most), then show the owner the better one and delete nothing.")
+
+
+def _sheet(pics, kind="png"):
+    """One picture with all of them side by side, small, for the agent to check. '' when it cannot be made."""
+    if not TOOL_PREVIEWS or not pics:
+        return ""
+    cols = len(pics) if len(pics) <= 5 else (len(pics) + 1) // 2
+    cells = "".join('<img src="data:image/%s;base64,%s">' % (kind, base64.b64encode(x).decode()) for x in pics)
+    page = ("<!doctype html><html><head><style>*{margin:0}body{width:100vw;height:100vh;background:#111;display:grid;place-items:center}"
+            "div{display:grid;grid-template-columns:repeat(%d,auto);gap:1vw;padding:1vw}"
+            "img{display:block;max-width:%.2fvw;max-height:%.2fvh;border-radius:.6vw}</style></head><body><div>%s</div></body></html>"
+            % (cols, 96.0 / cols - 1, (96.0 if len(pics) <= 5 else 47.0), cells))
+    try:
+        r = httpx.post(RENDER_URL + "/render-image", json={"html": page, "shape": "wide", "at": 0, "jpeg": True}, timeout=120.0)
+        got = (r.json().get("images") or [""])[0] if r.status_code == 200 else ""
+        return got if _img_kind(base64.b64decode(got)) == "jpeg" else ""
+    except Exception:
+        return ""
+
+
+def _design_media(items, what, videos=False):
+    """Swap the file numbers in slides or scenes for the pictures and clips themselves.
+    Returns (items, clips): clips maps a short name to the video, for the renderer."""
+    if isinstance(items, str):
+        try:
+            items = json.loads(items)
+        except ValueError:
+            raise ToolError("%s must be a list of objects." % what)
+    if not isinstance(items, list) or not all(isinstance(x, dict) for x in items):
+        raise ToolError("%s must be a list of objects." % what)
+
+    def number(v, field, n):
+        m = re.match(r"^(?:.*?/chat/files/|file\s*#?\s*)?(\d{1,9})$", str(v).strip().lstrip("#"), re.I)
+        f = _chat_get(int(m.group(1)), with_data=True) if m else None
+        if not f or not f.get("data"):
+            raise ToolError("%s %d: %s must be a file number, for example the one generate_image or generate_video gave you." % (what[:-1].capitalize(), n, field))
+        return f
+
+    out, clips = [], {}
+    for n, it in enumerate(items, 1):
+        it = dict(it)
+        if it.get("image"):
+            f = number(it["image"], "image", n)
+            if not f.get("image"):
+                raise ToolError("%s %d: file #%s is not a picture." % (what[:-1].capitalize(), n, f["id"]))
+            it["image"] = "data:image/%s;base64,%s" % (f["image"], base64.b64encode(f["data"]).decode())
+        if videos and it.get("video"):
+            f = number(it["video"], "video", n)
+            if f["data"][4:8] != b"ftyp":
+                raise ToolError("Scene %d: file #%s is not a video. A clip scene needs a finished video, for example one made with generate_video." % (n, f["id"]))
+            if len(f["data"]) > 40 * 1024 * 1024:
+                raise ToolError("Scene %d: that video is over 40 MB. Use a shorter clip." % n)
+            name = "c%d" % len(clips)
+            clips[name] = base64.b64encode(f["data"]).decode()
+            it["video"] = "clip:" + name
+        out.append(it)
+    return out, clips
+
+
+def _design_brand():
+    """The brand kit in the shape the ready-made designs take."""
+    d = dict(_brand())
+    d["logo"] = _brand_logo()
+    return d
+
+
 def t_render_image(a):
     html = str(a.get("html") or "")
     shape = str(a.get("shape") or "portrait").strip().lower()
     if shape not in _PIC_SHAPES:
         raise ToolError("shape must be portrait, square, tall or wide.")
-    html = _render_prepare(html, _PIC_SHAPES[shape])
+    if a.get("slides"):
+        if html.strip():
+            raise ToolError("Give slides or html, not both. Use slides unless the owner asked for a custom design.")
+        slides, _ = _design_media(a["slides"], "slides")
+        try:
+            html = designs.carousel(slides, _design_brand(), a.get("style"))
+        except designs.DesignError as e:
+            raise ToolError(str(e))
+    elif not html.strip():
+        raise ToolError("Give slides: a list of slide objects, each with a kind (%s). See the tool description for what each kind takes."
+                        % ", ".join(designs.SLIDE_KINDS))
+    else:
+        html = _render_prepare(html, _PIC_SHAPES[shape])
     h = _render_health()
     if h is None:
         raise ToolError(_RENDER_OFF + " Do not use generate_image in its place unless the owner agrees: it costs money and cannot be trusted with exact words.")
@@ -16318,10 +16415,15 @@ def t_render_image(a):
     else:
         post = ("pass images=[%s] to draft_social_post to post them as one carousel, in that order (X takes at most 4)"
                 % ", ".join("\"%d\"" % i for i in ids))
-    return ("%d picture%s made (%s). To show %s to the owner, put %s in your answer exactly as written, each on its own line:\n%s\n"
-            "For a social post, %s. Do not describe anything as posted or published: nothing has been posted anywhere."
-            % (len(ids), "" if len(ids) == 1 else "s", ", ".join("file #%d" % i for i in ids), "it" if len(ids) == 1 else "them",
-               "this line" if len(ids) == 1 else "these lines", show, post))
+    out = Shown("%d picture%s made (%s). To show %s to the owner, put %s in your answer exactly as written, each on its own line:\n%s\n"
+                "For a social post, %s. Do not describe anything as posted or published: nothing has been posted anywhere."
+                % (len(ids), "" if len(ids) == 1 else "s", ", ".join("file #%d" % i for i in ids), "it" if len(ids) == 1 else "them",
+                   "this line" if len(ids) == 1 else "these lines", show, post))
+    sheet = _sheet(pics)
+    if sheet:
+        out = Shown(out + _LOOK % ("slide", "slides"))
+        out.images = (("image/jpeg", sheet),)
+    return out
 
 
 def t_render_video(a):
@@ -16332,10 +16434,25 @@ def t_render_video(a):
     track = "" if track in ("", "none", "no", "false", "silent") else track
     if track and track not in _RENDER_MUSIC:
         raise ToolError("music must be upbeat, calm or none.")
-    html = _render_prepare(html, size)
-    secs = int(_num(a.get("seconds"), 3) or 8)
-    if secs > 60:
-        raise ToolError("seconds can be 3 to 60. Make a 60 second video, or split it into parts.")
+    clips = {}
+    if a.get("scenes"):
+        if html.strip():
+            raise ToolError("Give scenes or html, not both. Use scenes unless the owner asked for a custom design.")
+        if shape != "tall":
+            raise ToolError("Scenes make a tall video. Leave shape out, or write the page yourself with html for another shape.")
+        scenes, clips = _design_media(a["scenes"], "scenes", videos=True)
+        try:
+            html, secs = designs.reel(scenes, _design_brand(), a.get("style"))
+        except designs.DesignError as e:
+            raise ToolError(str(e))
+    elif not html.strip():
+        raise ToolError("Give scenes: a list of scene objects, each with a kind (%s). See the tool description for what each kind takes."
+                        % ", ".join(designs.SCENE_KINDS))
+    else:
+        html = _render_prepare(html, size)
+        secs = int(_num(a.get("seconds"), 3) or 8)
+        if secs > 60:
+            raise ToolError("seconds can be 3 to 60. Make a 60 second video, or split it into parts.")
     h = _render_health()
     if h is None:
         raise ToolError(_RENDER_OFF + " Do not make a picture in its place: tell the owner the video could not be made, and why.")
@@ -16343,9 +16460,28 @@ def t_render_video(a):
     if track and track not in (h.get("music") or []):
         raise ToolError("The video maker on this install is an older build without music. Make the video with music set to none, "
                         "and tell the owner that running the update adds music.")
+    if clips and not h.get("clips"):
+        raise ToolError("The video maker on this install is an older build that cannot use footage. Tell the owner that running the "
+                        "update adds it, or make the video without clip scenes.")
+    sheet = ""
+    if TOOL_PREVIEWS and h.get("previews"):     # five moments of the video, before the long render starts
+        try:
+            r = httpx.post(RENDER_URL + "/render-image", timeout=240.0,
+                           json={"html": html, "shape": shape, "clips": clips, "ats": [secs * x for x in (0.02, 0.25, 0.5, 0.75, 0.97)]})
+            if r.status_code != 200:
+                raise ToolError(str(r.json().get("detail") or "The video could not be rendered.") + " Fix the scenes and try again.")
+            sheet = _sheet([base64.b64decode(x) for x in (r.json().get("images") or [])], "jpeg")
+        except ToolError:
+            raise
+        except Exception:
+            sheet = ""
     jid = _vid_job("code", "", a, re.sub(r"\s+", " ", str(a.get("about") or ""))[:300], secs, RENDERS_PER_DAY, "rendered videos")
-    threading.Thread(target=_render_run, args=(jid, html, shape, secs, track), daemon=True).start()
-    return _vid_wait(jid)
+    threading.Thread(target=_render_run, args=(jid, html, shape, secs, track, clips), daemon=True).start()
+    out = _vid_wait(jid)
+    if sheet:
+        out = Shown(out + " The preview shows five moments of it, first to last." + _LOOK % ("frame", "scenes"))
+        out.images = (("image/jpeg", sheet),)
+    return out
 
 
 def t_video_status(a):
@@ -16865,42 +17001,69 @@ MCP_TOOLS = {
         _schema({"file": {"type": "string", "description": "The number N from [attached file #N ...]"},
                  "start": {"type": "integer", "description": "Character to start from (default 0)"}}, ("file",))),
     "render_video": (t_render_video, "all",
-        "Make a short video (3 to 60 seconds) by writing it as an animated web page, which is then filmed frame by frame "
-        "into an MP4. Best for branded reels, announcements, tips, quotes, statistics, and slideshows of the owner's pictures: "
-        "moving text, shapes, colours and pictures. It costs nothing per video. Pass the whole page as html: one complete page "
-        "that plays by itself from the moment it loads, sized with vw and vh, with nothing loaded from the internet. Call "
-        "brand_kit first so it matches the business, and load the making-reels-and-carousels skill if you have it. Put the "
-        "opening words on screen in the very first frame, put every spoken idea on screen as text (most people watch without "
-        "sound), keep text out of the top 12% and bottom 20% of a tall video, and end on a steady card that says what to do "
-        "next. Set music to upbeat or calm for a background track made on this server (free to use anywhere); it is silent "
-        "otherwise. A picture from Chat can be shown with its address, for example "
-        "<img src=\"/api/connectors/chat/files/4\">. Tall (540 by 960) is "
-        "the default, for reels. If the answer says it is still rendering, call video_status. It cannot make realistic footage "
-        "of people, places or products: use generate_video for that.",
-        _schema({"html": {"type": "string", "description": "The complete animated page, starting with <!doctype html>"},
-                 "seconds": {"type": "integer", "description": "3 to 60. Default 8. Use the length the owner asked for."},
-                 "shape": {"type": "string", "enum": ["tall", "wide", "square"], "description": "tall for reels and stories (the default)"},
+        "Make a short video: a reel, an announcement, a tip, a short commercial. It costs nothing per video. Give scenes and "
+        "the design is done for you: the brand's colours, typefaces and logo, large type sized to fit, motion, timing and the "
+        "safe area. scenes is a list of 3 to 9 objects, each with a kind. hook: title (the opening words, on screen in the "
+        "first frame; a problem or a question the viewer has, never the product name), optional text. statement: title, "
+        "optional eyebrow, text, icon. list: title and points (2 to 4 short lines, shown one at a time). number: number, "
+        "title, source (required; no source, no figure). chat: a phone conversation typed out in real time; give title, name "
+        "(the assistant's name), role, and messages, a list of 2 to 6 objects with from (owner or assistant) and text. card: a "
+        "decision card that gets tapped; give title, who, ask, detail, button, result. screen: an app window; give title, "
+        "window (its name) and rows, 2 to 5 lines written \"label | value\". clip: filmed footage full screen with words over "
+        "it; give video (the file number of a finished video from generate_video), seconds (3 to 10), title, optional "
+        "eyebrow and text. Up to 4 clips; their own sound is not kept, so set music. hook, statement and cta also take image "
+        "(a picture's file number) to put a photo behind the words. cta: title (what to do next), optional text, button, "
+        "website; always last. For a commercial: make two to four clips with generate_video first, then open on a clip, "
+        "alternate clips with statement, card or screen scenes, and end on the cta. Put *stars* round "
+        "the one or two words in a title to colour them. Keep titles under 56 characters: few words, large type. The length "
+        "is worked out from the words. style is glow (dark, the default) or paper (light). Set music to upbeat or calm. "
+        "Call content_guide first. Only for a design the scenes cannot make, pass html "
+        "instead: one complete page that plays by itself, sized in vw and vh, with nothing loaded from the internet, and "
+        "seconds. If the answer says it is still rendering, call video_status. It cannot make filmed footage of people, "
+        "places or products: use generate_video for that.",
+        _schema({"scenes": {"type": "array", "items": {"type": "object"}, "description": "The scenes, in order. First a hook (or a chat with a title), last a cta."},
+                 "style": {"type": "string", "enum": ["glow", "paper"], "description": "glow: dark with a soft glow (default). paper: light."},
                  "music": {"type": "string", "enum": ["none", "upbeat", "calm"], "description": "A background track. upbeat suits promotions and announcements, calm suits tips and quotes. Default none."},
+                 "html": {"type": "string", "description": "Only for a custom design: the complete animated page, starting with <!doctype html>"},
+                 "seconds": {"type": "integer", "description": "Only with html: 3 to 60. Default 8."},
+                 "shape": {"type": "string", "enum": ["tall", "wide", "square"], "description": "Only with html. tall is the default."},
                  "title": {"type": "string", "description": "Two or three words to name the file"},
                  "about": {"type": "string", "description": "One line on what the video shows"},
-                 "agent_id": {"type": "string"}}, ("html",))),
+                 "agent_id": {"type": "string"}}, ())),
     "render_image": (t_render_image, "all",
-        "Make designed pictures by writing them as a web page, which is then photographed: a post graphic, a quote card, an "
-        "announcement, a flyer, or a swipeable carousel of up to 10 slides. Use this, not generate_image, whenever the picture "
-        "carries words, numbers, a logo or the business's colours: the text comes out exactly as written and it costs nothing "
-        "per picture. For a carousel, make each slide an element with class \"slide\" that is exactly 100vw wide and 100vh "
-        "tall, one after another down the page; every slide becomes one picture, in order. A page with no slide elements "
-        "becomes one picture. Call brand_kit first so it matches the business. Make slide 1 a bold claim that earns the swipe, "
-        "give each slide one idea in few words, show progress (2 of 6), and make the last slide say what to do next. Size "
-        "things in vw and vh, keep text large, and load nothing from the internet. Portrait (540 by 675) is the default and "
-        "takes the most room in a feed. It cannot make photographs or illustrations: use generate_image for those.",
-        _schema({"html": {"type": "string", "description": "The complete page, starting with <!doctype html>"},
+        "Make designed pictures: a swipeable carousel of up to 10 slides, a post graphic, a quote card, an announcement. Use "
+        "this, not generate_image, whenever the picture carries words, numbers or the logo: the words come out exactly as "
+        "written and it costs nothing. Give slides and the design is done for you: the brand's colours, typefaces and logo, "
+        "large type sized to fill each slide, an icon, the slide count and a progress bar. slides is a list of objects, each "
+        "with a kind. cover: title (the claim or question that earns the swipe), optional eyebrow, text, icon; always first. "
+        "point: title, text, optional eyebrow, icon. photo: image (a picture's file number), title, optional text; the picture "
+        "fills the top of the slide. list: title and points (2 to 5 short lines). steps: the same, numbered. number: number, "
+        "title, source (required; no source, no figure). chart: title, bars (2 to 5 objects with label and value), optional "
+        "unit, source (required). screen: an app window; title, window (its name) and rows, 2 to 5 lines written "
+        "\"label | value\". compare: title, left and right, each with a title "
+        "and 1 to 3 points (left the old way, right the better way). quote: quote and by (real words from a real person "
+        "only). cta: title (what to do next), optional text, button, website; always last. cover, point, quote and cta also "
+        "take image (a picture's file number: one the owner attached, or one from generate_image) to put a photo behind the "
+        "words. Put *stars* round the one or two words in a title to colour them. One idea per slide; titles under 60 characters. Vary the kinds: a carousel of six "
+        "point slides is dull. Icons: " + ", ".join(sorted(designs.ICONS)) + ". style is glow (dark, the default), bold "
+        "(the first and last slides are a block of the accent colour) or paper (light). One slide makes a single picture. "
+        "Call content_guide first. Only for a design the slides cannot make, pass html "
+        "instead: one complete page, each slide an element with class \"slide\" exactly 100vw by 100vh, sized in vw and vh, "
+        "nothing loaded from the internet. It cannot make photographs or illustrations: use generate_image for those.",
+        _schema({"slides": {"type": "array", "items": {"type": "object"}, "description": "The slides, in order. For three or more: first a cover, last a cta."},
+                 "style": {"type": "string", "enum": list(designs.STYLES), "description": "glow (default), bold or paper"},
                  "shape": {"type": "string", "enum": ["portrait", "square", "tall", "wide"],
                            "description": "portrait for feed posts and carousels (the default), square for feed posts, tall for stories, wide for banners and link previews"},
+                 "html": {"type": "string", "description": "Only for a custom design: the complete page, starting with <!doctype html>"},
                  "title": {"type": "string", "description": "Two or three words to name the files"},
                  "about": {"type": "string", "description": "One line on what the pictures show"},
                  "made_by": {"type": "string", "description": "Your agent name"},
-                 "agent_id": {"type": "string"}}, ("html",))),
+                 "agent_id": {"type": "string"}}, ())),
+    "content_guide": (t_content_guide, "all",
+        "How to make social content worth stopping for: finding the angle, choosing a carousel, a reel or a single picture, "
+        "writing the slides and scenes, staying honest about figures, and the caption for each kind of account, with worked "
+        "examples. Read it once before your first render_image or render_video in a task.",
+        _schema({"agent_id": {"type": "string"}}, ())),
     "brand_kit": (t_brand_kit, "all",
         "The business's look: its name, colours, typefaces, how it sounds, and how to show its logo. Call it before you "
         "design a picture or a video with render_image or render_video, and before writing a post in the business's voice.",
@@ -17029,7 +17192,10 @@ def _mcp_rpc(msg, scope, agent=None):
             text, is_err = str(e), True
         except Exception as e:
             text, is_err = "Tool failed: " + _scrub_secrets(str(e))[:200], True
-        return ok({"content": [{"type": "text", "text": str(text)}], "isError": is_err})
+        content = [{"type": "text", "text": str(text)}]
+        for mime, b64 in getattr(text, "images", ()) or ():       # a preview of what was made, for the agent to check
+            content.append({"type": "image", "data": b64, "mimeType": mime})
+        return ok({"content": content, "isError": is_err})
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}}
 
 
@@ -17076,7 +17242,7 @@ _REMOTE_TOOL_NAMES = ("list_agents", "complete_task", "need_owner_input", "split
                       "save_project_note", "connected_apps", "app_action", "app_get", "propose_action", "my_devices", "social_accounts", "draft_social_post",
                       "social_calendar", "social_results", "propose_social_change",
                       "discord_overview", "discord_read", "social_history", "social_comments",
-                      "social_inbox", "draft_comment_reply", "generate_video", "render_video", "video_status", "render_image", "brand_kit",
+                      "social_inbox", "draft_comment_reply", "generate_video", "render_video", "video_status", "render_image", "brand_kit", "content_guide",
                       "vault_list", "vault_run", "vault_files", "vault_result", "vault_read", "vault_new_login",
                       "brain_search", "brain_read", "brain_save", "brain_link")
 _REMOTE_HELP = ("Task tools for an agent working an assigned task: split_task when the job will not fit in "
