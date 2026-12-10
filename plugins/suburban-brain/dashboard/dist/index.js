@@ -45,7 +45,10 @@
         var still = false; try { still = window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) {}
         function size() {
           var dpr = Math.min(2, window.devicePixelRatio || 1); S.w = c.clientWidth; S.h = c.clientHeight;
-          c.width = Math.round(S.w * dpr); c.height = Math.round(S.h * dpr); S.dpr = dpr; wake();
+          var same = c.width === Math.round(S.w * dpr) && c.height === Math.round(S.h * dpr);
+          c.width = Math.round(S.w * dpr); c.height = Math.round(S.h * dpr); S.dpr = dpr;
+          if (!same && !S.touched && S.nodes.length && S.alpha === 0) fit();     // the box changed size and nobody has moved the map: show all of it again
+          wake();
         }
         function wake() { if (!S.raf) S.raf = requestAnimationFrame(frame); }
         S.wake = wake;
@@ -90,10 +93,16 @@
           wake();
         };
         function fit() {                                   // show the whole map, with a little room round it
-          var x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, N = S.nodes; if (!N.length || !S.w) return;
-          for (var i = 0; i < N.length; i++) { if (N[i].x < x0) x0 = N[i].x; if (N[i].x > x1) x1 = N[i].x; if (N[i].y < y0) y0 = N[i].y; if (N[i].y > y1) y1 = N[i].y; }
+          var x0, x1, y0, y1, N = S.nodes, i, t; if (!N.length || !S.w) return;
+          function box() { x0 = 1e9; x1 = -1e9; y0 = 1e9; y1 = -1e9; for (i = 0; i < N.length; i++) { if (N[i].x < x0) x0 = N[i].x; if (N[i].x > x1) x1 = N[i].x; if (N[i].y < y0) y0 = N[i].y; if (N[i].y > y1) y1 = N[i].y; } }
+          box();
+          // A tall screen and a wide map (or the other way round): turn the map a quarter so it uses the space.
+          if ((S.h > S.w * 1.25 && (x1 - x0) > (y1 - y0) * 1.15) || (S.w > S.h * 1.25 && (y1 - y0) > (x1 - x0) * 1.15)) {
+            for (i = 0; i < N.length; i++) { t = N[i].x; N[i].x = -N[i].y; N[i].y = t; }
+            box();
+          }
           S.cam.x = (x0 + x1) / 2; S.cam.y = (y0 + y1) / 2;
-          S.cam.k = Math.max(0.06, Math.min(1.4, Math.min(S.w / (x1 - x0 + 120), S.h / (y1 - y0 + 120))));
+          S.cam.k = Math.max(0.06, Math.min(1.4, Math.min(S.w / (x1 - x0 + 170), S.h / (y1 - y0 + 150))));
         }
         S.pulse = function (id, color) { if (S.byId[id]) { S.pulses.push({ id: id, t: performance.now(), color: color }); wake(); } };
         S.focus = function (id) { var nd = S.byId[id]; if (nd) { S.touched = true; S.cam.x = nd.x; S.cam.y = nd.y; S.cam.k = Math.max(S.cam.k, 1.1); wake(); } };
@@ -226,11 +235,29 @@
         function up(ev) { var dr = S.drag; S.drag = null; if (dr && !dr.moved) pr.current.onPick(dr.node ? dr.node.id : null); wake(); }
         function wheel(ev) { S.touched = true; ev.preventDefault(); var k = Math.max(0.06, Math.min(5, S.cam.k * Math.exp(-ev.deltaY * 0.0015))); S.cam.k = k; wake(); }
         S.zoom = function (f) { S.touched = true; S.cam.k = Math.max(0.06, Math.min(5, S.cam.k * f)); wake(); };
-        c.addEventListener("pointerdown", down); c.addEventListener("pointermove", move); c.addEventListener("pointerup", up);
+        // Two fingers: pinch to zoom, the way a map works on a phone.
+        var pts = {}, pinch = null;
+        function two() { var k = Object.keys(pts); return k.length === 2 ? [pts[k[0]], pts[k[1]]] : null; }
+        function gap(t) { var dx = t[0].x - t[1].x, dy = t[0].y - t[1].y; return Math.sqrt(dx * dx + dy * dy) || 1; }
+        function pdown(ev) {
+          pts[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+          var t = two(); if (t) { pinch = { d: gap(t), k: S.cam.k }; S.drag = null; S.touched = true; return; }
+          down(ev);
+        }
+        function pmove(ev) {
+          if (pts[ev.pointerId]) pts[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+          var t = two(); if (pinch && t) { S.cam.k = Math.max(0.06, Math.min(5, pinch.k * gap(t) / pinch.d)); wake(); return; }
+          move(ev);
+        }
+        function pup(ev) { var was = pinch; delete pts[ev.pointerId]; if (was) { if (!Object.keys(pts).length) pinch = null; S.drag = null; return; } up(ev); }
+        c.addEventListener("pointerdown", pdown); c.addEventListener("pointermove", pmove); c.addEventListener("pointerup", pup);
+        c.addEventListener("pointercancel", function (ev) { delete pts[ev.pointerId]; pinch = null; S.drag = null; });
+        var ro = null; try { ro = new ResizeObserver(function () { size(); }); ro.observe(c); } catch (e) {}
+        S.refit = function () { S.touched = false; size(); fit(); wake(); };
         c.addEventListener("pointerleave", function () { if (S.hover) { S.hover = null; pr.current.onHover(null); wake(); } });
         c.addEventListener("wheel", wheel, { passive: false }); window.addEventListener("resize", size); size();
         props.handle.current = S;
-        return function () { cancelAnimationFrame(S.raf); window.removeEventListener("resize", size); };
+        return function () { cancelAnimationFrame(S.raf); window.removeEventListener("resize", size); if (ro) ro.disconnect(); };
       }, []);
       useEffect(function () { if (st.current) st.current.wake(); });
       return h("canvas", { ref: cv, className: "sb-canvas", role: "img", "aria-label": "Map of the team's notes. The same notes are listed under Recent notes." });
@@ -264,6 +291,7 @@
       s = useState(null);  var msg = s[0], setMsg = s[1];
       s = useState(null);  var removed = s[0], setRemoved = s[1];
       s = useState(function () { try { return localStorage.getItem("sb-calm") === "1"; } catch (e) { return false; } }); var calm = s[0], setCalm = s[1];
+      s = useState(false); var full = s[0], setFull = s[1];
       s = useState(null);  var imp = s[0], setImp = s[1];            // {file, author, other, private, preview, busy, done}
       var G = useRef(null), last = useRef(0), dataRef = useRef(null); dataRef.current = data;
       function color(name) {
@@ -354,6 +382,15 @@
         api("/brain/notes/" + id + "/restore" + (version ? "?version=" + version : ""), { method: "POST" })
           .then(function () { setRemoved(null); return load(); }).then(function () { open("n:" + id); }).catch(function (e) { setMsg(String(e.message || e)); });
       }
+      // Full screen: the map covers the whole window; the page behind it does not scroll.
+      useEffect(function () {
+        if (!full) return;
+        var was = document.body.style.overflow; document.body.style.overflow = "hidden";
+        function key(e) { if (e.key === "Escape") setFull(false); }
+        window.addEventListener("keydown", key);
+        return function () { document.body.style.overflow = was; window.removeEventListener("keydown", key); };
+      }, [full]);
+      useEffect(function () { var t = setTimeout(function () { if (G.current && G.current.refit) G.current.refit(); }, 60); return function () { clearTimeout(t); }; }, [full]);
       if (err && !data) return h("div", { className: "sb-wrap" }, h("div", { className: "sb-title" }, "Brain"), h("div", { className: "sb-empty" }, err));
       if (!data) return h("div", { className: "sb-wrap" }, h("div", { className: "sb-title" }, "Brain"), h("div", { className: "sb-empty" }, "Loading…"));
       var notes = data.nodes.filter(function (n) { return n.k === "note"; });
@@ -363,7 +400,8 @@
         var on = kinds[k] !== false;
         return h("button", { type: "button", className: "sb-chip" + (on ? " sb-chip-on" : ""), "aria-pressed": on, onClick: function () { var m = Object.assign({}, kinds); m[k] = !on; if (k === "file") m.pfile = !on; setKinds(m); } }, label);
       }
-      var panel = edit ? h("div", { className: "sb-panel" },
+      var sheet = full && !!(edit || removed || imp || item), pcls = "sb-panel" + (sheet ? " sb-sheet" : "");
+      var panel = edit ? h("div", { className: pcls },
           h("div", { className: "sb-ph" }, edit.id ? "Change this note" : "New note"),
           h("label", { className: "sb-f" }, h("span", null, "Title"), h("input", { className: "sb-in", value: edit.title, onChange: function (e) { setEdit(Object.assign({}, edit, { title: e.target.value })); } })),
           h("label", { className: "sb-f" }, h("span", null, "Text. Link to another note by writing [[its title]]."),
@@ -374,7 +412,7 @@
           msg ? h("div", { className: "sb-msg sb-err" }, msg) : null,
           h("div", { className: "sb-row" }, h("button", { type: "button", className: "sb-btn sb-ghost", onClick: function () { setEdit(null); setMsg(null); } }, "Cancel"),
             h("button", { type: "button", className: "sb-btn", onClick: save }, "Save note")))
-        : imp ? h("div", { className: "sb-panel" },
+        : imp ? h("div", { className: pcls },
           h("div", { className: "sb-ph" }, "Bring in a vault", h("button", { type: "button", className: "sb-x", "aria-label": "Close", onClick: function () { setImp(null); setMsg(null); } }, "✕")),
           imp.done ? h("div", null,
               h("div", { className: "sb-msg sb-ok" }, "Done. " + imp.done.author + "'s notes: " + impLine(imp.done.counts) + "."),
@@ -402,13 +440,13 @@
                 h("button", { type: "button", className: "sb-btn sb-ghost", disabled: imp.busy, onClick: function () { impSend(false); } }, imp.busy && !imp.preview ? "Checking…" : "Check the zip"),
                 imp.preview && (imp.preview.counts["new"] + imp.preview.counts.updated + imp.preview.counts.renamed) ? h("button", { type: "button", className: "sb-btn", disabled: imp.busy, onClick: function () { impSend(true); } },
                   imp.busy ? "Bringing them in…" : "Bring in " + (imp.preview.counts["new"] + imp.preview.counts.updated + imp.preview.counts.renamed) + " notes") : null)))
-        : removed ? h("div", { className: "sb-panel" },
+        : removed ? h("div", { className: pcls },
           h("div", { className: "sb-ph" }, "Removed notes", h("button", { type: "button", className: "sb-x", "aria-label": "Close", onClick: function () { setRemoved(null); } }, "✕")),
           removed.length ? removed.map(function (r) {
             return h("div", { className: "sb-li", key: r.id }, h("div", null, h("div", { className: "sb-li-t" }, r.title), h("div", { className: "sb-meta" }, "By " + (r.who || "you") + " · removed " + when(r.at))),
               h("button", { type: "button", className: "sb-btn sb-ghost", onClick: function () { restore(r.id); } }, "Bring back"));
           }) : h("div", { className: "sb-empty" }, "Nothing has been removed in the last 30 days."))
-        : item ? h("div", { className: "sb-panel" },
+        : item ? h("div", { className: pcls },
           h("div", { className: "sb-ph" }, h("span", { className: "sb-kind" }, n ? "Note" : KIND[item.kind] || (item.kind === "file" ? "File" : item.kind === "project" ? "Project note or file" : "")),
             h("button", { type: "button", className: "sb-x", "aria-label": "Close", onClick: function () { open(null); } }, "✕")),
           h("div", { className: "sb-pt" }, n ? n.title : item.title),
@@ -439,7 +477,7 @@
               h("a", { className: "sb-btn sb-ghost sb-a", href: item.open }, item.kind === "file" ? "Open the Files page" : "Open the Projects page"))
           : h("div", { className: "sb-empty" }, item.kind === "ghost" ? "A note links to this title, but nobody has written it yet. The notes that mention it are the lit dots."
               : item.kind === "task" ? "A task. The lit dots are the notes and files that came from it." : item.kind === "folder" ? "A folder from a vault that was brought in. The lit dots are the notes that sat in it." : "A project. The lit dots are its notes and files."))
-        : h("div", { className: "sb-panel" },
+        : h("div", { className: pcls },
           h("div", { className: "sb-ph" }, "Recent notes"),
           recent.length ? recent.map(function (r) {
             return h("button", { type: "button", className: "sb-li sb-li-btn", key: r.id, onClick: function () { open(r.id); if (G.current) G.current.focus(r.id); } },
@@ -465,9 +503,13 @@
           }),
           h("span", { className: "sb-gap" }), chip("note", "Notes"), chip("pnote", "Project notes"), chip("file", "Files")),
         h("div", { className: "sb-main" },
-          h("div", { className: "sb-stage" },
+          h("div", { className: "sb-stage" + (full ? " sb-stage-full" : "") },
             h(Graph, { handle: G, color: color, selected: sel, who: who, kinds: kinds, hits: hits, calm: calm, onPick: open, onHover: setHover }),
             h("div", { className: "sb-zoom" }, h("button", { type: "button", "aria-label": "Zoom in", onClick: function () { G.current.zoom(1.3); } }, "+"), h("button", { type: "button", "aria-label": "Zoom out", onClick: function () { G.current.zoom(1 / 1.3); } }, "−"),
+              h("button", { type: "button", className: "sb-full", "aria-pressed": full, title: full ? "Leave full screen" : "Full screen", "aria-label": full ? "Leave full screen" : "Show the map full screen",
+                onClick: function () { setFull(!full); } },
+                h("svg", { viewBox: "0 0 24 24", width: 16, height: 16, "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round" },
+                  full ? h("path", { d: "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" }) : h("path", { d: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" }))),
               h("button", { type: "button", className: "sb-calm", "aria-pressed": calm, title: calm ? "Let the map move" : "Hold the map still", "aria-label": calm ? "Let the map move" : "Hold the map still",
                 onClick: function () { var v = !calm; setCalm(v); try { localStorage.setItem("sb-calm", v ? "1" : "0"); } catch (e) {} } }, calm ? "▶" : "❚❚")),
             hover ? h("div", { className: "sb-tip" }, h("b", null, hover.label), h("span", null, " · " + (KIND[hover.k] || "") + (hover.who ? " · " + hover.who : ""))) : null,
@@ -475,7 +517,8 @@
             feed.length ? h("div", { className: "sb-feed", role: "log", "aria-live": "polite" }, feed.map(function (e) {
               return h("div", { key: e.id }, h("span", { className: "sb-dot", style: { background: color(e.who) } }), (e.who || "Someone") + " " + (DID[e.action] || e.action) + (e.detail ? " “" + e.detail + "”" : " a note") + " · " + when(e.at));
             })) : null),
-          panel));
+          full ? null : panel),
+        sheet ? h("div", { className: "sb-sheetwrap" }, panel) : null);
     }
 
     try { PLUGINS.register("suburban-brain", Brain); console.info(TAG, "registered"); }
