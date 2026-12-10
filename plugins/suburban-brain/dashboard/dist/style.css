@@ -65,3 +65,36 @@
 select.sb-in{appearance:auto}
 select.sb-in option{background:#0f2030;color:#eaf4fb}
 .sb-zoom .sb-calm{font-size:11px;margin-top:6px}
+
+/* Full screen: the map covers the window. An opened note slides over it as a sheet. */
+.sb-zoom .sb-full{display:flex;align-items:center;justify-content:center;margin-top:6px}
+.sb-stage-full{position:fixed;inset:0;z-index:90;height:100vh;height:100dvh;min-height:0;border:0;flex:none}
+.sb-stage-full .sb-zoom{right:calc(12px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top))}
+.sb-stage-full .sb-zoom button{width:42px;height:42px;font-size:21px}
+.sb-stage-full .sb-tip{top:calc(12px + env(safe-area-inset-top));max-width:calc(100% - 84px)}
+.sb-stage-full .sb-key{bottom:calc(10px + env(safe-area-inset-bottom))}
+.sb-sheetwrap{position:fixed;z-index:91;right:0;top:0;bottom:0;width:430px;max-width:100%;display:flex}
+.sb-sheet{width:100%;max-height:none;min-height:0;height:100%;background:#0c1a28;border:0;border-left:1px solid rgba(37,201,238,.35);box-shadow:-18px 0 40px rgba(0,0,0,.45)}
+/* Phones */
+@media (max-width:900px){
+  .sb-wrap{padding:14px 12px}
+  .sb-sub{font-size:12.5px}
+  .sb-head{gap:12px;margin-bottom:10px}
+  .sb-head-r{gap:8px}
+  .sb-head-r .sb-btn{padding:8px 11px;font-size:12.5px;flex:1;text-align:center}
+  .sb-bar{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;margin:0 -12px 10px;padding:0 12px 2px}
+  .sb-bar::-webkit-scrollbar{display:none}
+  .sb-chip{flex:none}
+  .sb-gap{flex:none;min-width:6px}
+  .sb-stage{height:62vh}
+  .sb-stage-full{height:100vh;height:100dvh}
+  .sb-key{display:none}
+  .sb-zoom button{width:40px;height:40px;font-size:20px}
+  .sb-sheetwrap{left:0;top:auto;width:auto;max-height:66vh;max-height:66dvh}
+  .sb-sheet{height:auto;max-height:66vh;max-height:66dvh;border-left:0;border-top:1px solid rgba(37,201,238,.35);border-radius:14px 14px 0 0;box-shadow:0 -18px 40px rgba(0,0,0,.5);padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+}
+/* The canvas fills its box whatever the box's height comes from. */
+.sb-canvas{position:absolute;inset:0;width:100%;height:100%}
+.sb-zoom .sb-calm{font-size:11px}
+.sb-stage-full .sb-zoom .sb-calm{font-size:12px}
+@media (max-width:900px){.sb-stage{flex:none;width:100%;box-sizing:border-box}.sb-zoom .sb-calm{font-size:12px}}

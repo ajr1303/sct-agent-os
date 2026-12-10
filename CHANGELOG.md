@@ -2,6 +2,14 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.100.2] — 2026-12-10
+
+Brain on a phone: full screen, pinch to zoom, and a map that is no longer cut off
+- New full-screen button on the map (under the zoom buttons). The map covers the whole screen; press a dot and its note slides up over the map as a sheet, with the same buttons as before. Press the button again, or Escape on a keyboard, to go back. It works on a computer too, where the note opens down the right side.
+- Pinch with two fingers to zoom the map.
+- On a phone the map was drawn into only the top part of its box, with the rest left empty. It now fills the box and is fitted into view again whenever the box changes size.
+- Phone layout: the agent filters are one row you swipe sideways, the three buttons share the width, the zoom buttons are larger, and a map wider than a tall screen is turned to use the space.
+
 ## [0.100.1] — 2026-12-10
 
 Agent OS has its own logo
