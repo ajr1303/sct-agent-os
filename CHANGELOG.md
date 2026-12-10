@@ -2,6 +2,12 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.100.1] — 2026-12-10
+
+Agent OS has its own logo
+- The dashboard header, the sign-in, welcome, password-reset and two-step pages, the browser tab icon and the home-screen app icon now show the Agent OS logo: a forward-leaning A with an agent in orbit around it. They showed the Suburban Cyber company logo and an "SC" monogram before.
+- Same file names in `brand/`, so nothing else changes. A browser may keep showing the old tab icon for up to an hour.
+
 ## [0.100.0] — 2026-12-09
 
 A design system for pictures and videos, and a creative guide every agent can read

@@ -662,7 +662,7 @@
           var t = norm(el.textContent);
           if (t !== "hermes agent" && t !== "hermesagent" && t !== "suburban cyber") continue;
           var r = el.getBoundingClientRect();
-          if (r.top < 220 && r.left < 360 && r.width < 420) el.innerHTML = '<span class="sc-brand-logo" role="img" aria-label="Suburban Cyber"></span>';
+          if (r.top < 220 && r.left < 360 && r.width < 420) el.innerHTML = '<span class="sc-brand-logo" role="img" aria-label="Agent OS"></span>';
         }
       } catch (e) {}
     }
