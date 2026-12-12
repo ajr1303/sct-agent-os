@@ -27,6 +27,9 @@ jobs:
           done
       - name: python syntax (connectors)
         run: python3 -m py_compile connectors/*.py
+
+      - name: No function defined twice
+        run: python3 scripts/check-duplicate-names.py
       - name: dashboard scripts parse
         run: |
           for f in plugins/*/dashboard/dist/index.js brand/*.js; do

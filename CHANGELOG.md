@@ -2,6 +2,12 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.100.2] — 2026-12-12
+
+Agents can read email again
+- Since 0.95.0 every attempt by an agent to open an email failed with "Tool failed: _mail_text() missing 2 required positional arguments". Listing an inbox and writing email for approval still worked, so it showed only as agents saying they could not read a message. The cause: 0.95.0 added a helper with the same name as the one that reads a message's text, and the new one replaced the old. The new helper has its own name now.
+- The build check now fails if any function in the services is defined twice, so one helper cannot silently replace another again.
+
 ## [0.100.1] — 2026-12-10
 
 Agent OS has its own logo
