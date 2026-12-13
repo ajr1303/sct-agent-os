@@ -2,12 +2,23 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
-## [0.100.3] — 2026-12-12
+## [0.100.4] — 2026-12-13
 
 Agents can split a task again
 - Since 0.95.0 the tool that lets an agent hand the rest of a task back as smaller tasks failed with "NameError: name 'SPLIT_MAX' is not defined". The limit on how many parts a task may be split into was removed from the code and never put back, so every agent that tried to split a task got that error instead of a split.
 - The limit is back, with the same value as before: a task may be split into up to 8 parts, and a part still cannot be split again.
+- The build check now fails on any name that is used but never defined, which is how this slipped through.
 
+## [0.100.3] — 2026-12-12
+
+Brain: full screen, room to breathe, and a phone view that is no longer cut off
+- New full-screen button on the map (under the zoom buttons). The map covers the whole screen; press a dot and its note slides up over the map as a sheet, with the same buttons as before. Press the button again, or Escape on a keyboard, to go back. It works on a computer too, where the note opens down the right side.
+- Names on the map no longer pile on top of each other. The most connected names are drawn first and a name that would overlap another is left out until you zoom in; every name has a dark edge so it reads over the lines.
+- Two new buttons, "Spread the notes out" and "Bring the notes closer", give the notes more or less room. The choice is remembered.
+- In full screen, search and a choice of whose notes to show sit at the top of the map.
+- Pinch with two fingers to zoom the map.
+- On a phone the map was drawn into only the top part of its box, with the rest left empty. It now fills the box and is fitted into view again whenever the box changes size.
+- Phone layout: the agent filters are one row you swipe sideways, the three buttons share the width, the zoom buttons are larger, and a map wider than a tall screen is turned to use the space.
 ## [0.100.2] — 2026-12-12
 
 Agents can read email again

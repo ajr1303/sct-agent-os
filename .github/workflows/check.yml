@@ -30,6 +30,12 @@ jobs:
 
       - name: No function defined twice
         run: python3 scripts/check-duplicate-names.py
+      - name: No name used without being defined
+        run: |
+          python3 -m pip install --quiet pyflakes==4.1.0
+          if python3 -m pyflakes connectors/*.py voice/*.py renderer/*.py | grep "undefined name"; then
+            echo "A name is used but never defined (see above)."; exit 1
+          fi
       - name: dashboard scripts parse
         run: |
           for f in plugins/*/dashboard/dist/index.js brand/*.js; do
