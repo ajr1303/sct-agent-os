@@ -88,6 +88,7 @@
       s = useState("");   var tplId = s[0], setTplId = s[1];
       s = useState(null); var runBusy = s[0], setRunBusy = s[1];  // agent id mid pause/resume
       s = useState(null); var runErr = s[0], setRunErr = s[1];
+      s = useState(null); var runNote = s[0], setRunNote = s[1];   // a resume the board has not let through yet
       s = useState(null); var company = s[0], setCompany = s[1];
       s = useState(false); var coBusy = s[0], setCoBusy = s[1];
       s = useState(null); var link = s[0], setLink = s[1];        // {state: "waiting"|"failed", message}
@@ -118,8 +119,24 @@
       function toggleRun(a) {
         setRunErr(null); setRunBusy(a.id);
         var act = isPaused(a) ? "resume" : "pause";
+        setRunNote(null);
         api("/orchestration/agents/" + encodeURIComponent(a.id) + "/" + act, { method: "POST" })
-          .then(function () { setRunBusy(null); load(); })
+          .then(function (r) {
+            setRunBusy(null); load();
+            if (act === "resume" && r && r.resumed === false) {
+              // The board said OK but the agent is still paused. Say why, and keep the page
+              // fresh while Agent OS keeps trying, so the change shows without a reload.
+              setRunNote({ id: a.id, text: a.name + " is not resumed yet: " + (r.why || "the board still holds it.") +
+                (r.retrying ? " Agent OS keeps trying and switches it on as soon as the board allows. Nothing more to press." : "") });
+              if (r.retrying) {
+                var left = 40;
+                (function again() {
+                  if (--left < 0) return;
+                  setTimeout(function () { load(); again(); }, 8000);
+                })();
+              }
+            }
+          })
           .catch(function (e2) { setRunBusy(null); setRunErr((act === "resume" ? "Couldn't resume " : "Couldn't pause ") + a.name + ": " + String(e2.message || e2)); });
       }
       function genInvite(e) {
@@ -448,6 +465,9 @@
             h("div", { className: "so-createactions" },
               h("button", { type: "submit", className: "so-btn so-primary", disabled: cBusy }, cBusy ? "Creating…" : "Create agent"))) : null,
           runErr ? h("div", { className: "so-msg so-err" }, runErr) : null,
+          // Shown only while that agent is still paused: once it runs, the note is no longer true.
+          runNote && (agents || []).some(function (x) { return x.id === runNote.id && isPaused(x); })
+            ? h("div", { className: "so-msg so-note" }, runNote.text) : null,
           ov == null ? h("div", { className: "so-empty" }, "Loading…")
             : (ov.errors && ov.errors.length) ? h("div", { className: "so-empty" }, "Paperclip: " + ov.errors.join("; "))
             : agents.length === 0 ? h("div", { className: "so-empty" }, "No managed agents yet. Use + Create agent to make one.")

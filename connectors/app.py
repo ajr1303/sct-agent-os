@@ -3473,6 +3473,9 @@ def _down_streaks(runs, now):
         err = str(r.get("error") or "")
         if st != "succeeded" and ("reassign" in err.lower() or "reassign" in str(r.get("errorCode") or "").lower()):
             continue             # stopped because the task moved to someone else: says nothing about the agent
+        if st != "succeeded" and ("paused" in str(r.get("errorCode") or "").lower() or "due to agent pause" in err.lower()
+                                  or "paused" in err.lower()):
+            continue             # stopped because someone paused the agent or the team: not a failing AI
         if st != "succeeded" and "hermes gateway http 402" in err.lower():
             continue             # Agent OS's own per-task run limit stopped it: about that task, not the agent
         end = _ts(r.get("finishedAt")) or _ts(r.get("createdAt"))
@@ -3764,6 +3767,11 @@ def stuck_watch_run(dry_run=False):
     s = _watch_settings()
     idle = datetime.timedelta(minutes=s["idle_minutes"])
     now = _now()
+    if not dry_run:
+        try:
+            _resume_sweep()
+        except Exception:
+            pass
     live_issue = {str(r.get("issueId")) for r in live if r.get("issueId")}
     live_agent = {str(r.get("agentId")) for r in live if r.get("agentId")}
     by_id = {str(a.get("id")): a for a in agents}
@@ -4119,6 +4127,8 @@ def stuck_watch_run(dry_run=False):
                 if not isinstance(issue, dict) or str(issue.get("status")) in ("done", "cancelled"):
                     continue
                 key = issue.get("identifier") or iid[:8]
+                if str((by_id.get(str(issue.get("assigneeAgentId") or "")) or {}).get("status") or "").lower() == "paused":
+                    continue      # its agent is paused on purpose: the task waits for the agent, not for the lead
                 hold = _execution_hold(iid)[1]
                 if hold and not hold.get("canRetry"):
                     continue      # held by the board: only the owner can start it fresh, so the lead cannot help
@@ -5225,8 +5235,130 @@ def _pc_send(method, path, body=None, what="complete the request"):
         return {}
 
 
+# --- Resuming an agent, and saying so only when it worked ---------------------------------
+# The board pauses in two steps: "pausing" until the agent's running work has stopped, then
+# "paused". A resume that arrives during the first step is answered with a plain OK and
+# changes nothing, and so is one where the agent is still held for another reason (the team
+# is paused, a budget stop). So after asking, Agent OS reads the agent back, and when it is
+# still paused it says why and keeps asking in the background until the resume takes.
+RESUME_WAIT_SECONDS = 6          # how long the click itself waits for the board
+RESUME_RETRY_SECONDS = 15        # then one try this often ...
+RESUME_RETRY_MINUTES = 30        # ... for this long
+_RESUME_LOCK = threading.Lock()
+_RESUME_THREADS = set()
+
+
+def _resume_wanted():
+    try:
+        d = json.loads(_kv_get("resume_wanted") or "{}")
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _resume_want(aid, on):
+    with _RESUME_LOCK:
+        d = _resume_wanted()
+        if on:
+            d[str(aid)] = _now().isoformat()
+        elif str(aid) in d:
+            d.pop(str(aid))
+        else:
+            return
+        _kv_set("resume_wanted", json.dumps(d))
+
+
+def _resume_why(a):
+    """Plain words for why an agent is still paused after a resume."""
+    state = str(a.get("lifecycleState") or "").lower()
+    reason = str(a.get("pauseReason") or "").lower()
+    name = a.get("name") or "The agent"
+    if reason == "company_paused":
+        return "the whole team is paused. Resume the team first (the button at the top of this page)."
+    if reason == "company_archived":
+        return "the company is archived."
+    if reason == "budget":
+        return "a spending limit is holding it. Turn the limit off or raise it, then resume."
+    if reason == "setup":
+        return "its setup is not finished."
+    if state == "pausing" or not reason:
+        return "the board is still stopping %s's running work. That can take a few minutes." % name
+    return "the board still holds it (%s)." % reason.replace("_", " ")
+
+
+def _resume_once(aid):
+    """Ask the board to resume, then read the agent back. Returns the agent as the board has it."""
+    _pc_post("/api/agents/" + _safe_id(aid) + "/resume", what="resume the agent")
+    a = _pc_get("/api/agents/" + _safe_id(aid))
+    return a if isinstance(a, dict) else {}
+
+
+def _resume_keep_trying(aid):
+    try:
+        end = time.time() + RESUME_RETRY_MINUTES * 60
+        while time.time() < end:
+            time.sleep(RESUME_RETRY_SECONDS)
+            if str(aid) not in _resume_wanted():
+                return                       # paused again on purpose, or already resumed
+            try:
+                if str(_resume_once(aid).get("status") or "").lower() != "paused":
+                    _resume_want(aid, False)
+                    _DEC_CACHE.clear()
+                    return
+            except Exception:
+                continue
+        _resume_want(aid, False)
+    finally:
+        with _RESUME_LOCK:
+            _RESUME_THREADS.discard(str(aid))
+
+
+def _resume_agent(aid):
+    """Resume an agent and report what really happened:
+    {"resumed": bool, "status": str, "why": str}. When the board has not let go yet,
+    Agent OS keeps trying in the background."""
+    aid = str(aid)
+    a, end = {}, time.time() + RESUME_WAIT_SECONDS
+    while True:
+        a = _resume_once(aid)
+        if str(a.get("status") or "").lower() != "paused" or time.time() >= end:
+            break
+        time.sleep(2)
+    status = str(a.get("status") or "")
+    if status.lower() != "paused":
+        _resume_want(aid, False)
+        return {"resumed": True, "status": status, "why": ""}
+    why = _resume_why(a)
+    if str(a.get("pauseReason") or "").lower() in ("company_archived", "setup"):
+        return {"resumed": False, "status": status, "why": why, "retrying": False}
+    _resume_want(aid, True)
+    with _RESUME_LOCK:
+        start = aid not in _RESUME_THREADS
+        if start:
+            _RESUME_THREADS.add(aid)
+    if start:
+        threading.Thread(target=_resume_keep_trying, args=(aid,), daemon=True).start()
+    return {"resumed": False, "status": status, "why": why, "retrying": True}
+
+
+def _resume_sweep():
+    """Part of the watch pass: resumes that were asked for and have not taken yet. Covers a
+    restart of this service, which ends the background tries."""
+    for aid, at in list(_resume_wanted().items()):
+        t = _ts(at)
+        if t is None or _now() - t > datetime.timedelta(minutes=RESUME_RETRY_MINUTES * 2):
+            _resume_want(aid, False)
+            continue
+        try:
+            if str(_resume_once(aid).get("status") or "").lower() != "paused":
+                _resume_want(aid, False)
+        except Exception:
+            pass
+
+
 @app.post("/orchestration/agents/{aid}/pause")
 def pause_agent(aid: str, _auth=Depends(require_auth)):
+    _resume_want(aid, False)          # a pause on purpose ends any resume still being tried
     d = _pc_post("/api/agents/" + _safe_id(aid) + "/pause", what="pause the agent")
     return {"ok": True, "status": d.get("status")}
 
@@ -5236,8 +5368,8 @@ def resume_agent(aid: str, _auth=Depends(require_auth)):
     """Unpause an agent so Paperclip schedules work for it again. Paperclip
     refuses (409) if the agent's reporting chain is broken; that message is
     passed through so the dashboard can show what to fix."""
-    d = _pc_post("/api/agents/" + _safe_id(aid) + "/resume", what="resume the agent")
-    return {"ok": True, "status": d.get("status")}
+    r = _resume_agent(aid)
+    return {"ok": True, "status": r["status"], "resumed": r["resumed"], "why": r["why"], "retrying": bool(r.get("retrying"))}
 
 
 class InvitePrompt(BaseModel):
@@ -6447,7 +6579,12 @@ def decisions_act(b: DecisionAct, _auth=Depends(require_auth)):
             said = "%s is paused, so it stops trying. Its tasks keep waiting. Resume it from this card when the cause is fixed." % name
         else:
             if act == "resume":
-                _pc_send("POST", "/api/agents/" + _safe_id(rid) + "/resume", {}, what="resume the agent")
+                res = _resume_agent(rid)
+                if not res["resumed"]:
+                    # Starting its tasks again now would only make copies nobody can pick up.
+                    return {"ok": True, "message": "%s is not resumed yet: %s %s" % (
+                        name, res["why"], "Agent OS keeps trying for the next half hour. Press this again once it shows as running."
+                        if res.get("retrying") else "")}
                 rec["paused"] = False
             did = _down_probe(_pc_company_id(), rid, owner=True)
             rec["probes"], rec["probe_at"] = 0, _now().isoformat()

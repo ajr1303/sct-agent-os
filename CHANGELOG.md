@@ -2,6 +2,14 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.100.5] — 2026-12-13
+
+Resume says what really happened, and a pause is no longer read as a fault
+- Pressing Resume on an agent could do nothing and say nothing. The team board pauses in two steps and, while it is still stopping the agent's running work, it answers a resume with "OK" and ignores it. Agent OS now reads the agent back after asking. If it is still paused, the Orchestration page says why in plain words (still stopping its work, the whole team is paused, a spending limit) and Agent OS keeps asking by itself for up to half an hour, so there is nothing more to press. The page refreshes until the agent shows as running.
+- "Resume and try it" on an "Agent not working" card does the same, and no longer restarts the agent's tasks while the agent is still paused. That used to create copies of tasks nobody could pick up.
+- Pausing an agent stops its running work, and the watch counted those stopped runs as "its AI stopped answering". Runs stopped by a pause are now left out, so a pause on purpose no longer raises an "Agent not working" card.
+- A blocked task whose agent is paused now waits for that agent. It is no longer handed to the lead agent.
+
 ## [0.100.4] — 2026-12-13
 
 Agents can split a task again
