@@ -12349,7 +12349,7 @@ def _mail_out_set(oid, **kw):
     _DEC_CACHE.pop("v", None)
 
 
-def _mail_text(v, limit, what):
+def _mail_draft_text(v, limit, what):
     t = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(v or "")).replace("\r\n", "\n").strip()
     if len(t) > limit:
         raise ToolError("%s is too long. Keep it under %s characters." % (what, format(limit, ",")))
@@ -12395,7 +12395,7 @@ _MAIL_QUEUED = ("Written and waiting for the owner (email %d, to %s). It has NOT
 
 def t_draft_reply(a):
     row, uid = _mail_pick(a), _mail_uid(a)
-    body = _mail_text(a.get("body"), 20000, "That reply")
+    body = _mail_draft_text(a.get("body"), 20000, "That reply")
     if len(body) < 10:
         raise ToolError("Write the reply text in body.")
     from email.utils import parseaddr
@@ -12425,8 +12425,8 @@ def t_draft_reply(a):
 def t_draft_email(a):
     row = _mail_pick(a)
     to = _mail_recipients(a.get("to"))
-    subject = re.sub(r"\s+", " ", _mail_text(a.get("subject"), 300, "The subject"))
-    body = _mail_text(a.get("body"), 20000, "That email")
+    subject = re.sub(r"\s+", " ", _mail_draft_text(a.get("subject"), 300, "The subject"))
+    body = _mail_draft_text(a.get("body"), 20000, "That email")
     if len(subject) < 3:
         raise ToolError("Give the email a subject.")
     if len(body) < 10:
@@ -12603,9 +12603,9 @@ def mail_outbox_edit(oid: int, b: MailOutEdit, _auth=Depends(require_auth)):
         if b.to is not None:
             kw["to_addr"] = _mail_recipients(b.to)
         if b.subject is not None:
-            kw["subject"] = re.sub(r"\s+", " ", _mail_text(b.subject, 300, "The subject"))
+            kw["subject"] = re.sub(r"\s+", " ", _mail_draft_text(b.subject, 300, "The subject"))
         if b.body is not None:
-            kw["body"] = _mail_text(b.body, 20000, "That email")
+            kw["body"] = _mail_draft_text(b.body, 20000, "That email")
     except ToolError as e:
         raise HTTPException(status_code=400, detail=str(e))
     if not kw.get("subject", "x") or not kw.get("body", "x"):

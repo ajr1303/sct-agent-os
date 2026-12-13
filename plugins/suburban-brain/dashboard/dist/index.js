@@ -41,7 +41,7 @@
       var cv = useRef(null), st = useRef(null), pr = useRef(props); pr.current = props;
       useEffect(function () {
         var c = cv.current; if (!c) return;
-        var g = c.getContext("2d"), S = st.current = { nodes: [], edges: [], byId: {}, cam: { x: 0, y: 0, k: 1 }, alpha: 0, pulses: [], sparks: [], fitCount: 0, hover: null, drag: null, raf: 0, w: 0, h: 0 };
+        var g = c.getContext("2d"), S = st.current = { nodes: [], edges: [], byId: {}, cam: { x: 0, y: 0, k: 1 }, alpha: 0, pulses: [], sparks: [], fitCount: 0, spread: 1, hover: null, drag: null, raf: 0, w: 0, h: 0 };
         var still = false; try { still = window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) {}
         function size() {
           var dpr = Math.min(2, window.devicePixelRatio || 1); S.w = c.clientWidth; S.h = c.clientHeight;
@@ -73,8 +73,8 @@
           var nbr = {}; edges.forEach(function (e) {
             [[e[0], e[1]], [e[1], e[0]]].forEach(function (pr2) { var m = pr2[0], hb = pr2[1]; if (hubs.indexOf(hb) >= 0 && (!nbr[m.id] || nbr[m.id].deg < hb.deg)) nbr[m.id] = hb; });
           });
-          var totw = 0; hubs.forEach(function (hb) { hb.wd = 18 + Math.sqrt(hb.deg) * 7; totw += hb.wd * 1.7; });
-          var ring = Math.max(180, totw / 6.2832), ang = 0, order = [];
+          var totw = 0; hubs.forEach(function (hb) { hb.wd = (18 + Math.sqrt(hb.deg) * 7) * S.spread; totw += hb.wd * 1.7 / S.spread; });
+          var ring = Math.max(180, totw / 6.2832) * S.spread, ang = 0, order = [];
           hubs.forEach(function (hb, i) { if (i % 2) order.push(hb); else order.unshift(hb); });      // big ones apart, not side by side
           order.forEach(function (hb) {
             ang += hb.wd * 0.85 / ring;
@@ -102,26 +102,26 @@
             box();
           }
           S.cam.x = (x0 + x1) / 2; S.cam.y = (y0 + y1) / 2;
-          S.cam.k = Math.max(0.06, Math.min(1.4, Math.min(S.w / (x1 - x0 + 170), S.h / (y1 - y0 + 150))));
+          S.cam.k = Math.max(0.06, Math.min(1.4, Math.min(S.w / (x1 - x0 + 170), S.h / (y1 - y0 + 200))));
         }
         S.pulse = function (id, color) { if (S.byId[id]) { S.pulses.push({ id: id, t: performance.now(), color: color }); wake(); } };
         S.focus = function (id) { var nd = S.byId[id]; if (nd) { S.touched = true; S.cam.x = nd.x; S.cam.y = nd.y; S.cam.k = Math.max(S.cam.k, 1.1); wake(); } };
         function tick() {
-          var N = S.nodes, n = N.length, i, j, a, b, dx, dy, d2, f, step = n > 1100 ? 2 : 1, al = S.alpha;
+          var N = S.nodes, n = N.length, i, j, a, b, dx, dy, d2, f, step = n > 1100 ? 2 : 1, al = S.alpha, sp2 = S.spread * S.spread;
           for (i = 0; i < n; i++) {
             a = N[i];
             for (j = i + 1 + (step > 1 ? (i % 2) : 0); j < n; j += step) {
               b = N[j]; dx = a.x - b.x; dy = a.y - b.y; d2 = dx * dx + dy * dy;
               var big = a.q * b.q;                       // hubs push each other apart harder, so folders spread out
-              if (d2 > (big > 6 ? 250000 : 40000)) continue;
+              if (d2 > (big > 6 ? 250000 : 40000) * sp2) continue;
               if (d2 < 1) { dx = (Math.random() - 0.5); dy = (Math.random() - 0.5); d2 = 1; }
-              f = Math.min(420 * step * big / d2, 1.6) * al; a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
+              f = Math.min(420 * step * big * sp2 / d2, 1.6) * al; a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
             }
             a.vx -= a.x * 0.0015 * al; a.vy -= a.y * 0.0015 * al;
           }
           for (i = 0; i < S.edges.length; i++) {
             a = S.edges[i][0]; b = S.edges[i][1]; dx = b.x - a.x; dy = b.y - a.y;
-            var d = Math.sqrt(dx * dx + dy * dy) || 1, top = Math.max(a.deg, b.deg), want = 22 + (a.r + b.r) * 2 + Math.min(90, Math.sqrt(top) * 4.5); f = (d - want) / d * 0.07 * al;
+            var d = Math.sqrt(dx * dx + dy * dy) || 1, top = Math.max(a.deg, b.deg), want = (22 + (a.r + b.r) * 2 + Math.min(90, Math.sqrt(top) * 4.5)) * S.spread; f = (d - want) / d * 0.07 * al;
             a.vx += dx * f / a.q; a.vy += dy * f / a.q; b.vx -= dx * f / b.q; b.vy -= dy * f / b.q;   // a hub is heavy: its notes come to it
           }
           for (i = 0; i < n; i++) {
@@ -135,7 +135,7 @@
         function frame(now) {
           S.raf = 0;
           var p = pr.current, cam = S.cam, dpr = S.dpr || 1, i, nd, e;
-          var zs = cam.k < 1 ? 1 / Math.sqrt(cam.k) : 1;      // zoomed out, dots are drawn a little larger so they can still be seen
+          var zs = cam.k < 1 ? 1 / Math.sqrt(cam.k) : 1; var labs = [];      // zoomed out, dots are drawn a little larger so they can still be seen
           if (S.alpha > 0) tick();
           // Alive: every dot drifts a little round its place, and now and then a signal runs along a
           // line from one note to another, the way the page would look if you could see it thinking.
@@ -176,11 +176,9 @@
             else if (k === "file" || k === "pfile") { g.rect(nd.px - (nd.r * zs), nd.py - (nd.r * zs), (nd.r * zs) * 2, (nd.r * zs) * 2); g.fill(); }
             else { g.arc(nd.px, nd.py, (nd.r * zs), 0, 6.2832); g.fill(); if (d.private) { g.strokeStyle = "#fff"; g.setLineDash([2, 2]); g.beginPath(); g.arc(nd.px, nd.py, (nd.r * zs) + 2.5, 0, 6.2832); g.stroke(); g.setLineDash([]); } }
             if (nd.id === sel) { g.strokeStyle = "#fff"; g.lineWidth = 2 / cam.k; g.beginPath(); g.arc(nd.px, nd.py, (nd.r * zs) + 4, 0, 6.2832); g.stroke(); }
-            var label = !off && (near[nd.id] || k === "project" || k === "folder" || (cam.k > 1.25 && (k === "note" || k === "task")) || cam.k > 2.2);
-            if (label) {
-              g.font = (k === "project" || k === "folder" ? "600 " : "") + (12 / cam.k) + "px system-ui, sans-serif"; g.fillStyle = "#eaf4fb"; g.textAlign = "center";
-              var t = d.label.length > 34 ? d.label.slice(0, 33) + "…" : d.label; g.fillText(t, nd.px, nd.py + (nd.r * zs) + 13 / cam.k);
-            }
+            var hubk = k === "project" || k === "folder";
+            if (!off && (near[nd.id] || hubk || (cam.k > 1.1 && (k === "note" || k === "task")) || cam.k > 2))
+              labs.push({ nd: nd, pr: (nd.id === hot ? 1e7 : near[nd.id] ? 1e6 : 0) + (hubk ? 1000 + nd.deg : k === "note" ? nd.deg + 1 : 0), bold: hubk || nd.id === hot });
           }
           g.globalAlpha = 1;
           if (live) {
@@ -214,6 +212,24 @@
             g.beginPath(); g.arc(nd.px, nd.py, (nd.r * zs) + 4 + ((a2 + 0.5) % 1) * 34, 0, 6.2832); g.stroke();
           }
           g.globalAlpha = 1; S.pulses = keep;
+          // Names last, straight on the screen: the most connected first, and a name is left out
+          // when it would sit on top of one already drawn. Zooming in makes room for more.
+          g.setTransform(dpr, 0, 0, dpr, 0, 0); g.textAlign = "center"; g.textBaseline = "top"; g.lineJoin = "round";
+          labs.sort(function (x, y) { return y.pr - x.pr; });
+          var boxes = [], shown = 0;
+          for (i = 0; i < labs.length && shown < 160; i++) {
+            var L = labs[i]; nd = L.nd;
+            var sx = (nd.px - cam.x) * cam.k + S.w / 2, sy = (nd.py - cam.y) * cam.k + S.h / 2 + nd.r * zs * cam.k + 4;
+            if (sx < -80 || sx > S.w + 80 || sy < -20 || sy > S.h + 10) continue;
+            var t = nd.d.label.length > 34 ? nd.d.label.slice(0, 33) + "…" : nd.d.label;
+            g.font = (L.bold ? "600 " : "") + "12px system-ui, sans-serif";
+            var tw = g.measureText(t).width / 2 + 5, clash = false, bx;
+            if (L.pr < 1e6) for (var bi = 0; bi < boxes.length; bi++) { bx = boxes[bi]; if (Math.abs(bx[0] - sx) < bx[2] + tw && Math.abs(bx[1] - sy) < 15) { clash = true; break; } }
+            if (clash) continue;
+            boxes.push([sx, sy, tw]); shown++;
+            g.strokeStyle = "rgba(7,17,28,.9)"; g.lineWidth = 3.5; g.strokeText(t, sx, sy); g.fillStyle = L.pr >= 1e6 ? "#ffffff" : "#e3eef6"; g.fillText(t, sx, sy);
+          }
+          g.textBaseline = "alphabetic";
           if (S.alpha > 0 || keep.length || live) wake();
         }
         function at(ev) {
@@ -234,6 +250,14 @@
         }
         function up(ev) { var dr = S.drag; S.drag = null; if (dr && !dr.moved) pr.current.onPick(dr.node ? dr.node.id : null); wake(); }
         function wheel(ev) { S.touched = true; ev.preventDefault(); var k = Math.max(0.06, Math.min(5, S.cam.k * Math.exp(-ev.deltaY * 0.0015))); S.cam.k = k; wake(); }
+        try { var sv = parseFloat(localStorage.getItem("sb-spread")); if (sv >= 0.6 && sv <= 3.2) S.spread = sv; } catch (e) {}
+        // More or less room between the notes. Everything moves out from the middle, then settles.
+        S.space = function (f) {
+          var nv = Math.max(0.6, Math.min(3.2, S.spread * f)); f = nv / S.spread; if (Math.abs(f - 1) < 0.01) return;
+          S.spread = nv; try { localStorage.setItem("sb-spread", String(nv)); } catch (e) {}
+          for (var i = 0; i < S.nodes.length; i++) { S.nodes[i].x *= f; S.nodes[i].y *= f; }
+          S.alpha = Math.max(S.alpha, 0.25); S.touched = false; S.fitNext = true; fit(); wake();
+        };
         S.zoom = function (f) { S.touched = true; S.cam.k = Math.max(0.06, Math.min(5, S.cam.k * f)); wake(); };
         // Two fingers: pinch to zoom, the way a map works on a phone.
         var pts = {}, pinch = null;
@@ -506,12 +530,20 @@
           h("div", { className: "sb-stage" + (full ? " sb-stage-full" : "") },
             h(Graph, { handle: G, color: color, selected: sel, who: who, kinds: kinds, hits: hits, calm: calm, onPick: open, onHover: setHover }),
             h("div", { className: "sb-zoom" }, h("button", { type: "button", "aria-label": "Zoom in", onClick: function () { G.current.zoom(1.3); } }, "+"), h("button", { type: "button", "aria-label": "Zoom out", onClick: function () { G.current.zoom(1 / 1.3); } }, "−"),
+              h("button", { type: "button", className: "sb-space", title: "Spread the notes out", "aria-label": "Spread the notes out", onClick: function () { G.current.space(1.3); } },
+                h("svg", { viewBox: "0 0 24 24", width: 16, height: 16, "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round" }, h("path", { d: "M3 12h7M21 12h-7M6 9l-3 3 3 3M18 9l3 3-3 3" }))),
+              h("button", { type: "button", className: "sb-space sb-space-in", title: "Bring the notes closer", "aria-label": "Bring the notes closer", onClick: function () { G.current.space(1 / 1.3); } },
+                h("svg", { viewBox: "0 0 24 24", width: 16, height: 16, "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round" }, h("path", { d: "M2 12h8M22 12h-8M7 9l3 3-3 3M17 9l-3 3 3 3" }))),
               h("button", { type: "button", className: "sb-full", "aria-pressed": full, title: full ? "Leave full screen" : "Full screen", "aria-label": full ? "Leave full screen" : "Show the map full screen",
                 onClick: function () { setFull(!full); } },
                 h("svg", { viewBox: "0 0 24 24", width: 16, height: 16, "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round" },
                   full ? h("path", { d: "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" }) : h("path", { d: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" }))),
               h("button", { type: "button", className: "sb-calm", "aria-pressed": calm, title: calm ? "Let the map move" : "Hold the map still", "aria-label": calm ? "Let the map move" : "Hold the map still",
                 onClick: function () { var v = !calm; setCalm(v); try { localStorage.setItem("sb-calm", v ? "1" : "0"); } catch (e) {} } }, calm ? "▶" : "❚❚")),
+            full ? h("div", { className: "sb-fullbar" },
+              h("input", { className: "sb-in", type: "search", placeholder: "Search the Brain", "aria-label": "Search the Brain", value: q, onChange: function (e) { search(e.target.value); } }),
+              h("select", { className: "sb-in", "aria-label": "Whose notes to show", value: who, onChange: function (e) { setWho(e.target.value); } },
+                h("option", { value: "" }, "Everyone"), data.agents.map(function (a) { return h("option", { key: a, value: a }, a); }))) : null,
             hover ? h("div", { className: "sb-tip" }, h("b", null, hover.label), h("span", null, " · " + (KIND[hover.k] || "") + (hover.who ? " · " + hover.who : ""))) : null,
             h("div", { className: "sb-key" }, "● note   ■ file   ◇ project or folder   ○ task   ┄ only you / not written yet"),
             feed.length ? h("div", { className: "sb-feed", role: "log", "aria-live": "polite" }, feed.map(function (e) {

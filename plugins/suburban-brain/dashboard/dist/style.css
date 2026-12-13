@@ -98,3 +98,12 @@ select.sb-in option{background:#0f2030;color:#eaf4fb}
 .sb-zoom .sb-calm{font-size:11px}
 .sb-stage-full .sb-zoom .sb-calm{font-size:12px}
 @media (max-width:900px){.sb-stage{flex:none;width:100%;box-sizing:border-box}.sb-zoom .sb-calm{font-size:12px}}
+
+/* Spacing buttons, and the search and agent choice shown over the full-screen map */
+.sb-zoom .sb-space{display:flex;align-items:center;justify-content:center}
+.sb-zoom .sb-space:not(.sb-space-in){margin-top:6px}
+.sb-fullbar{position:absolute;left:calc(12px + env(safe-area-inset-left));top:calc(12px + env(safe-area-inset-top));display:flex;gap:8px;width:min(520px,calc(100% - 84px));z-index:1}
+.sb-fullbar .sb-in{background:rgba(12,26,40,.92);min-width:0}
+.sb-fullbar input.sb-in{flex:2}
+.sb-fullbar select.sb-in{flex:1}
+.sb-stage-full .sb-tip{top:calc(64px + env(safe-area-inset-top))}

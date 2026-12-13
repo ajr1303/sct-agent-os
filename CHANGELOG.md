@@ -2,13 +2,21 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
-## [0.100.2] — 2026-12-10
+## [0.100.3] — 2026-12-12
 
-Brain on a phone: full screen, pinch to zoom, and a map that is no longer cut off
+Brain: full screen, room to breathe, and a phone view that is no longer cut off
 - New full-screen button on the map (under the zoom buttons). The map covers the whole screen; press a dot and its note slides up over the map as a sheet, with the same buttons as before. Press the button again, or Escape on a keyboard, to go back. It works on a computer too, where the note opens down the right side.
+- Names on the map no longer pile on top of each other. The most connected names are drawn first and a name that would overlap another is left out until you zoom in; every name has a dark edge so it reads over the lines.
+- Two new buttons, "Spread the notes out" and "Bring the notes closer", give the notes more or less room. The choice is remembered.
+- In full screen, search and a choice of whose notes to show sit at the top of the map.
 - Pinch with two fingers to zoom the map.
 - On a phone the map was drawn into only the top part of its box, with the rest left empty. It now fills the box and is fitted into view again whenever the box changes size.
 - Phone layout: the agent filters are one row you swipe sideways, the three buttons share the width, the zoom buttons are larger, and a map wider than a tall screen is turned to use the space.
+## [0.100.2] — 2026-12-12
+
+Agents can read email again
+- Since 0.95.0 every attempt by an agent to open an email failed with "Tool failed: _mail_text() missing 2 required positional arguments". Listing an inbox and writing email for approval still worked, so it showed only as agents saying they could not read a message. The cause: 0.95.0 added a helper with the same name as the one that reads a message's text, and the new one replaced the old. The new helper has its own name now.
+- The build check now fails if any function in the services is defined twice, so one helper cannot silently replace another again.
 
 ## [0.100.1] — 2026-12-10
 
