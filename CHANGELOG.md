@@ -2,6 +2,16 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.100.3] — 2026-12-12
+
+Brain: full screen, room to breathe, and a phone view that is no longer cut off
+- New full-screen button on the map (under the zoom buttons). The map covers the whole screen; press a dot and its note slides up over the map as a sheet, with the same buttons as before. Press the button again, or Escape on a keyboard, to go back. It works on a computer too, where the note opens down the right side.
+- Names on the map no longer pile on top of each other. The most connected names are drawn first and a name that would overlap another is left out until you zoom in; every name has a dark edge so it reads over the lines.
+- Two new buttons, "Spread the notes out" and "Bring the notes closer", give the notes more or less room. The choice is remembered.
+- In full screen, search and a choice of whose notes to show sit at the top of the map.
+- Pinch with two fingers to zoom the map.
+- On a phone the map was drawn into only the top part of its box, with the rest left empty. It now fills the box and is fitted into view again whenever the box changes size.
+- Phone layout: the agent filters are one row you swipe sideways, the three buttons share the width, the zoom buttons are larger, and a map wider than a tall screen is turned to use the space.
 ## [0.100.2] — 2026-12-12
 
 Agents can read email again
