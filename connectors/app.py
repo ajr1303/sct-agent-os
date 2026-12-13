@@ -7379,6 +7379,12 @@ _TASK_PART_NOTE = ("--- How to work this task ---\n"
 
 
 def _create_issue(cid, agent, title, description, priority, part=False, note=None):
+    d = _create_issue_rec(cid, agent, title, description, priority, part=part, note=note)
+    return d.get("humanKey") or d.get("identifier") or d.get("key") or d.get("id")
+
+
+def _create_issue_rec(cid, agent, title, description, priority, part=False, note=None):
+    """Create a task and return it as the board answered, id included."""
     with _task_lock:
         now = time.time()
         _task_times[:] = [t for t in _task_times if now - t < 3600]
@@ -7403,7 +7409,7 @@ def _create_issue(cid, agent, title, description, priority, part=False, note=Non
         d = _pc_send("POST", "/api/companies/" + _safe_id(cid) + "/issues", body, what="create the task")
     except HTTPException as e:
         raise ToolError(str(e.detail))
-    return d.get("humanKey") or d.get("identifier") or d.get("key") or d.get("id")
+    return d if isinstance(d, dict) else {}
 
 
 def t_list_agents(a):
@@ -12779,6 +12785,34 @@ def mailbox_sending_server(mid: int, b: MailSmtp, _auth=Depends(require_auth)):
 # The agent holding a task can file the rest of it as up to SPLIT_MAX smaller tasks and
 # close the original. A part can never be split again, so this cannot multiply.
 SPLIT_MAX = 8
+_SPLIT_PART_TITLE = re.compile(r"^Part \d+ of \d+: ")
+SPLIT_RECORD_TRIES = 4           # the database can be busy for a moment; a lost record is not acceptable
+
+
+def _split_record(parent_id, rec, new_key):
+    """Write down that a new task is one part of parent_id. True when it is on record.
+    The id comes from the board's own answer to the create; reading the task back is only the
+    fallback. A busy database is retried, and a failure is reported to the caller, never hidden."""
+    part_id = str((rec or {}).get("id") or "")
+    if not part_id:
+        try:
+            got = _pc_get("/api/issues/" + _safe_id(str(new_key)))
+            part_id = str(got.get("id") or "") if isinstance(got, dict) else ""
+        except Exception:
+            part_id = ""
+    if not part_id:
+        return False
+    at = _now().strftime("%Y-%m-%dT%H:%M:%SZ")
+    for attempt in range(SPLIT_RECORD_TRIES):
+        try:
+            with closing(get_db()) as con:
+                if con.execute("SELECT 1 FROM task_parts WHERE parent_id=? AND part_id=?", (parent_id, part_id)).fetchone() is None:
+                    con.execute("INSERT INTO task_parts(parent_id, part_id, at) VALUES(?,?,?)", (parent_id, part_id, at))
+                    con.commit()
+                return True
+        except sqlite3.Error:
+            time.sleep(0.4 * (attempt + 1))
+    return False
 
 
 def t_split_task(a):
@@ -12791,6 +12825,9 @@ def t_split_task(a):
     with closing(get_db()) as con:
         is_part = con.execute("SELECT 1 FROM task_parts WHERE part_id=?", (str(issue["id"]),)).fetchone()
         was_split = con.execute("SELECT 1 FROM task_parts WHERE parent_id=?", (str(issue["id"]),)).fetchone()
+    # Second check that needs no record: a part carries its number in its title. So a part whose
+    # record could not be written still cannot be split again.
+    is_part = is_part or _SPLIT_PART_TITLE.match(str(issue.get("title") or ""))
     if is_part:
         raise ToolError("This task is already one part of a bigger job and cannot be split again. Do what fits "
                         "in this run, post it, and close it with complete_task saying exactly what is left.")
@@ -12819,24 +12856,26 @@ def t_split_task(a):
             if (target.get("status") or "") in _HANDOFF_UNAVAILABLE:
                 raise ToolError("Part %d: %s is not available right now. Leave agent out to keep the part yourself." % (n, _agent_name(target)))
         plan.append((title, desc, target))
-    made = []
+    made, unrecorded = [], []
     for n, (title, desc, target) in enumerate(plan, 1):
-        new_key = _create_issue(cid, target, ("Part %d of %d: " % (n, len(plan)) + title)[:200],
+        rec = _create_issue_rec(cid, target, ("Part %d of %d: " % (n, len(plan)) + title)[:200],
                                 "Part %d of %d of task %s (%s).\n\n%s" % (n, len(plan), key, str(issue.get("title") or "")[:150], desc[:5000]),
                                 issue.get("priority"), part=True)
+        new_key = rec.get("humanKey") or rec.get("identifier") or rec.get("key") or rec.get("id")
         made.append("%s (%s)" % (new_key, _agent_name(target)))
-        try:
-            new = _pc_get("/api/issues/" + _safe_id(str(new_key)))
-            if isinstance(new, dict) and new.get("id"):
-                with closing(get_db()) as con:
-                    con.execute("INSERT INTO task_parts(parent_id, part_id, at) VALUES(?,?,?)",
-                                (str(issue["id"]), str(new["id"]), datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")))
-                    con.commit()
-        except Exception:
-            pass
-    _set_issue(issue, "done", "Split into %d smaller tasks: %s." % (len(made), ", ".join(made)))
-    return ("Filed %d smaller tasks: %s. This task is closed. Stop here; each part will be picked up on its own."
-            % (len(made), ", ".join(made)))
+        if not _split_record(str(issue["id"]), rec, new_key):
+            unrecorded.append(str(new_key))
+    note = ""
+    if unrecorded:
+        # Said out loud, on the task and to the agent, in place of failing silently. The parts
+        # exist and will run; only the record that links them to this task is missing.
+        note = (" Agent OS could not record %s as part of this task (%s). The work is not affected: a part still "
+                "cannot be split again, but this task's link to it is missing." %
+                ("that task" if len(unrecorded) == 1 else "those tasks", ", ".join(unrecorded)))
+        print("split_task: could not record parts %s of %s" % (", ".join(unrecorded), key), flush=True)
+    _set_issue(issue, "done", "Split into %d smaller tasks: %s.%s" % (len(made), ", ".join(made), note))
+    return ("Filed %d smaller tasks: %s. This task is closed. Stop here; each part will be picked up on its own.%s"
+            % (len(made), ", ".join(made), note))
 
 
 # --- Reading a colleague's task, and waiting on tasks -----------------------------------

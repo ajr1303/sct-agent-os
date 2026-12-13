@@ -2,6 +2,12 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.100.6] — 2026-12-13
+
+Splitting a task: the record of its parts can no longer go missing quietly
+- When an agent split a task, Agent OS wrote down which new tasks were its parts. If that write failed (the database was busy for a moment, or the board could not be read back), the failure was hidden and the part was left unrecorded. The write is now retried, it takes the new task's id straight from the board's answer, and if it still fails Agent OS says so on the task and to the agent.
+- A part can never be split again, even if its record is missing: Agent OS also recognises a part by the "Part 2 of 5:" at the start of its title.
+
 ## [0.100.5] — 2026-12-13
 
 Resume says what really happened, and a pause is no longer read as a fault
