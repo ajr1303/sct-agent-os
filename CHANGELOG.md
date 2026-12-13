@@ -2,6 +2,13 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.100.4] — 2026-12-13
+
+Agents can split a task again
+- Since 0.95.0 the tool that lets an agent hand the rest of a task back as smaller tasks failed with "NameError: name 'SPLIT_MAX' is not defined". The limit on how many parts a task may be split into was removed from the code and never put back, so every agent that tried to split a task got that error instead of a split.
+- The limit is back, with the same value as before: a task may be split into up to 8 parts, and a part still cannot be split again.
+- The build check now fails on any name that is used but never defined, which is how this slipped through.
+
 ## [0.100.3] — 2026-12-12
 
 Brain: full screen, room to breathe, and a phone view that is no longer cut off

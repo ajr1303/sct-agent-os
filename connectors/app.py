@@ -12638,6 +12638,12 @@ def mailbox_sending_server(mid: int, b: MailSmtp, _auth=Depends(require_auth)):
     return {"ok": True}
 
 
+# --- Splitting a task that is too big for one run ---------------------------------------
+# The agent holding a task can file the rest of it as up to SPLIT_MAX smaller tasks and
+# close the original. A part can never be split again, so this cannot multiply.
+SPLIT_MAX = 8
+
+
 def t_split_task(a):
     issue = _own_issue(a)
     if issue.get("status") in ("done", "cancelled"):
