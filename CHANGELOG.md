@@ -2,6 +2,17 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.101.2] — 2026-12-14
+
+Four ways to lose or take over something, closed
+- Orchestration: editing an agent could erase its instructions. If the agent's current settings failed to load, the form opened empty with Save switched on, and saving anything (a role change, say) replaced the instructions with nothing. The form now stays locked until it has loaded, sends only what you changed, and the server refuses to save an empty box over existing instructions, from any page.
+- Orchestration and Team now read and save an agent's instructions through the same code. For an agent that keeps its instructions in a file, Orchestration used to show old or empty text and save a copy the Team page never showed.
+- Observe-only mode now observes only. With an external team board, the Orchestration page still let you create, edit, delete, pause and resume agents, invite one, pause or resume the team and change the spending limit, and those changes went to the external board. All of these are now refused by the server and their buttons are hidden.
+- Connections: "Leave blank to keep the saved one" works. Leaving a password or key box empty when changing a login was refused with "Fill in…", so every change meant typing the secret again.
+- My devices: a computer that is running can no longer be taken over by setting up another machine under its name with the enrollment key. A machine set up again under an old name waits for your approval again instead of inheriting it. Requests with a wrong key no longer count toward the hourly limit, so they cannot lock real computers out.
+- An agent's role is no longer reset to General when you save it without changing the role.
+- Build check: a test covers all of the above and runs on every change.
+
 ## [0.101.1] — 2026-12-14
 
 Calls the proxy was stopping
