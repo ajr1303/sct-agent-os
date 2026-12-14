@@ -1370,6 +1370,7 @@ class AgentCreate(BaseModel):
 def create_agent(a: AgentCreate, _auth=Depends(require_auth)):
     """Unified create: register a Paperclip-managed agent that runs on our Hermes
     gateway (adapterType=hermes_gateway). One action wires orchestration + runtime."""
+    _task_writable()
     name = (a.name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="Agent name is required.")
@@ -1525,6 +1526,7 @@ def _seed_welcome_task(cid, agent_id):
 
 @app.delete("/orchestration/agents/{aid}")
 def delete_agent(aid: str, _auth=Depends(require_auth)):
+    _task_writable()
     aid = _safe_id(aid)
     key = _pc_key()
     if not key:
@@ -1577,7 +1579,10 @@ def get_agent(aid: str, _auth=Depends(require_auth)):
         "id": d.get("id") or aid,
         "name": d.get("name"),
         "role": d.get("role") or "general",
-        "instructions": _strip_footer((ac.get("instructions") if isinstance(ac, dict) else "") or ""),
+        # The same text the Team page shows: the agent's instruction file when it has one,
+        # else the inline text. (This used to read the inline copy only, which is empty or
+        # stale for an agent that keeps its instructions in a file.)
+        "instructions": _agent_instructions(aid, ac if isinstance(ac, dict) else {})["text"],
         "status": d.get("status"),
         "pauseReason": d.get("pauseReason"),
     }
@@ -1590,38 +1595,13 @@ class AgentUpdate(BaseModel):
 
 @app.put("/orchestration/agents/{aid}")
 def update_agent(aid: str, a: AgentUpdate, _auth=Depends(require_auth)):
-    """Edit an existing agent's role and/or instructions. Paperclip PATCH merges
-    adapterConfig (no replaceAdapterConfig flag), so sending only {instructions}
-    preserves the gateway apiBaseUrl/apiKey/flags. Name is intentionally not
-    editable here — it is the key that links this agent to its Hermes profile."""
-    aid = _safe_id(aid)
-    key = _pc_key()
-    if not key:
-        raise HTTPException(status_code=400, detail="Connect Paperclip first (board API key).")
-    body = {}
-    if a.role is not None:
-        role = a.role.strip().lower()
-        if role not in AGENT_ROLES:
-            role = "general"
-        body["role"] = role
-    if a.instructions is not None:
-        # Merge-only patch: just the instructions key goes into adapterConfig.
-        body["adapterConfig"] = {"instructions": _with_footer(a.instructions)}
-    if not body:
+    """Edit an agent's role and/or instructions from the Orchestration page. It saves through
+    the Team page's own code, so both pages read and write the same text (an agent that keeps
+    its instructions in a file is saved to that file) and the same safety checks apply."""
+    if a.role is None and a.instructions is None:
         raise HTTPException(status_code=400, detail="Nothing to update.")
-    try:
-        with httpx.Client(timeout=45.0, follow_redirects=True) as c:
-            r = c.request("PATCH", PAPERCLIP_URL + "/api/agents/" + aid,
-                          headers={"Authorization": "Bearer " + key}, json=body)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail="Could not reach Paperclip: " + str(e)[:140])
-    if r.status_code in (401, 403):
-        raise HTTPException(status_code=400, detail="Paperclip rejected the request (auth).")
-    if r.status_code == 404:
-        raise HTTPException(status_code=404, detail="Agent not found.")
-    if r.status_code >= 400:
-        raise HTTPException(status_code=400, detail="Paperclip could not update the agent: " + _scrub_secrets(r.text)[:240])
-    return {"ok": True}
+    r = team_update(aid, TeamUpdate(role=a.role, instructions=a.instructions))
+    return {"ok": True, "changed": r.get("changed", [])}
 
 
 # --- Agents page: every Paperclip agent, with the fields the owner edits ------
@@ -1750,7 +1730,10 @@ def team_update(aid: str, u: TeamUpdate, _auth=Depends(require_auth)):
         body["title"] = u.title.strip()[:120] or None
     if u.role is not None:
         role = u.role.strip().lower()
-        body["role"] = role if role in AGENT_ROLES else "general"
+        if role != str(cur.get("role") or "").strip().lower():     # an unchanged role is left alone, listed here or not
+            if role not in AGENT_ROLES:
+                raise HTTPException(status_code=400, detail="Pick one of the listed roles.")
+            body["role"] = role
     if u.reports_to is not None:
         rt = u.reports_to.strip()
         if rt:
@@ -1764,6 +1747,11 @@ def team_update(aid: str, u: TeamUpdate, _auth=Depends(require_auth)):
     if u.instructions is not None:
         info = _agent_instructions(aid, ac)
         if u.instructions.strip() != (info["text"] or "").strip():
+            # An empty box is far more often a form that failed to load than an owner who wants
+            # an agent with no instructions, and saving it cannot be undone from here.
+            if not u.instructions.strip() and (info["text"] or "").strip():
+                raise HTTPException(status_code=400, detail="The instructions are empty, so nothing was saved. This agent has "
+                                    "instructions now; saving an empty box would erase them. Reload the page and try again.")
             if info["source"] == "file":
                 _pc_send("PUT", "/api/agents/" + aid + "/instructions-bundle/file",
                          {"path": info["path"], "content": u.instructions,
@@ -5381,6 +5369,7 @@ def _resume_sweep():
 
 @app.post("/orchestration/agents/{aid}/pause")
 def pause_agent(aid: str, _auth=Depends(require_auth)):
+    _task_writable()
     _resume_want(aid, False)          # a pause on purpose ends any resume still being tried
     d = _pc_post("/api/agents/" + _safe_id(aid) + "/pause", what="pause the agent")
     return {"ok": True, "status": d.get("status")}
@@ -5391,6 +5380,7 @@ def resume_agent(aid: str, _auth=Depends(require_auth)):
     """Unpause an agent so Paperclip schedules work for it again. Paperclip
     refuses (409) if the agent's reporting chain is broken; that message is
     passed through so the dashboard can show what to fix."""
+    _task_writable()
     r = _resume_agent(aid)
     return {"ok": True, "status": r["status"], "resumed": r["resumed"], "why": r["why"], "retrying": bool(r.get("retrying"))}
 
@@ -5405,6 +5395,7 @@ def invite_prompt(b: InvitePrompt, _auth=Depends(require_auth)):
     EXTERNAL agent (e.g. another Hermes, OpenClaw, Claude) reads to send a join
     request. You then approve it under Waiting on you. Links use Paperclip's
     public URL (the tunnel hostname), so the agent can be anywhere."""
+    _task_writable()
     cid = _pc_company_id()
     if not cid:
         raise HTTPException(status_code=400, detail="No Paperclip company found.")
@@ -5502,6 +5493,7 @@ def get_company(_auth=Depends(require_auth)):
 
 @app.post("/orchestration/company/resume")
 def resume_company(_auth=Depends(require_auth)):
+    _task_writable()
     cid = _pc_company_id()
     if not cid:
         raise HTTPException(status_code=400, detail="No Paperclip company found.")
@@ -5511,6 +5503,7 @@ def resume_company(_auth=Depends(require_auth)):
 
 @app.post("/orchestration/company/pause")
 def pause_company(_auth=Depends(require_auth)):
+    _task_writable()
     cid = _pc_company_id()
     if not cid:
         raise HTTPException(status_code=400, detail="No Paperclip company found.")
@@ -7202,9 +7195,10 @@ _OWNER_TASK_STATUS = {"done": "mark the task done", "todo": "reopen the task", "
 
 
 def _task_writable():
+    """Observe-only means observe only: with an external team board, nothing here changes it."""
     if _pc_mode() == "external":
-        raise HTTPException(status_code=400, detail="This install is connected to an external Paperclip in "
-                            "read-only mode. Reply to the task in that Paperclip.")
+        raise HTTPException(status_code=400, detail="This install watches an external team board in read-only mode, "
+                            "so it cannot change anything there. Do this on that board itself.")
 
 
 @app.post("/orchestration/tasks/{key}/reply")
@@ -7284,6 +7278,7 @@ class BudgetSet(BaseModel):
 def set_budget(b: BudgetSet, _auth=Depends(require_auth)):
     """Set the company's monthly dollar cap (0 turns it off). Turning it off or
     raising it also lets Paperclip release a budget-owned company pause."""
+    _task_writable()
     cents = max(0, min(int(b.budget_cents or 0), 100_000_000))
     cid = _pc_company_id()
     if not cid:
@@ -7790,15 +7785,18 @@ def apps_list(_auth=Depends(require_auth)):
 @app.post("/apps/{app_id}/connect")
 def apps_connect(app_id: str, b: AppConnect, _auth=Depends(require_auth)):
     _app_known(app_id)
+    old = _app_row(app_id)
+    given = dict(b.fields or {})
+    if old:   # a blank secret field on reconnect keeps the stored one
+        # Filled in before the check below: the check refuses an empty required field, so doing
+        # this after it (as before) meant "leave blank to keep the saved one" never worked.
+        for f in BA.CATALOG[app_id]["fields"]:
+            if f.get("secret") and not str(given.get(f["key"]) or "").strip():
+                given[f["key"]] = old["fields"].get(f["key"], "")
     try:
-        fields = BA.clean_fields(app_id, b.fields)
+        fields = BA.clean_fields(app_id, given)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    old = _app_row(app_id)
-    if old:   # a blank secret field on reconnect keeps the stored one
-        for f in BA.CATALOG[app_id]["fields"]:
-            if f.get("secret") and not str((b.fields or {}).get(f["key"]) or "").strip():
-                fields[f["key"]] = old["fields"].get(f["key"], "")
     try:
         fields = BA.prepare(app_id, fields)
         who = BA.test(app_id, fields)
@@ -10252,6 +10250,9 @@ def computers_approve(cid: int, _auth=Depends(require_auth)):
     return _devices_view("Approved.")
 
 
+ENROLL_ALIVE_MIN = 30      # a computer that reported this recently is running; its name cannot be claimed
+
+
 @app.post("/devices/enroll")
 def computers_enroll(b: EnrollReq, request: Request):
     """A computer signs itself up with the enrollment key and gets its own report token."""
@@ -10259,21 +10260,31 @@ def computers_enroll(b: EnrollReq, request: Request):
     auth = request.headers.get("authorization", "")
     key = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
     now = time.time()
+    # The key is checked first, and only real enrollments count toward the hourly limit. Counting
+    # every request let anyone on the internet use the limit up and lock real computers out.
+    if not e or not key or not hmac.compare_digest(_tok_hash(key), e["hash"]):
+        raise HTTPException(status_code=403, detail="Enrollment is off or the key is not valid")
     _enroll_hits[:] = [t for t in _enroll_hits if now - t < 3600]
     if len(_enroll_hits) >= 300:
         raise HTTPException(status_code=429, detail="Too many enrollments this hour")
     _enroll_hits.append(now)
-    if not e or not key or not hmac.compare_digest(_tok_hash(key), e["hash"]):
-        raise HTTPException(status_code=403, detail="Enrollment is off or the key is not valid")
     name = re.sub(r"[^A-Za-z0-9._ -]", "", _rclip(b.host, 60)).strip()
     if len(name) < 2 or b.os not in ("windows", "linux"):
         raise HTTPException(status_code=400, detail="Send host and os (windows or linux)")
     tok = secrets.token_urlsafe(24)
     status = "pending" if e.get("approve") else "ok"
     with closing(get_db()) as con:
-        old = con.execute("SELECT id FROM computers WHERE name=? COLLATE NOCASE", (name,)).fetchone()
-        if old:     # the same computer set up again: it keeps its place and approval, with a new token
-            con.execute("UPDATE computers SET token_hash=?, os=? WHERE id=?", (_tok_hash(tok), b.os, old[0]))
+        old = con.execute("SELECT id, last_seen, status FROM computers WHERE name=? COLLATE NOCASE", (name,)).fetchone()
+        if old:
+            # The same computer set up again keeps its place, with a new token. But a name is not
+            # proof of who is asking, so the enrollment key alone must not be enough to take over a
+            # computer that is alive, or to inherit an approval the owner gave to another machine.
+            seen = _ts(old[1]) if old[1] else None
+            if seen and _now() - seen < datetime.timedelta(minutes=ENROLL_ALIVE_MIN):
+                raise HTTPException(status_code=409, detail="A computer called %s is already reporting. To set it up again, "
+                                    "remove it on My devices first; for another machine, give it another name." % name)
+            status = "pending" if e.get("approve") else (old[2] or "ok")
+            con.execute("UPDATE computers SET token_hash=?, os=?, status=? WHERE id=?", (_tok_hash(tok), b.os, status, old[0]))
         else:
             if con.execute("SELECT count(*) FROM computers").fetchone()[0] >= 200:
                 raise HTTPException(status_code=400, detail="200 computers is the limit")

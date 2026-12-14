@@ -60,6 +60,7 @@
       s = useState(null); var editId = s[0], setEditId = s[1];
       s = useState("general"); var eRole = s[0], setERole = s[1];
       s = useState("");   var eInstr = s[0], setEInstr = s[1];
+      s = useState(null); var eBase = s[0], setEBase = s[1];      // what the edit form loaded; null until it has
       s = useState(false); var eBusy = s[0], setEBusy = s[1];
       s = useState(false); var eLoad = s[0], setELoad = s[1];
       s = useState(null); var eErr = s[0], setEErr = s[1];
@@ -253,16 +254,25 @@
       }
       function openEdit(a) {
         setDelId(null); setEErr(null); setEditId(a.id);
-        setERole(a.role || "general"); setEInstr(""); setELoad(true);
+        setERole(a.role || "general"); setEInstr(""); setELoad(true); setEBase(null);
         // Pull the current instructions (role we already have from the roster).
         api("/orchestration/agents/" + a.id)
-          .then(function (d) { setELoad(false); if (d) { setERole(d.role || a.role || "general"); setEInstr(d.instructions || ""); } })
-          .catch(function (e2) { setELoad(false); setEErr("Couldn't load current instructions: " + String(e2.message || e2)); });
+          .then(function (d) {
+            setELoad(false);
+            if (d) { var r = d.role || a.role || "general", t = d.instructions || ""; setERole(r); setEInstr(t); setEBase({ role: r, instructions: t }); }
+          })
+          // Not loaded: the box stays empty and Save stays off. Saving an empty box used to erase the agent's instructions.
+          .catch(function (e2) { setELoad(false); setEErr("Couldn't load this agent's current settings, so it can't be edited right now: " + String(e2.message || e2)); });
       }
       function saveEdit(e, a) {
         if (e) e.preventDefault();
+        if (!eBase) return;                       // nothing was loaded, so there is nothing safe to save
+        var body = {};
+        if (eRole !== eBase.role) body.role = eRole;
+        if (eInstr !== eBase.instructions) body.instructions = eInstr;
+        if (!Object.keys(body).length) { setEditId(null); return; }
         setEErr(null); setEBusy(true);
-        api("/orchestration/agents/" + a.id, { method: "PUT", body: JSON.stringify({ role: eRole, instructions: eInstr }) })
+        api("/orchestration/agents/" + a.id, { method: "PUT", body: JSON.stringify(body) })
           .then(function () { setEBusy(false); setEditId(null); load(); })
           .catch(function (e2) { setEBusy(false); setEErr(String(e2.message || e2)); });
       }
@@ -413,11 +423,11 @@
         up && connected ? h("div", { className: "so-panel" },
           h("div", { className: "so-panel-h so-panel-h-row" },
             h("span", null, "MANAGED AGENTS"),
-            h("button", { className: "so-btn so-primary so-sm", onClick: function () { setShowCreate(!showCreate); setCErr(null); } }, showCreate ? "Close" : "+ Create agent")),
-          showCreate ? h("div", { className: "so-ctabs" },
+            mode !== "external" ? h("button", { className: "so-btn so-primary so-sm", onClick: function () { setShowCreate(!showCreate); setCErr(null); } }, showCreate ? "Close" : "+ Create agent") : null),
+          showCreate && mode !== "external" ? h("div", { className: "so-ctabs" },
             h("button", { type: "button", className: "so-ctab" + (cTab === "create" ? " on" : ""), onClick: function () { setCTab("create"); } }, "Create here"),
             h("button", { type: "button", className: "so-ctab" + (cTab === "invite" ? " on" : ""), onClick: function () { setCTab("invite"); } }, "Invite an agent")) : null,
-          showCreate && cTab === "invite" ? h("form", { className: "so-createform", onSubmit: genInvite },
+          showCreate && mode !== "external" && cTab === "invite" ? h("form", { className: "so-createform", onSubmit: genInvite },
             h("div", { className: "so-createhint" },
               "Bring in an agent that already runs somewhere else — another Hermes, OpenClaw, Claude, or any agent that can read a URL. Generate a prompt, paste it into that agent, and it sends a join request. Approve it under Waiting on you and it joins your org."),
             h("textarea", { className: "so-input so-ta", value: iMsg, maxLength: 4000,
@@ -435,7 +445,7 @@
               h("div", { className: "so-createhint" },
                 (iRes.expiresAt ? "Single-use invite, expires " + new Date(iRes.expiresAt).toLocaleString() + ". " : "") +
                 "Treat it like a password — anyone with it can request to join. The join request lands in Waiting on you for approval.")) : null) : null,
-          showCreate && cTab === "create" ? h("form", { className: "so-createform", onSubmit: createAgent },
+          showCreate && mode !== "external" && cTab === "create" ? h("form", { className: "so-createform", onSubmit: createAgent },
             tpls.length ? h("div", { className: "so-tpls" },
               h("div", { className: "so-flabel" }, "Start from a template"),
               h("div", { className: "so-tplrow" },
@@ -490,7 +500,7 @@
                         ? h("span", { className: "so-confirm" },
                             h("button", { className: "so-x", onClick: function () { delAgent(a); } }, "Delete"),
                             h("button", { className: "so-x so-x-mut", onClick: function () { setDelId(null); } }, "Cancel"))
-                        : h("span", { className: "so-agent-btns" },
+                        : mode === "external" ? null : h("span", { className: "so-agent-btns" },
                             h("button", { className: "so-iconbtn", title: "Edit agent", onClick: function () { if (isEditing) { setEditId(null); } else { openEdit(a); } } }, isEditing ? "Close" : "✎"),
                             h("button", { className: "so-iconbtn", title: "Delete agent", onClick: function () { setEditId(null); setDelId(a.id); } }, "✕")))),
                   isEditing ? h("form", { className: "so-editform", onSubmit: function (e) { saveEdit(e, a); } },
@@ -499,17 +509,17 @@
                       h("select", { className: "so-input", value: eRole, onChange: function (e) { setERole(e.target.value); } },
                         ROLES.map(function (r) { return h("option", { key: r[0], value: r[0] }, r[1]); }))),
                     h("label", { className: "so-field" }, h("span", { className: "so-flabel" }, "Instructions"),
-                      h("textarea", { className: "so-input so-ta", value: eInstr, placeholder: "What should this agent do?",
+                      h("textarea", { className: "so-input so-ta", value: eInstr, placeholder: eBase ? "What should this agent do?" : "", disabled: !eBase,
                         onChange: function (e) { setEInstr(e.target.value); } })),
-                    h("div", { className: "so-createhint" }, "Name and model aren't editable here — model lives on the Hermes profile (Agents tab), and renaming means recreating the agent."),
+                    h("div", { className: "so-createhint" }, "Name and model aren't changed here. Change the model on the Team page; renaming means recreating the agent."),
                     eErr ? h("div", { className: "so-msg so-err" }, eErr) : null,
                     h("div", { className: "so-createactions" },
-                      h("button", { type: "submit", className: "so-btn so-primary", disabled: eBusy || eLoad }, eBusy ? "Saving…" : "Save changes"),
+                      h("button", { type: "submit", className: "so-btn so-primary", disabled: eBusy || eLoad || !eBase }, eBusy ? "Saving…" : "Save changes"),
                       h("button", { type: "button", className: "so-btn so-ghost", onClick: function () { setEditId(null); } }, "Cancel"))) : null);
               }))) : null,
 
         up && connected && mode === "external" ? h("div", { className: "so-note so-obs" },
-          "Observe-only: this is pointed at an existing Paperclip instance. Agent OS reads status here but does not approve, act, or change anything — use Paperclip directly for those.") : null,
+          "Observe-only: this install watches an existing team board. It reads status here and changes nothing there, so creating, editing, pausing and deleting agents are done on that board itself.") : null,
 
         up && connected ? h("div", { className: "so-managed-foot" },
           h("button", { className: "so-btn so-ghost", onClick: openPc }, "Open Paperclip ↗"),
