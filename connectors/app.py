@@ -7284,6 +7284,7 @@ def task_set_status(key: str, body: TaskStatus, _auth=Depends(require_auth)):
     d = _pc_send("PATCH", "/api/issues/" + _safe_id(key), {"status": st}, what=_OWNER_TASK_STATUS[st])
     if isinstance(d, dict) and d.get("id") and st in ("done", "cancelled"):
         _ask_close(d["id"])      # a question on a task the owner just closed is settled
+        _run_budget_clear(d["id"], d.get("identifier") or key)
     _DEC_CACHE.clear()
     return {"ok": True, "status": (d.get("status") if isinstance(d, dict) else None) or st}
 
@@ -7317,6 +7318,7 @@ def task_bulk_status(body: TaskBulk, _auth=Depends(require_auth)):
             d = _pc_send("PATCH", "/api/issues/" + _safe_id(k), {"status": st, "comment": note}, what=_OWNER_TASK_STATUS[st])
             if isinstance(d, dict) and d.get("id"):
                 _ask_close(d["id"])
+                _run_budget_clear(d["id"], d.get("identifier") or k)
             done += 1
         except HTTPException as e:
             failed.append({"key": k, "error": str(e.detail)[:160]})
@@ -7481,21 +7483,84 @@ def gateway_authorize(request: Request):
     return Response(status_code=200)
 
 
+GW_BLOCKED_SHOW = 60         # rows looked at per request; the rest follow as these clear
+_GW_ISSUE_SEEN = {}          # issue id -> (when, issue or None): the board is asked once per few minutes
+
+
+def _gw_issue(iid):
+    """The task behind a halted run, or None when the board says it is gone. Raises when the
+    board could not be asked, so 'could not check' is never mistaken for 'gone'."""
+    hit = _GW_ISSUE_SEEN.get(iid)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    try:
+        d = _pc_get("/api/issues/" + _safe_id(iid))
+        d = d if isinstance(d, dict) and d.get("id") else None
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code != 404:
+            raise
+        d = None
+    if len(_GW_ISSUE_SEEN) > 2000:
+        _GW_ISSUE_SEEN.clear()
+    _GW_ISSUE_SEEN[iid] = (time.time(), d)
+    return d
+
+
 @app.get("/gateway/blocked")
 def gateway_blocked(_auth=Depends(require_auth)):
-    """Tasks the fast-stop has halted, for the dashboard banner."""
-    out = []
+    """Tasks the fast-stop has halted and that still need the owner, for the Tasks banner.
+
+    A halted run is only worth showing while its task is open and nothing else on the page
+    already asks about it. So this drops, and forgets for good, the ones whose task is done,
+    cancelled or deleted (nothing ever cleaned those up, and they piled up for weeks), and it
+    leaves out a task that already has a decision card: "Try again" there gives the task its
+    tries back, and showing it twice only invited pressing Release on all of them."""
+    out, gone, hidden = [], [], 0
     try:
         with closing(get_db()) as con:
             rows = con.execute(
                 "SELECT session_key, issue_key, attempts, blocked_at FROM run_budget "
-                "WHERE blocked=1 ORDER BY blocked_at DESC").fetchall()
-        for r in rows:
-            out.append({"session_key": r[0], "issue_key": r[1],
-                        "attempts": r[2], "blocked_at": r[3]})
+                "WHERE blocked=1 ORDER BY blocked_at DESC LIMIT ?", (GW_BLOCKED_SHOW,)).fetchall()
     except Exception:
-        pass
-    return {"blocked": out, "max_attempts": RUN_MAX_ATTEMPTS}
+        rows = []
+    if not rows:
+        return {"blocked": [], "max_attempts": RUN_MAX_ATTEMPTS, "checked": True}
+    if not _pc_key() or not _pc_up():
+        # Without the board there is no telling which of these are still open. Say so, and
+        # show none, in place of listing every row as if it needed an answer.
+        return {"blocked": [], "max_attempts": RUN_MAX_ATTEMPTS, "checked": False}
+    try:
+        carded = set(_decisions()["issue_ids"])
+    except Exception:
+        carded = set()
+    checked = True
+    for skey, ikey, attempts, at in rows:
+        iid = str(ikey or _issue_from_skey(skey) or "")
+        if not iid:
+            gone.append(skey)
+            continue
+        try:
+            issue = _gw_issue(iid)
+        except Exception:
+            checked = False
+            continue
+        if issue is None or str(issue.get("status") or "").lower() in ("done", "cancelled"):
+            gone.append(skey)
+            continue
+        if str(issue["id"]) in carded:
+            hidden += 1
+            continue
+        out.append({"session_key": skey, "issue_key": iid, "attempts": attempts, "blocked_at": at,
+                    "key": issue.get("identifier") or "", "title": _clip(str(issue.get("title") or ""), 140),
+                    "status": issue.get("status")})
+    if gone:
+        try:
+            with closing(get_db()) as con:
+                con.executemany("DELETE FROM run_budget WHERE session_key=?", [(k,) for k in gone])
+                con.commit()
+        except Exception:
+            pass
+    return {"blocked": out, "max_attempts": RUN_MAX_ATTEMPTS, "checked": checked, "with_card": hidden}
 
 
 class GwUnblock(BaseModel):

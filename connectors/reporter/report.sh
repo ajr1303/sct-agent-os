@@ -33,5 +33,5 @@ if command -v veeamconfig >/dev/null 2>&1; then
   VEEAM="{\"installed\":true,\"version\":\"$(esc "$VER")\",\"service\":\"$(esc "$SVC")\",\"sessions\":[$SESS]}"
 fi
 
-BODY="{\"host\":\"$(esc "$HOST")\",\"os_name\":\"$(esc "$OSN")\",\"uptime_s\":$UP,\"cpu\":${CPU:-0},\"mem_total\":${MT:-0},\"mem_free\":${MF:-0},\"reboot_pending\":$REBOOT,\"tz\":\"$(date +%z)\",\"disks\":[$DISKS],\"veeam\":$VEEAM}"
+BODY="{\"host\":\"$(esc "$HOST")\",\"os_name\":\"$(esc "$OSN")\",\"uptime_s\":${UP:-0},\"cpu\":${CPU:-0},\"mem_total\":${MT:-0},\"mem_free\":${MF:-0},\"reboot_pending\":$REBOOT,\"tz\":\"$(date +%z)\",\"disks\":[$DISKS],\"veeam\":$VEEAM}"
 printf '%s' "$BODY" | curl -fsS -m 30 -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data-binary @- "$URL" >/dev/null
