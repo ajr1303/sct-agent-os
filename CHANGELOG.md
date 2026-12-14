@@ -2,6 +2,15 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.101.1] — 2026-12-14
+
+Calls the proxy was stopping
+- Tasks: the "automatically stopped" banner and its Release button have never appeared on any install. The proxy closed every address under `/gateway/`, including the two the Tasks page uses, and the page hid the error. Only the two internal addresses are closed now. The banner also shows the task's title in place of an id.
+- Chat: a spoken message longer than about a minute was refused, because the proxy held it to 1 MB while Agent OS allows 10 MB. Voice messages now go through the same upload path as files, which also gives a slow transcription up to 5 minutes before the proxy gives up (it was 60 seconds).
+- Four slow actions no longer show a failure for something that then succeeds: testing a vault login, running the stuck-agent watch by hand, connecting backup storage, and "Restart all" or "Close all" on a large group of tasks. They get 5 minutes at the proxy.
+- The sign-in gate's three internal addresses are no longer reachable from a browser. Only the one a browser needs stays open.
+- Build check: a new check reads every call every page makes and fails if the proxy would answer 404, if the route does not exist or takes another method, or if a page uploads to an address held to 1 MB. Run against the previous version it reports exactly the three faults fixed here. The proxy configuration is also loaded in real nginx on every change.
+
 ## [0.101.0] — 2026-12-14
 
 One count for "waiting on you", on every page

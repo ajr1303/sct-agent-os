@@ -25,8 +25,8 @@ jobs:
             grep -q "#$ref" docker-compose.yml || { echo "images.yml ref $ref is not the commit pinned in docker-compose.yml"; exit 1; }
             grep -q ":${ref:0:7}}" docker-compose.yml || { echo "docker-compose.yml image tag does not match $ref"; exit 1; }
           done
-      - name: python syntax (connectors)
-        run: python3 -m py_compile connectors/*.py
+      - name: python syntax (connectors, voice, renderer)
+        run: python3 -m py_compile connectors/*.py voice/*.py renderer/*.py
 
       - name: No function defined twice
         run: python3 scripts/check-duplicate-names.py
@@ -45,6 +45,11 @@ jobs:
           for f in plugins/*/dashboard/dist/index.js brand/*.js; do
             node -e "new Function(require('fs').readFileSync('$f','utf8'))" || { echo "syntax error in $f"; exit 1; }
           done
+      - name: every page call can arrive (route exists, proxy lets it through, uploads allowed)
+        run: python3 scripts/check-reach.py
+      - name: proxy config loads
+        run: |
+          docker run --rm -v "$PWD/templates/nginx.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.27-alpine nginx -t
       - name: dashboard pages are complete
         run: python3 scripts/check-plugins.py
       - name: version files agree
