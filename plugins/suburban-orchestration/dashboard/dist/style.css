@@ -143,3 +143,6 @@
   .so-org-scroll{-webkit-overflow-scrolling:touch}
   .so-org{justify-content:flex-start}
 }
+
+.so-stat-link{text-decoration:none;color:inherit;display:block}
+.so-agent-state.down{color:#ffb86b;border-color:#8a5a1f}

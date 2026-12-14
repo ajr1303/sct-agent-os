@@ -118,9 +118,12 @@
     function bucket(status, waitingOn) {
       var s = (status || "").toLowerCase();
       if (/(done|closed|complete|resolved|finished|succeed|success)/.test(s)) return { k: "done", label: "Done" };
+      if (waitingOn === "owner") return { k: "attn", label: "Needs you" };     // a card points at it, whatever its status
       if (/(in[_ -]?progress|working|running|active|executing|live)/.test(s)) return { k: "working", label: "Working" };
       if (/(review|needs|blocked|attention|approval|waiting|paused|failed|error)/.test(s))
-        return waitingOn === "team" ? { k: "team", label: "With the team" } : { k: "attn", label: "Needs you" };
+        return waitingOn === "team" ? { k: "team", label: "With the team" }
+          : waitingOn === "unknown" ? { k: "team", label: "Waiting" }           // the board could not be checked: no guess
+          : { k: "attn", label: "Needs you" };
       return { k: "queued", label: s ? (s.charAt(0).toUpperCase() + s.slice(1)) : "Queued" };
     }
 
@@ -139,6 +142,8 @@
       var s;
       s = useState(null);  var list = s[0], setList = s[1];        // {tasks, company_slug, paperclip_up}
       s = useState(null);  var sel = s[0], setSel = s[1];          // selected task key
+      s = useState(false); var decStale = s[0], setDecStale = s[1]; // the last refresh of the cards failed
+      s = useState(false); var bdOpen = s[0], setBdOpen = s[1];     // Board view: decisions unfolded
       s = useState(null);  var detail = s[0], setDetail = s[1];    // detail of selected
       s = useState(false); var dLoad = s[0], setDLoad = s[1];
       s = useState("all"); var filter = s[0], setFilter = s[1];    // all|working|attn|done
@@ -176,10 +181,10 @@
       }
       function loadDec() {
         return api("/orchestration/decisions").then(function (d) {
-          setDec(d);
+          setDec(d); setDecStale(false);
           if (!decFirst) { decFirst = true; if ((d.decisions || []).length) setFilter("attn"); }   // open on what needs an answer
           return d;
-        }).catch(function () { /* the list still works without the cards */ });
+        }).catch(function () { setDecStale(true); /* the list still works without the cards */ });
       }
       function decide(card, action) {
         if (dBusy) return;
@@ -235,7 +240,7 @@
       function open(key) { setSel(key); setDetail(null); setReply(""); setRErr(null); setAskCancel(false); setAskOpen(false); loadDetail(key); }
       function isClosed(st) { return /^(done|cancelled)$/.test(String(st || "").toLowerCase()); }
       function after(p) {
-        return p.then(function () { setRBusy(false); setAskCancel(false); return Promise.all([loadDetail(sel), loadList()]); })
+        return p.then(function () { setRBusy(false); setAskCancel(false); return Promise.all([loadDetail(sel), loadList(), loadDec()]); })
           .catch(function (e) { setRBusy(false); setRErr(String(e.message || e)); });
       }
       function sendReply(e, closed) {
@@ -268,6 +273,8 @@
       var up = list ? list.paperclip_up : null;
       function inFilter(t, f) { return f === "all" || bucket(t.status, t.waiting_on).k === f || (f === "working" && t.running); }
       var cards = (dec && dec.decisions) || null;
+      // One number for "needs you", the same one the Overview and Live show.
+      var needTotal = dec && typeof dec.total === "number" ? dec.total : (cards ? cards.length : null);
       var shown = tasks.filter(function (t) { return inFilter(t, filter); })
         .sort(function (x, y) { return (y.running ? 1 : 0) - (x.running ? 1 : 0); });   // live work first; otherwise newest first as delivered
       function countFor(f) { var n = 0; for (var i = 0; i < tasks.length; i++) if (inFilter(tasks[i], f)) n++; return n; }
@@ -328,7 +335,7 @@
       function filters() {
         var opts = [["attn", "Needs you"], ["working", "Working"], ["team", "With the team"], ["done", "Done"], ["all", "All"]];
         return h("div", { className: "st-filters" }, opts.map(function (o) {
-          var n = o[0] === "attn" && cards ? cards.length : countFor(o[0]);
+          var n = o[0] === "attn" && cards ? needTotal : countFor(o[0]);
           if (o[0] === "done" && list && list.done_counts) n = list.done_counts.week + " this week";
           return h("button", { key: o[0], className: "st-filt" + (filter === o[0] ? " on" : ""),
             onClick: function () { setFilter(o[0]); } }, o[1], o[0] !== "all" && list ? h("span", { className: "st-count" }, n) : null);
@@ -348,7 +355,7 @@
             setBulkBusy(false); setPicked({});
             var f = (d.failed || []).length;
             setBulkMsg(d.ok + " task" + (d.ok === 1 ? "" : "s") + " marked " + word + "." + (f ? " " + f + " could not be changed: " + d.failed[0].error : ""));
-            loadList();
+            loadList(); loadDec();
           }).catch(function (e) { setBulkBusy(false); setBulkMsg(String(e.message || e)); });
       }
       function bulkBar() {
@@ -392,7 +399,7 @@
 
       // One decision: what it is about, what the agent recommends, and the buttons.
       function card(c, inDetail) {
-        var msg = dMsg[c.id], canAct = !dec || dec.can_act !== false;
+        var msg = dMsg[c.id], canAct = typeof c.can_act === "boolean" ? c.can_act : (!dec || dec.can_act !== false);
         return h("div", { key: c.id, className: "st-card st-card-" + c.kind + (!inDetail && c.key && sel === c.key ? " sel" : "") },
           h("div", { className: "st-card-top" },
             h("span", { className: "st-tag st-tag-" + c.kind }, c.tag),
@@ -423,7 +430,9 @@
             (c.buttons || []).length && noteFor !== c.id
               && (c.buttons || []).some(function (b) { return b.id !== "reply"; })
               ? h("button", { type: "button", className: "st-linkbtn", onClick: function () { setNoteFor(c.id); setNote(""); setReplyMode(false); } }, "Add a note") : null,
-            c.open_in_board && c.key ? h("a", { className: "st-link", href: pcTaskUrl(c.key), target: "_blank", rel: "noopener" }, "Answer on the team board ↗") : null) : null,
+            null) : null,
+          !canAct && c.key ? h("div", { className: "st-card-acts" },
+            h("a", { className: "st-link", href: pcTaskUrl(c.key), target: "_blank", rel: "noopener" }, "Answer on the team board ↗")) : null,
           msg ? h("div", { className: "st-card-msg" + (msg.ok ? "" : " st-err") }, msg.text) : null);
       }
       function cleanup() {
@@ -480,14 +489,19 @@
       function decisionPane() {
         var al = (dec && dec.alerts) || [];
         var done = []; for (var k in dMsg) if (k.charAt(0) !== "_" && dMsg[k].ok && !cards.some(function (c) { return c.id === k; })) done.push(dMsg[k].text);
+        var unsure = dec.ok === false || decStale;
         return h("div", null,
+          unsure ? h("div", { className: "st-lead st-err", role: "status" }, decStale
+            ? "Could not refresh what is waiting on you. This list may be out of date."
+            : "The team board could not be read just now, so there may be more waiting than is shown here.") : null,
+          cards.length < needTotal ? h("div", { className: "st-lead" }, "Showing the first " + cards.length + " of " + needTotal + ". The rest appear as you answer these.") : null,
           dec.with_lead ? h("div", { className: "st-lead" }, dec.with_lead + " stuck task" + (dec.with_lead === 1 ? " is" : "s are") + " going to " + (dec.lead || "your lead agent")
             + " to sort out first. You'll only see one if it still needs you.") : null,
           dec.queued ? h("div", { className: "st-lead" }, dec.queued + " task" + (dec.queued === 1 ? "" : "s") + " you restarted "
             + (dec.queued === 1 ? "is" : "are") + " starting again a few at a time. One comes back here only if it stops again.") : null,
           dMsg._many ? h("div", { className: "st-lead" + (dMsg._many.ok ? "" : " st-err") , role: "status" }, dMsg._many.text) : null,
           cards.length === 0
-            ? h("div", { className: "st-empty st-clear" }, h("div", { className: "st-clear-h" }, "Nothing needs you right now."),
+            ? h("div", { className: "st-empty st-clear" }, h("div", { className: "st-clear-h" }, unsure ? "Nothing to show, but this could not be checked just now." : "Nothing needs you right now."),
                 done.length ? done[done.length - 1] + " " : "", "Your team is handling the rest. Anything that needs a decision shows up here with buttons.")
             : h("div", { className: "st-cards" },
                 h("div", { className: "st-cleanup" },
@@ -509,7 +523,7 @@
         return h("div", { className: "st-listpane" },
           filters(), doneNote(),
           filter === "attn" && cards ? null : bulkBar(),
-          filter === "attn" && cards && up !== false && list && list.connected !== false ? decisionPane()
+          filter === "attn" && cards && (cards.length || (up !== false && list && list.connected !== false)) ? decisionPane()
           : up === false ? h("div", { className: "st-empty" }, "Team management is starting. Tasks will appear once it's up.")
             : list == null ? h("div", { className: "st-empty" }, err ? "Couldn't load tasks. Try again in a minute." : "Loading…")
             : list.connected === false ? h("div", { className: "st-empty" }, "Your team isn't linked yet. ",
@@ -615,7 +629,7 @@
       }
 
       function blockedLabel(b) {
-        var m = tasks.filter(function (t) { return t.key === b.issue_key; })[0];
+        var m = tasks.filter(function (t) { return t.key === b.issue_key || t.id === b.issue_key; })[0];
         if (m && m.title) return m.title;
         return b.issue_key ? ("Task " + b.issue_key) : "A task";
       }
@@ -643,6 +657,15 @@
         header(),
         err ? h("div", { className: "st-msgbar st-err" }, err) : null,
         blockedBanner(),
+        // Board view: the decisions sit above the board, since most of them (an email, a vault
+        // request, a new computer) are not tasks and have no column. Folded when there are many,
+        // so the board stays in view.
+        view === "board" && cards && cards.length ? h("div", { className: "st-board-dec" },
+            h("div", { className: "st-board-dec-h" },
+              h("span", null, needTotal + (needTotal === 1 ? " decision is" : " decisions are") + " waiting on you"),
+              cards.length > 2 ? h("button", { type: "button", className: "st-linkbtn", "aria-expanded": bdOpen,
+                onClick: function () { setBdOpen(!bdOpen); } }, bdOpen ? "Hide them" : "Answer them here") : null),
+            bdOpen || cards.length <= 2 ? decisionPane() : null) : null,
         view === "board"
           ? h("div", { className: "st-boardwrap" }, boardPane(), sel ? h("div", { className: "st-bdetail" }, detailPane()) : null)
           : h("div", { className: "st-cols" }, listPane(), detailPane()),

@@ -29,15 +29,13 @@
       });
     }
 
-    function attentionCount(att) {
-      if (att == null) return null;
-      if (typeof att === "number") return att;
-      var keys = ["total", "count", "pending", "waiting", "open", "needsAttention"];
-      for (var i = 0; i < keys.length; i++) if (typeof att[keys[i]] === "number") return att[keys[i]];
-      // sum numeric leaf values as a fallback
-      var sum = 0, found = false;
-      try { Object.keys(att).forEach(function (k) { if (typeof att[k] === "number") { sum += att[k]; found = true; } }); } catch (e) {}
-      return found ? sum : null;
+    // "Waiting on you" is the same count every page shows: decisions the owner can answer.
+    // (It used to be the team board's raw attention total, which also counts alerts and work
+    // the lead agent is already sorting out.)
+    function waitingCount(ov) {
+      var o = ov && ov.owner;
+      if (!o || o.decisions == null) return null;
+      return String(o.decisions) + (o.checked === false ? "+" : "");
     }
 
     function pcUrl() { var L = window.__SCT_LINKS__; if (L && L.paperclip) return L.paperclip; return location.protocol + "//" + location.hostname + ":3100/"; }
@@ -274,7 +272,7 @@
       var mode = status ? status.mode : null;
       var connected = status ? status.connected : false;
       var agents = ov && ov.agents ? ov.agents : [];
-      var att = ov ? attentionCount(ov.attention) : null;
+      var att = waitingCount(ov);
 
       function stat(label, val, accent) {
         return h("div", { className: "so-stat" },
@@ -370,7 +368,8 @@
 
         up && connected ? h("div", { className: "so-stats" },
           stat("Managed agents", ov ? String(agents.length) : "—"),
-          stat("Waiting on you", att == null ? "—" : String(att), true),
+          h("a", { href: "/tasks" + (location.search || ""), className: "so-stat-link", title: "Answer them on the Tasks page" },
+            stat("Waiting on you", att == null ? "—" : att, true)),
           stat("Mode", mode === "external" ? "External" : "Bundled")) : null,
 
         up && connected && mode !== "external" && company && String(company.status).toLowerCase() === "paused"
@@ -478,7 +477,9 @@
                     h("span", { className: "so-agent-name" }, a.name),
                     h("span", { className: "so-agent-right" },
                       a.role ? h("span", { className: "so-agent-role" + (a.role === "ceo" ? " ceo" : "") }, String(a.role).toUpperCase()) : null,
-                      a.status ? h("span", { className: "so-agent-state" + (isPaused(a) ? " paused" : "") }, String(a.status)) : null,
+                      a.status ? h("span", { className: "so-agent-state" + (isPaused(a) ? " paused" : "") + (a.down ? " down" : ""),
+                        title: a.down ? "Not working: " + (a.down_why || "") + ". See the card on the Tasks page." : null },
+                        a.down ? "Not working" : (ST[String(a.status).toLowerCase()] || [0, String(a.status)])[1]) : null,
                       mode !== "external" && a.status
                         ? h("button", { className: "so-runbtn" + (isPaused(a) ? " resume" : ""), disabled: runBusy === a.id,
                             title: isPaused(a) ? "Let Paperclip assign and run work for this agent" : "Stop this agent from picking up new work",

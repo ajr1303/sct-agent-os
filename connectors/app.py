@@ -1690,6 +1690,14 @@ def team_list(_auth=Depends(require_auth)):
     for r in rows:
         r.update(models.get(str(r["id"])) or {"model": None, "provider": None, "hermes_version": None,
                                               "model_ok": False, "model_error": None, "model_checked_at": None})
+    try:      # an agent the watch found not working stays "idle" on the board: say so here too
+        down = _agents_down()
+        for r in rows:
+            rec = down.get(str(r["id"]))
+            if rec and not rec.get("paused"):
+                r["down"], r["down_why"] = True, rec.get("why") or "its runs do not finish"
+    except Exception:
+        pass
     rows.sort(key=lambda r: str(r["name"]).lower())
     return {"paperclip_up": True, "company_id": cid, "agents": rows[:200], "can_edit": _pc_mode() != "external"}
 
@@ -4260,10 +4268,25 @@ def _task_summary(hours=24):
     out += ["  - " + line(i) for i in done[:40]]
     if len(done) > 40:
         out.append("  ... and %d more" % (len(done) - 40))
-    out += ["", "Waiting on you: %d in total, %d new" % (len(waiting), len(waiting_new))]
-    out += ["  - " + line(i) for i in waiting_new[:25]]
-    if len(waiting_new) > 25:
-        out.append("  ... and %d more" % (len(waiting_new) - 25))
+    # "Waiting on you" is the same list the dashboard counts: decisions with a button, not every
+    # blocked or in-review task (most of those wait on another agent).
+    w = None
+    try:
+        w = _decisions()
+    except Exception:
+        pass
+    if w is None:
+        out += ["", "Waiting on you: could not be checked this time. Open Tasks to see."]
+    else:
+        cards = w["decisions"]
+        out += ["", "Waiting on you: %d%s" % (w["total"], "" if w["ok"] else " (the team board could not be read, so there may be more)")]
+        out += ["  - " + ("%s %s%s" % (c.get("key") or "", _clip(str(c.get("title") or ""), 110),
+                                       (" (%s)" % c["agent"]) if c.get("agent") else "")).strip() for c in cards[:25]]
+        if w["total"] > 25:
+            out.append("  ... and %d more" % (w["total"] - 25))
+    with_team = len(waiting) - len([i for i in waiting if w and str(i.get("id")) in set(w["issue_ids"])])
+    if with_team > 0:
+        out += ["", "Waiting on the team, not on you: %d" % with_team]
     out += ["", "In progress: %d" % len(working)]
     out += ["  - " + line(i) for i in working[:15]]
     if handed:
@@ -5274,7 +5297,7 @@ def _resume_why(a):
     reason = str(a.get("pauseReason") or "").lower()
     name = a.get("name") or "The agent"
     if reason == "company_paused":
-        return "the whole team is paused. Resume the team first (the button at the top of this page)."
+        return "the whole team is paused. Resume the team first (the button at the top of the Orchestration page)."
     if reason == "company_archived":
         return "the company is archived."
     if reason == "budget":
@@ -5516,21 +5539,35 @@ def agent_templates(_auth=Depends(require_auth)):
     return {"templates": out}
 
 
+def _overview_owner(out):
+    """What waits on the owner, for the Overview and Orchestration pages: the same count as
+    every other page. checked is False when the board could not be read, so the pages can say
+    "could not check" in place of a number that might be too low."""
+    try:
+        dec = _decisions()
+        out["owner"] = {"decisions": dec["total"], "checked": bool(dec["ok"]), "alerts": len(dec["alerts"]),
+                        "with_lead": dec["with_lead"], "lead": dec["lead"]}
+    except Exception:
+        out["owner"] = {"decisions": None, "checked": False, "alerts": 0, "with_lead": 0, "lead": None}
+    return out
+
+
 @app.get("/orchestration/overview")
 def orchestration_overview(_auth=Depends(require_auth)):
     if not _pc_up():
-        return {"paperclip_up": False, "mode": _pc_mode(), "agents": [], "attention": None, "note": "control plane not running"}
+        return _overview_owner({"paperclip_up": False, "mode": _pc_mode(), "agents": [], "attention": None,
+                                "note": "control plane not running"})
     out = {"paperclip_up": True, "mode": _pc_mode(), "company_id": None, "agents": [], "attention": None, "errors": []}
     try:
         cid = _pc_company_id()
         out["company_id"] = cid
     except PermissionError as e:
-        out["errors"].append(str(e)); return out
+        out["errors"].append(str(e)); return _overview_owner(out)
     except Exception as e:
-        out["errors"].append("companies: " + str(e)[:120]); return out
+        out["errors"].append("companies: " + str(e)[:120]); return _overview_owner(out)
     if not cid:
         out["errors"].append("No company found in Paperclip yet.")
-        return out
+        return _overview_owner(out)
     try:
         ag = _pc_get("/api/companies/" + str(cid) + "/agents")
         items = ag if isinstance(ag, list) else (ag.get("agents") or ag.get("data") or [])
@@ -5539,21 +5576,23 @@ def orchestration_overview(_auth=Depends(require_auth)):
                           "status": a.get("status") or a.get("state"),
                           "role": a.get("role"),
                           "title": a.get("title"),
-                          "reports_to": a.get("reportsTo")} for a in items][:50]
-    except Exception as e:
-        out["errors"].append("agents: " + str(e)[:120])
-    try:
-        att = _pc_get("/api/companies/" + str(cid) + "/attention/summary")
-        out["attention"] = att
-        try:
-            dec = _decisions()
-            if dec.get("ok"):
-                out["owner"] = {"decisions": len(dec["decisions"]), "alerts": len(dec["alerts"]),
-                                "with_lead": dec["with_lead"], "lead": dec["lead"]}
+                          "reports_to": a.get("reportsTo")} for a in items
+                         if str(a.get("status") or "").lower() != "terminated"][:200]
+        try:      # an agent the watch found not working stays "idle" on the board: say so here too
+            down = _agents_down()
+            for r in out["agents"]:
+                rec = down.get(str(r["id"]))
+                if rec and not rec.get("paused"):
+                    r["down"], r["down_why"] = True, rec.get("why") or "its runs do not finish"
         except Exception:
             pass
     except Exception as e:
+        out["errors"].append("agents: " + str(e)[:120])
+    try:
+        out["attention"] = _pc_get("/api/companies/" + str(cid) + "/attention/summary")
+    except Exception as e:
         out["errors"].append("attention: " + str(e)[:120])
+    _overview_owner(out)
     try:
         # Paperclip's own 14-day picture: how many agent runs, how they ended, open work.
         d = _pc_get("/api/companies/" + str(cid) + "/dashboard")
@@ -5610,7 +5649,28 @@ def _norm_comment(c):
 # of them wait on another agent. Paperclip keeps its own list of what needs a person;
 # this turns that list, plus the questions agents ask through need_owner_input, into
 # short cards the owner answers with a button. Everything else is "with the team".
-_DEC_CACHE = {}
+class _DecCache(dict):
+    """The 20-second copy of what waits on the owner. Clearing it also drops the Overview
+    summary and the Live picture, which carry the same count: one change, every page."""
+    def clear(self):
+        super().clear()
+        _waiting_changed()
+
+    def pop(self, *a):
+        r = super().pop(*a)
+        _waiting_changed()
+        return r
+
+
+def _waiting_changed():
+    for name in ("_SUMMARY_CACHE", "_LOCAL_CARDS"):
+        c = globals().get(name)
+        if isinstance(c, dict):
+            c.clear()
+
+
+_DEC_CACHE = _DecCache()
+_LOCAL_CARDS = {}        # the cards that come from this server's own tables, kept for a few seconds
 _DEC_ALERT_KINDS = {"failed_run": "Failed run", "agent_error_alert": "Agent error", "budget_alert": "Budget",
                     "recovery_action": "Recovery", "join_request": "Join request", "productivity_review": "Review"}
 _BTN_APPROVE = {"id": "approve", "label": "Approve", "style": "primary"}
@@ -5853,12 +5913,61 @@ def _ago(when):
     return _plural(mins // 1440, "day")
 
 
+def _dec_sort(c):
+    return (-1 if c["id"].startswith("down:") else   # the one thing that explains the rest comes first
+            {"decision": 0, "approval": 0, "interaction": 1, "review": 2, "problem": 2, "stuck": 3}.get(c["kind"], 4),
+            -(_ts(c.get("at")) or _now()).timestamp())
+
+
 def _decisions(fresh=False):
+    """Everything that waits on the owner, and the one list every page counts from.
+    Two parts: what the team board says (kept 20 seconds; 5 when the board could not be
+    read) and what sits in this server's own tables (emails, vault and device requests,
+    social posts, automations, new computers), which is read again every few seconds and
+    does not depend on the board at all.
+    ok is False when the board is set up but could not be read: the count is then a floor,
+    and pages say "could not check" instead of showing it as the whole truth."""
     hit = _DEC_CACHE.get("v")
-    if hit and not fresh and time.time() - hit[0] < 20:
-        return hit[1]
-    out = {"decisions": [], "alerts": [], "with_lead": 0, "queued": 0, "lead": None, "triage": _team_triage(), "issue_ids": [], "ok": False}
-    if not _pc_key() or not _pc_up():
+    if hit and not fresh and time.time() - hit[0] < (20 if hit[1].get("ok") else 5):
+        board = hit[1]
+    else:
+        try:
+            board = _decisions_board()
+        except HTTPException:
+            raise
+        except Exception:
+            board = _dec_blank()
+        dict.__setitem__(_DEC_CACHE, "v", (time.time(), board))
+    lhit = _LOCAL_CARDS.get("v")
+    if lhit and not fresh and time.time() - lhit[0] < 3:
+        local = lhit[1]
+    else:
+        local = _local_cards()
+        _LOCAL_CARDS["v"] = (time.time(), local)
+    out = dict(board)
+    cards = sorted(list(board["_cards"]) + local, key=_dec_sort)
+    out["total"] = len(cards)
+    out["decisions"] = cards[:DEC_CARDS_MAX]
+    out["issue_ids"] = [x for c in cards for x in ([c["issue_id"]] if c.get("issue_id") else []) + list(c.get("_copies") or [])]
+    out["issue_keys"] = [c["key"] for c in cards if c.get("key")]
+    return out
+
+
+DEC_CARDS_MAX = 120
+
+
+def _dec_blank():
+    return {"_cards": [], "decisions": [], "alerts": [], "with_lead": 0, "queued": 0, "lead": None, "triage": _team_triage(),
+            "issue_ids": [], "issue_keys": [], "total": 0, "ok": False}
+
+
+def _decisions_board():
+    """The board's part of _decisions(): its cards are in "_cards"."""
+    out = _dec_blank()
+    if not _pc_key():
+        out["ok"] = True         # no team board on this install: nothing there to check
+        return out
+    if not _pc_up():
         return out
     cid = _pc_company_id()
     if not cid:
@@ -5867,11 +5976,12 @@ def _decisions(fresh=False):
     names = {str(a.get("id")): a.get("name") or "Agent" for a in agents}
     lead = _lead_agent(agents)
     out["lead"] = (lead.get("name") or "the lead agent") if lead else None
-    waiting = {}
+    waiting, waiting_ok = {}, False
     try:
         for i in _list(_pc_get("/api/companies/" + str(cid) + "/issues?status=in_review,blocked&sortField=updated&sortDir=desc&limit=200"), "issues"):
             if isinstance(i, dict) and i.get("id"):
                 waiting[str(i["id"])] = i
+        waiting_ok = len(waiting) < 200      # at the limit the list is cut, so a missing task proves nothing
     except Exception:
         pass
     try:
@@ -5903,8 +6013,13 @@ def _decisions(fresh=False):
 
     # 1. Questions agents asked through need_owner_input: the fullest cards.
     for iid, a in asks.items():
-        if waiting and (iid not in waiting or str(waiting[iid].get("status")) != "blocked"):
-            _ask_close(iid)      # answered or closed some other way
+        # A question whose task is no longer blocked was answered or closed some other way.
+        # Only when the list was really read: an empty list after a failed read proves nothing,
+        # and an empty list after a good read means every question is settled.
+        if waiting_ok and (iid not in waiting or str(waiting[iid].get("status")) != "blocked"):
+            _ask_close(iid)
+            continue
+        if not waiting_ok and waiting and iid not in waiting:
             continue
         c = issue_bits(iid)
         c.update({"id": "ask:" + iid, "kind": "decision", "tag": "Decision", "at": a.get("at"),
@@ -6091,16 +6206,29 @@ def _decisions(fresh=False):
                       "summary": _clip(re.sub(r"\s+", " ", body), 900), "question": "",
                       "recommendation": "" if rec.get("paused") else "Fix the cause first, then press Try it now.",
                       "buttons": btns, "ref": ("down", aid, "")})
-    for r in _action_rows("status='pending'"):
-        label = BA.CATALOG.get(r["app"], {}).get("label", r["app"])
-        when = (" It would run %s (your time)." % _when_words(r["run_at"])) if r["run_at"] else " It would run as soon as you approve."
-        cards.append({"id": "action:%d" % r["id"], "kind": "approval", "tag": "Action · " + label, "issue_id": None,
-                      "key": r["issue_key"] or "", "title": _clip("%s: %s" % (r["action"].replace("_", " ").capitalize(), r["target"]), 160),
-                      "agent": r["agent"], "at": r["created_at"],
-                      "summary": _clip("%s %s%s" % (r["why"], r["detail"], when), 900),
-                      "question": "Approve this?" if not r["run_at"] else "Approve this for %s?" % _when_words(r["run_at"]),
-                      "recommendation": "Agent OS runs exactly this, then checks the device came back and reports the result.",
-                      "buttons": [_BTN_APPROVE, _BTN_DECLINE], "ref": ("action", str(r["id"]), "")})
+    out["_cards"] = cards
+    out["alerts"] = out["alerts"][:60]
+    out["ok"] = out["ok"] and waiting_ok
+    return out
+
+
+def _local_cards():
+    """Cards from this server's own tables. None of them needs the team board, so they are
+    there when the board is down or was never set up."""
+    cards = []
+    try:
+        for r in _action_rows("status='pending'"):
+            label = BA.CATALOG.get(r["app"], {}).get("label", r["app"])
+            when = (" It would run %s (your time)." % _when_words(r["run_at"])) if r["run_at"] else " It would run as soon as you approve."
+            cards.append({"id": "action:%d" % r["id"], "kind": "approval", "tag": "Action · " + label, "issue_id": None,
+                          "key": r["issue_key"] or "", "title": _clip("%s: %s" % (r["action"].replace("_", " ").capitalize(), r["target"]), 160),
+                          "agent": r["agent"], "at": r["created_at"],
+                          "summary": _clip("%s %s%s" % (r["why"], r["detail"], when), 900),
+                          "question": "Approve this?" if not r["run_at"] else "Approve this for %s?" % _when_words(r["run_at"]),
+                          "recommendation": "Agent OS runs exactly this, then checks the device came back and reports the result.",
+                          "buttons": [_BTN_APPROVE, _BTN_DECLINE], "ref": ("action", str(r["id"]), "")})
+    except Exception:
+        pass
     try:
         for o in _mail_out_rows("status IN ('pending','failed')"):
             cards.append({"id": "mail:%d" % o["id"], "kind": "approval", "tag": "Email · " + o["mailbox"], "issue_id": None, "key": o["issue_key"] or "",
@@ -6129,20 +6257,85 @@ def _decisions(fresh=False):
                           "buttons": [_BTN_APPROVE, _BTN_DECLINE], "ref": ("vault", str(q["id"]), "")})
     except Exception:
         pass
-    cards.sort(key=lambda c: (-1 if c["id"].startswith("down:") else   # the one thing that explains the rest comes first
-                              {"decision": 0, "approval": 0, "interaction": 1, "review": 2, "problem": 2, "stuck": 3}.get(c["kind"], 4),
-                              -(_ts(c.get("at")) or _now()).timestamp()))
-    out["decisions"] = cards[:120]
-    out["alerts"] = out["alerts"][:60]
-    out["issue_ids"] = [c["issue_id"] for c in cards if c.get("issue_id")]
-    _DEC_CACHE["v"] = (time.time(), out)
-    return out
+    cards += _local_cards_more()
+    return cards
+
+
+def _local_cards_more():
+    """Approvals that used to show only on their own page: social posts and changes,
+    automations an agent built, and computers that enrolled themselves."""
+    cards = []
+    try:
+        for d in _soc_drafts("status='pending'"):
+            accs = ", ".join(("%s%s" % (a.get("name") or a.get("platform") or "an account", (" (" + a["where"] + ")") if a.get("where") else ""))
+                             for a in d["accounts"]) or "your social accounts"
+            cards.append({"id": "social:%d" % d["id"], "kind": "approval", "tag": "Social post", "issue_id": None, "key": "",
+                          "title": _clip("Post to %s: %s" % (accs, re.sub(r"\s+", " ", d["text"])), 160),
+                          "agent": d["agent"] or None, "at": d["created_at"],
+                          "summary": _clip(((d["why"] + "\n\n") if d["why"] else "") + d["text"]
+                                           + (("\n\nLast try failed: " + d["result"]) if d["result"] else ""), 2400),
+                          "question": ("Schedule this for %s?" % d["run_at_words"]) if d["run_at_words"] else "Post this now?",
+                          "recommendation": "Approve posts it exactly as written. To change the wording, the picture or the time first, open the Social page.",
+                          "buttons": [dict(_BTN_APPROVE, label="Approve and post"), _BTN_DECLINE], "ref": ("social", str(d["id"]), "")})
+    except Exception:
+        pass
+    try:
+        for c in _soc_changes():
+            cards.append({"id": "socialchange:%d" % c["id"], "kind": "approval", "tag": "Social change", "issue_id": None, "key": "",
+                          "title": _clip(c["summary"], 160), "agent": c["agent"] or None, "at": c["created_at"],
+                          "summary": _clip((c["why"] or "") + (("\n\nLast try failed: " + c["result"]) if c["result"] else ""), 900),
+                          "question": "Make this change?", "recommendation": "",
+                          "buttons": [_BTN_APPROVE, _BTN_DECLINE], "ref": ("socialchange", str(c["id"]), "")})
+    except Exception:
+        pass
+    try:
+        with closing(get_db()) as con:
+            wf = con.execute("SELECT id, workflow_name, summary, requested_by, created_at FROM workflow_requests "
+                             "WHERE status='pending' ORDER BY id DESC LIMIT 40").fetchall()
+            comps = con.execute("SELECT id, name, os, created_at FROM computers WHERE status='pending' ORDER BY id DESC LIMIT 40").fetchall()
+        for rid, name, summary, who, at in wf:
+            cards.append({"id": "workflow:%d" % rid, "kind": "approval", "tag": "Automation", "issue_id": None, "key": "",
+                          "title": _clip("Switch on the automation: %s" % (name or "a new workflow"), 160), "agent": who or None, "at": at,
+                          "summary": _clip(summary or "An agent built this workflow and asks to switch it on.", 900),
+                          "question": "Switch it on?",
+                          "recommendation": "It stays off until you approve. You can open it on the Automations page first.",
+                          "buttons": [dict(_BTN_APPROVE, label="Approve and switch on"), _BTN_DECLINE], "ref": ("workflow", str(rid), "")})
+        for cid2, name, osk, at in comps:
+            cards.append({"id": "computer:%d" % cid2, "kind": "approval", "tag": "New computer", "issue_id": None, "key": "",
+                          "title": _clip("%s asks to report to My devices" % name, 160), "agent": None, "at": at,
+                          "summary": "A %s computer called %s enrolled with your enrollment key. Its reports are held back until you approve it."
+                                     % ("Windows" if osk == "windows" else "Linux", name),
+                          "question": "Is this one of your computers?",
+                          "recommendation": "Approve only if you or your technician set it up. Decline removes it and refuses its reports.",
+                          "buttons": [_BTN_APPROVE, dict(_BTN_DECLINE, label="Decline and remove")], "ref": ("computer", str(cid2), "")})
+    except Exception:
+        pass
+    return cards
+
+
+_LOCAL_CARD_TYPES = ("vault", "mail", "action", "social", "socialchange", "workflow", "computer")
+
+
+def _waiting_public(d=None):
+    """The count every page shows, in one shape: {"count", "ok", "first"}.
+    count is None when even the list could not be built."""
+    try:
+        d = d or _decisions()
+    except Exception:
+        return {"count": None, "ok": False, "first": None}
+    c = (d["decisions"] or [None])[0]
+    return {"count": d["total"], "ok": bool(d["ok"]),
+            "first": None if not c else {"tag": c.get("tag") or "Decision", "agent": c.get("agent") or "",
+                                         "text": _clip(c.get("question") or c.get("title") or c.get("summary") or "", 170)}}
 
 
 def _dec_public(d):
-    return {"decisions": [{k: v for k, v in c.items() if k != "ref" and not k.startswith("_")} for c in d["decisions"]], "alerts": d["alerts"],
+    ext = _pc_mode() == "external"
+    # In read-only mode the board's own cards cannot be answered here; the ones from this server can.
+    return {"decisions": [dict({k: v for k, v in c.items() if k != "ref" and not k.startswith("_")},
+                               can_act=(not ext) or c["ref"][0] in _LOCAL_CARD_TYPES) for c in d["decisions"]], "alerts": d["alerts"],
             "with_lead": d["with_lead"], "queued": d.get("queued", 0), "lead": d["lead"], "triage": d["triage"],
-            "can_act": _pc_mode() != "external"}
+            "ok": bool(d["ok"]), "total": d["total"], "can_act": _pc_mode() != "external"}
 
 
 # ---------------------------------------------------------------------------
@@ -6262,7 +6455,8 @@ def orchestration_summary(since: float = 0, until: float = 0, label: str = "toda
     if not (now <= u <= now + datetime.timedelta(days=2)):
         u = now + datetime.timedelta(hours=12)
     label = label if label in ("today", "yesterday", "week") else "today"
-    ck = (int(s.timestamp()) // 60, label)
+    wait = _waiting_public()
+    ck = (int(s.timestamp()) // 60, label, wait["count"], wait["ok"])     # a new count is a new summary
     hit = _SUMMARY_CACHE.get(ck)
     if hit and time.time() - hit[0] < 60:
         return hit[1]
@@ -6270,6 +6464,7 @@ def orchestration_summary(since: float = 0, until: float = 0, label: str = "toda
            "day": [], "day_more": 0}
     if not _pc_up() or not _pc_key():
         out["text"] = "Your team's board is not connected yet, so there is nothing to summarize."
+        out["numbers"] = {"need_you": wait["count"], "need_checked": wait["ok"]}
         return out
     try:
         cid = _pc_company_id()
@@ -6297,20 +6492,20 @@ def orchestration_summary(since: float = 0, until: float = 0, label: str = "toda
     done_plus = len(done) == len(done_rows) == 200
     prog = issues("?status=in_progress&sortField=updated&sortDir=desc&limit=200")
     titles = {i.get("id"): (i.get("title") or "", i.get("identifier") or "") for i in done_rows + prog}
-    need, oldest_wait, notices = 0, None, 0
+    need, oldest_wait, notices, need_ok = 0, None, 0, False
     try:
         dec = _decisions()
-        if dec.get("ok"):
-            # Only cards the owner can answer count as "need you". Alerts (a failed run, an agent
-            # error the system is already retrying) have no button and cannot be cleared by the
-            # owner, so counting them left the number stuck above zero.
-            cards = list(dec.get("decisions") or [])
-            notices = len(dec.get("alerts") or [])
-            need = len(cards)
-            for c in cards:
-                d = _ts(c.get("at") or c.get("createdAt") or c.get("since"))
-                if d and (oldest_wait is None or d < oldest_wait):
-                    oldest_wait = d
+        # Only cards the owner can answer count as "need you". Alerts (a failed run, an agent
+        # error the system is already retrying) have no button and cannot be cleared by the
+        # owner, so counting them left the number stuck above zero.
+        cards = list(dec.get("decisions") or [])
+        notices = len(dec.get("alerts") or [])
+        need = dec["total"]
+        need_ok = bool(dec.get("ok"))
+        for c in cards:
+            d = _ts(c.get("at") or c.get("createdAt") or c.get("since"))
+            if d and (oldest_wait is None or d < oldest_wait):
+                oldest_wait = d
     except Exception:
         pass
     try:
@@ -6352,7 +6547,8 @@ def orchestration_summary(since: float = 0, until: float = 0, label: str = "toda
             a = ("Your team is working on %s %s; nothing is finished yet." % (_plural(len(prog), "task"), when)) if prog \
                 else "No tasks were finished %s." % when
         sents.append(a)
-        sents.append("%s waiting on you." % (_plural(need, "decision is", "decisions are")) if need else "Nothing is waiting on you.")
+        sents.append("%s waiting on you%s." % (_plural(need, "decision is", "decisions are"), "" if need_ok else ", and the board could not be checked for more")
+                     if need else "Nothing is waiting on you." if need_ok else "I could not check what is waiting on you.")
         if down:
             sents.append("%s stopped and need%s a look." % (_join_names(down), "s" if len(down) == 1 else ""))
         elif runs["ratio"] and runs["ratio"] >= 1.8 and runs["heavy"]:
@@ -6364,7 +6560,7 @@ def orchestration_summary(since: float = 0, until: float = 0, label: str = "toda
         elif cleared:
             sents.append("%s stopped and %s restarted automatically." % (_join_names(cleared), "was" if len(cleared) == 1 else "were"))
     out["text"] = " ".join(sents[:3])
-    out["numbers"] = {"finished": nd, "in_progress": len(prog), "need_you": need,
+    out["numbers"] = {"finished": nd, "in_progress": len(prog), "need_you": need, "need_checked": need_ok,
                       "spent": round(spent, 2) if spent is not None else None,
                       "tokens": int(runs["tokens"]) if spent is None else None}
     for x in runs["heavy"][:3]:
@@ -6410,8 +6606,6 @@ def _join_names(xs):
 
 @app.get("/orchestration/decisions")
 def decisions_get(_auth=Depends(require_auth)):
-    if not _pc_key():
-        return {"decisions": [], "alerts": [], "with_lead": 0, "lead": None, "triage": _team_triage(), "can_act": False}
     try:
         return _dec_public(_decisions())
     except PermissionError:
@@ -6491,11 +6685,12 @@ class DecisionAct(BaseModel):
 @app.post("/orchestration/decisions/act")
 def decisions_act(b: DecisionAct, _auth=Depends(require_auth)):
     """The owner pressed a button on a decision card."""
-    _task_writable()
     data = _decisions(fresh=True)
     card = next((c for c in data["decisions"] if c["id"] == b.id), None)
     if not card:
         raise HTTPException(status_code=404, detail="That item is no longer waiting. It may already be answered.")
+    if card["ref"][0] not in _LOCAL_CARD_TYPES:
+        _task_writable()         # the board's own cards need a board this install may write to
     act = (b.action or "").strip().lower()
     if act not in [x["id"] for x in card["buttons"]]:
         raise HTTPException(status_code=400, detail="That choice is not available for this item.")
@@ -6511,6 +6706,22 @@ def decisions_act(b: DecisionAct, _auth=Depends(require_auth)):
         return {"ok": True, "message": said}
     if typ == "mail":
         return {"ok": True, "message": _mail_decide(int(rid), act == "approve")}
+    if typ in ("social", "socialchange", "workflow", "computer"):
+        # The same code the item's own page runs, so both places always agree.
+        yes = act == "approve"
+        try:
+            if typ == "social":
+                r = social_draft_approve(int(rid), SocialDecide()) if yes else social_draft_decline(int(rid))
+            elif typ == "socialchange":
+                r = social_change_decide(int(rid), "approve" if yes else "decline")
+            elif typ == "workflow":
+                _decide_request(int(rid), yes)
+                r = {"message": "Approved. The automation is switched on." if yes else "Declined. It stays off."}
+            else:
+                r = computers_approve(int(rid)) if yes else computers_remove(int(rid))
+        finally:
+            _DEC_CACHE.clear()
+        return {"ok": True, "message": (r or {}).get("message") or ("Approved." if yes else "Declined.")}
     if typ == "action":
         rows = _action_rows("id=? AND status='pending'", (int(rid),))
         if not rows:
@@ -6878,16 +7089,25 @@ def list_tasks(agent: str = "", _auth=Depends(require_auth)):
     except Exception:
         pass
     # Who each waiting task waits on: the owner (a decision card exists) or the team.
-    need = None
+    # A task is the owner's when a card points at it, whatever its status and whether the card
+    # is about the task itself or about an email, a vault or a device request made for it.
+    # When the list could not be checked, a waiting task is "unknown", never a guess.
+    need, need_keys = None, set()
     try:
         dec = _decisions()
+        need_keys = set(dec["issue_keys"])
+        mine = set(dec["issue_ids"])
         if dec.get("ok"):
-            need = set(dec["issue_ids"])
+            need = mine
     except Exception:
-        need = None
+        need, mine = None, set()
     for t in tasks:
-        if str(t.get("status") or "").lower() in ("blocked", "in_review"):
-            t["waiting_on"] = "owner" if (need is None or t["id"] in need) else "team"
+        waits = str(t.get("status") or "").lower() in ("blocked", "in_review")
+        if t["id"] in mine or (t.get("key") and t["key"] in need_keys):
+            if waits or str(t.get("status") or "").lower() not in ("done", "cancelled"):
+                t["waiting_on"] = "owner"
+        elif waits:
+            t["waiting_on"] = "team" if need is not None else "unknown"
     # How much was really finished: the list only carries the newest 60 done tasks. The
     # page counts "today" in the owner's own time zone from these finish times.
     done_counts = None
@@ -7012,6 +7232,9 @@ def task_set_status(key: str, body: TaskStatus, _auth=Depends(require_auth)):
     if st not in _OWNER_TASK_STATUS:
         raise HTTPException(status_code=400, detail="Status must be one of: done, todo, cancelled.")
     d = _pc_send("PATCH", "/api/issues/" + _safe_id(key), {"status": st}, what=_OWNER_TASK_STATUS[st])
+    if isinstance(d, dict) and d.get("id") and st in ("done", "cancelled"):
+        _ask_close(d["id"])      # a question on a task the owner just closed is settled
+    _DEC_CACHE.clear()
     return {"ok": True, "status": (d.get("status") if isinstance(d, dict) else None) or st}
 
 
@@ -7041,12 +7264,15 @@ def task_bulk_status(body: TaskBulk, _auth=Depends(require_auth)):
     done, failed = 0, []
     for k in keys:
         try:
-            _pc_send("PATCH", "/api/issues/" + _safe_id(k), {"status": st, "comment": note}, what=_OWNER_TASK_STATUS[st])
+            d = _pc_send("PATCH", "/api/issues/" + _safe_id(k), {"status": st, "comment": note}, what=_OWNER_TASK_STATUS[st])
+            if isinstance(d, dict) and d.get("id"):
+                _ask_close(d["id"])
             done += 1
         except HTTPException as e:
             failed.append({"key": k, "error": str(e.detail)[:160]})
         except Exception as e:
             failed.append({"key": k, "error": _scrub_secrets(str(e))[:160]})
+    _DEC_CACHE.clear()
     return {"ok": done, "failed": failed, "status": st}
 
 
@@ -9617,6 +9843,11 @@ def live_view(_auth=Depends(require_auth)):
         out["counts"] = dict(out["counts"], done_week=len(dn[1]))
         out["done_times"] = dn[1]
     out["age"] = round(time.time() - _LIVE_CACHE["v"][0], 1)
+    w = _waiting_public()
+    if w["count"] is not None:
+        out["needs"] = {"count": w["count"], "first": w["first"], "checked": w["ok"]}
+        if isinstance(out.get("counts"), dict):
+            out["counts"] = dict(out["counts"], waiting=w["count"])
     return out
 
 
@@ -12674,8 +12905,11 @@ def _mail_decide(oid, approve):
     with _mail_send_lock:                           # a double press must not send twice
         if not _mail_out_rows("id=? AND status IN ('pending','failed')", (o["id"],)):
             return "That email has already been sent."
-        _mail_out_set(o["id"], status="sending")
-        err = _mail_send(o)
+        _mail_out_set(o["id"], status="sending", decided_at=_now().isoformat())    # the time lets a cut-off send be found
+        try:
+            err = _mail_send(o)
+        except Exception as e:      # never leave it "sending": the owner must see it failed
+            err = "Sending stopped unexpectedly: " + _scrub_secrets(str(e))[:200]
         if err:
             _mail_out_set(o["id"], status="failed", error=err[:400])
             raise HTTPException(status_code=502, detail=err)
@@ -12730,10 +12964,29 @@ def _mail_out_public(o):
     return {k: o[k] for k in ("id", "mailbox", "kind", "to_addr", "subject", "body", "agent", "why", "issue_key", "status", "error", "created_at", "decided_at")}
 
 
+MAIL_SENDING_MAX_MIN = 5         # a send takes seconds; one still "sending" after this was cut off
+
+
+def _mail_unstick():
+    """An email left in "sending" by a restart or a crash mid-send goes back to the owner as
+    failed, with the reason, in place of sitting where no page shows it."""
+    try:
+        cut = (_now() - datetime.timedelta(minutes=MAIL_SENDING_MAX_MIN)).isoformat()
+        with closing(get_db()) as con:
+            n = con.execute("UPDATE mail_outbox SET status='failed', error=? WHERE status='sending' AND coalesce(decided_at, created_at) < ?",
+                            ("Sending was interrupted before it finished. Check the Sent folder before you approve it again.", cut)).rowcount
+            con.commit()
+        if n:
+            _DEC_CACHE.clear()
+    except Exception:
+        pass
+
+
 @app.get("/mailboxes/outbox")
 def mail_outbox(_auth=Depends(require_auth)):
     """Email agents have written: what is waiting for the owner, then what was recently decided."""
-    return {"waiting": [_mail_out_public(o) for o in _mail_out_rows("status IN ('pending','failed','sending')")],
+    _mail_unstick()
+    return {"waiting": [_mail_out_public(o) for o in _mail_out_rows("status IN ('pending','failed')")],
             "recent": [_mail_out_public(o) for o in _mail_out_rows("status IN ('sent','declined')")[:12]]}
 
 
@@ -15723,7 +15976,7 @@ def _brief():
         dec = _decisions()
         if dec.get("ok"):
             cards = list(dec.get("decisions") or [])
-            facts["need"] = len(cards)
+            facts["need"] = dec["total"]
             cards.sort(key=lambda c: str(c.get("at") or c.get("createdAt") or c.get("since") or "~"))
             facts["need_first"] = _clip(str((cards[0].get("title") if cards else "") or ""), 70)
     except Exception:

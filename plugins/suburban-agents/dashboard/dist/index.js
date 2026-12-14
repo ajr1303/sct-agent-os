@@ -41,7 +41,9 @@
     var ROLES = [["general", "General"], ["ceo", "CEO"], ["cto", "CTO"], ["cmo", "CMO"], ["cfo", "CFO"], ["security", "Security"], ["engineer", "Engineer"], ["designer", "Designer"], ["pm", "PM"], ["qa", "QA"], ["devops", "DevOps"], ["researcher", "Researcher"]];
     var ST = { running: ["sg-run", "Working"], active: ["sg-ok", "Ready"], idle: ["sg-ok", "Ready"], paused: ["sg-off", "Paused"],
                error: ["sg-warn", "Needs attention"], pending_approval: ["sg-warn", "Awaiting approval"] };
-    function st(a) { return ST[String(a.status || "").toLowerCase()] || ["sg-off", a.status || "Unknown"]; }
+    // An agent the watch found not working stays "idle" on the board. Tasks shows a card for it,
+    // so this page must not call it Ready.
+    function st(a) { return a.down ? ["sg-warn", "Not working"] : (ST[String(a.status || "").toLowerCase()] || ["sg-off", a.status || "Unknown"]); }
     function roleLabel(r) { for (var i = 0; i < ROLES.length; i++) if (ROLES[i][0] === r) return ROLES[i][1]; return r || "General"; }
     // --- Droid avatars ---------------------------------------------------------------
     // Every agent gets a small droid: its body comes from the job it does and its
@@ -319,7 +321,12 @@
         var act = String(det.status).toLowerCase() === "paused" ? "resume" : "pause";
         setBusy(true); setMsg(null);
         api("/orchestration/agents/" + encodeURIComponent(sel) + "/" + act, { method: "POST" })
-          .then(function () { return Promise.all([api("/orchestration/team/" + encodeURIComponent(sel)), load()]); })
+          .then(function (a) {
+            // The board can accept a resume and still hold the agent. Say why, as Orchestration does.
+            if (act === "resume" && a && a.resumed === false) setMsg({ ok: false, text: det.name + " is not resumed yet: " + (a.why || "the board still holds it.") +
+              (a.retrying ? " Agent OS keeps trying and switches it on as soon as the board allows." : "") });
+            return Promise.all([api("/orchestration/team/" + encodeURIComponent(sel)), load()]);
+          })
           .then(function (r) { setBusy(false); setDet(Object.assign({}, det, { status: r[0].status, pause_reason: r[0].pause_reason })); })
           .catch(function (e2) { setBusy(false); setMsg({ ok: false, text: String(e2.message || e2) }); });
       }
