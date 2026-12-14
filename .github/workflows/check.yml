@@ -36,6 +36,10 @@ jobs:
           if python3 -m pyflakes connectors/*.py voice/*.py renderer/*.py | grep "undefined name"; then
             echo "A name is used but never defined (see above)."; exit 1
           fi
+      - name: every page counts "waiting on you" from one list
+        run: |
+          python3 -m pip install --quiet -r connectors/requirements.txt
+          python3 tests/test_waiting_count.py
       - name: dashboard scripts parse
         run: |
           for f in plugins/*/dashboard/dist/index.js brand/*.js; do

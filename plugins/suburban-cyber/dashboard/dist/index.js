@@ -96,7 +96,7 @@
       }
       useEffect(function () {
         load(range);
-        var t = setInterval(function () { load(range); }, 120000);
+        var t = setInterval(function () { load(range); }, 20000);      // same pace as the panel below, so the two never disagree for long
         return function () { clearInterval(t); };
       }, [range]);
       function clock(iso) { try { return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); } catch (e) { return ""; } }
@@ -116,7 +116,8 @@
         var tiles = data.ok && !data.quiet ? h("div", { className: "sc-sum-nums" },
           h("div", { className: "sc-sum-num" }, h("span", null, "Finished"), h("b", null, String(n.finished == null ? "0" : n.finished))),
           h("div", { className: "sc-sum-num" }, h("span", null, "In progress"), h("b", null, String(n.in_progress || 0))),
-          h("a", { className: "sc-sum-num" + (n.need_you ? " warn" : ""), href: "/tasks" + q }, h("span", null, "Need you"), h("b", null, String(n.need_you || 0))),
+          h("a", { className: "sc-sum-num" + (n.need_you ? " warn" : ""), href: "/tasks" + q }, h("span", null, "Need you"), h("b", { title: n.need_checked === false ? "The team board could not be read just now, so there may be more." : null },
+            n.need_you == null ? "—" : String(n.need_you) + (n.need_checked === false ? "+" : ""))),
           n.spent != null
             ? h("div", { className: "sc-sum-num" }, h("span", null, "Spent"), h("b", null, money(n.spent)))
             : h("div", { className: "sc-sum-num" }, h("span", null, "AI usage"), h("b", null, big(n.tokens) + " tokens"))) : null;
@@ -317,7 +318,6 @@
       var recent = (sessions || []).slice(0, 6);
       var today = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
 
-      var ATT_KINDS = [["approval", "Approvals"], ["decision", "Decisions"], ["review", "Reviews"], ["failed_run", "Failed runs"], ["budget_alert", "Budget alerts"], ["agent_error_alert", "Agent errors"], ["blocker_attention", "Blockers"], ["join_request", "Join requests"], ["recovery_action", "Recovery actions"], ["productivity_review", "Productivity reviews"], ["issue_thread_interaction", "Messages"]];
       function orchHref() { return "/orchestration" + (location.search || ""); }
       // What the last backup actually did, not what is scheduled.
       function backupLine(b) {
@@ -332,31 +332,24 @@
       }
       function waitingBody() {
         if (pcOv == null) return h("div", { className: "sc-empty" }, "Checking the control plane…");
-        if (!pcOv.paperclip_up) return h("div", { className: "sc-empty" }, h("span", null, "Control plane is off. ", h("a", { href: orchHref(), className: "sc-link" }, "Set it up in Orchestration →")));
-        var att = pcOv.attention, own = pcOv.owner;
-        // Decisions for the owner, separated from alerts and from work the team is sorting out.
-        if (own) {
-          var tasksHref = "/tasks" + (location.search || "");
-          return h("div", null,
-            h("div", { className: "sc-wait-total" }, own.decisions === 0 ? "Nothing needs you right now" : own.decisions + " decision" + (own.decisions === 1 ? "" : "s") + " waiting for you"),
-            h("div", { className: "sc-wait-rows" },
-              own.with_lead ? h("div", { className: "sc-wait-row" }, h("span", { className: "sc-wait-n" }, own.with_lead), h("span", null, "With " + (own.lead || "your lead agent") + " to sort out first")) : null,
-              own.alerts ? h("div", { className: "sc-wait-row" }, h("span", { className: "sc-wait-n" }, own.alerts), h("span", null, "Alerts (failed runs, agent errors)")) : null),
-            h("a", { href: tasksHref, className: "sc-link sc-wait-cta" }, own.decisions ? "Answer them in Tasks →" : "Open Tasks →"));
-        }
-        if (!att) return h("div", { className: "sc-empty" }, h("span", null, "Connect Paperclip in ", h("a", { href: orchHref(), className: "sc-link" }, "Orchestration →"), " to see approvals here."));
-        var total = att.totalCount || 0;
-        if (total === 0) return h("div", { className: "sc-empty" }, "Nothing waiting. Agents ask here before they send, publish, or delete.");
-        var counts = att.countsBySourceKind || {};
-        var rows = ATT_KINDS.filter(function (k) { return (counts[k[0]] || 0) > 0; }).map(function (k) {
-          return h("div", { className: "sc-wait-row", key: k[0] },
-            h("span", { className: "sc-wait-n" }, counts[k[0]]),
-            h("span", null, k[1]));
-        });
+        // One count, the same one Tasks and Live show: decisions the owner can answer. It comes
+        // with the page data whether or not the team board is up, because emails, vault requests,
+        // social posts and the like wait here too.
+        var own = pcOv.owner;
+        var tasksHref = "/tasks" + (location.search || "");
+        if (!own || own.decisions == null) return h("div", { className: "sc-empty" }, "Could not check what is waiting on you just now. ",
+          h("a", { href: tasksHref, className: "sc-link" }, "Open Tasks →"));
+        var unsure = own.checked === false;
         return h("div", null,
-          h("div", { className: "sc-wait-total" }, total + " item" + (total === 1 ? "" : "s") + " need your attention"),
-          h("div", { className: "sc-wait-rows" }, rows),
-          h("a", { href: orchHref(), className: "sc-link sc-wait-cta" }, "Review in Orchestration →"));
+          h("div", { className: "sc-wait-total" }, own.decisions === 0
+            ? (unsure ? "Nothing found, but the team board could not be read just now" : "Nothing needs you right now")
+            : own.decisions + (unsure ? " or more" : "") + " decision" + (own.decisions === 1 && !unsure ? "" : "s") + " waiting for you"),
+          h("div", { className: "sc-wait-rows" },
+            !pcOv.paperclip_up ? h("div", { className: "sc-wait-row" }, h("span", null, "Team management is off. ",
+              h("a", { href: orchHref(), className: "sc-link" }, "Set it up in Orchestration →"))) : null,
+            own.with_lead ? h("div", { className: "sc-wait-row" }, h("span", { className: "sc-wait-n" }, own.with_lead), h("span", null, "With " + (own.lead || "your lead agent") + " to sort out first")) : null,
+            own.alerts ? h("div", { className: "sc-wait-row" }, h("span", { className: "sc-wait-n" }, own.alerts), h("span", null, "Alerts (failed runs, agent errors)")) : null),
+          h("a", { href: tasksHref, className: "sc-link sc-wait-cta" }, own.decisions ? "Answer them in Tasks →" : "Open Tasks →"));
       }
 
       // Unified agent view: prefer the Paperclip-managed roster (with roles),
@@ -599,8 +592,8 @@
                           var st = String(a.status || "").toLowerCase();
                           return h("div", { className: "sc-ag", key: a.id || i },
                             h("span", { className: "sc-ag-n" },
-                              h("i", { className: "sc-ag-dot " + (st === "running" ? "on" : st === "error" ? "bad" : st === "paused" ? "off" : "") }), a.name),
-                            h("span", { className: "sc-ag-s" }, (a.title || a.role || "agent") + " · " + (st === "running" ? "working" : st === "error" ? "stopped" : st || "idle")));
+                              h("i", { className: "sc-ag-dot " + (a.down ? "bad" : st === "running" ? "on" : st === "error" ? "bad" : st === "paused" ? "off" : "") }), a.name),
+                            h("span", { className: "sc-ag-s", title: a.down ? (a.down_why || "") : null }, (a.title || a.role || "agent") + " · " + (a.down ? "not working" : st === "running" ? "working" : st === "error" ? "stopped" : st || "idle")));
                         }),
                         agentsSorted.length > 8 ? h("button", { className: "sc-ag-more", onClick: function () { setAgAll(!agAll); } },
                           agAll ? "Show fewer" : "Show all " + agentsSorted.length) : null))

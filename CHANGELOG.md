@@ -2,6 +2,22 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.101.0] — 2026-12-14
+
+One count for "waiting on you", on every page
+- The number of things waiting on you now comes from one list everywhere: the Overview (top strip and panel), Orchestration, Tasks, Live, the spoken brief and the daily summary. Before, Orchestration showed the team board's raw attention total and the daily summary counted every blocked task, so the pages disagreed.
+- Social posts and social changes, automations an agent built, and new computers that enrolled themselves now appear as cards under Tasks with Approve and Decline, and are counted everywhere. They used to show only on their own pages, while the rest of the dashboard said nothing needed you.
+- Closing a task removes its question card. Before, marking the only waiting task done left a card behind on every page, and pressing Approve on it reopened the finished task.
+- Emails, vault requests and device actions waiting for you no longer vanish when the team board is down or was never set up, and they can be answered from their cards in read-only mode.
+- When the team board cannot be read, every page now says the count could not be checked (shown as "3+" or "could not check") in place of each page guessing differently. Tasks that are waiting are labelled "Waiting" until it can be checked.
+- Tasks, Board view: your decisions now show above the board. Most of them are not tasks and had no column, so Board view showed none of them.
+- A task waiting on an email, a vault request or a device action now reads "Needs you" in the list, not "With the team".
+- After you answer a card, the Overview and Live catch up within about 20 seconds. The Overview strip used to take up to 3 minutes and Live had no limit.
+- An agent that is not working now shows "Not working" on Team, Orchestration and the Overview. It used to show green "Ready" while Tasks showed a card for it.
+- Team: pressing Resume now tells you when the board has not let the agent go yet, as Orchestration already did.
+- Mailboxes: an email cut off in the middle of sending (a restart, a crash) comes back as failed with the reason. It used to sit in the list with buttons that did nothing.
+- Build check: a test now runs the real routes against a stand-in team board and fails if any two pages would show a different count.
+
 ## [0.100.6] — 2026-12-13
 
 Splitting a task: the record of its parts can no longer go missing quietly
