@@ -90,10 +90,11 @@ assert mode == "wal"
 keep = A._DB_KEEP.pop(A.DB_PATH, None)
 if keep:
     keep.close()
-for ext in ("", "-wal", "-shm"):
+sqlite3.connect(A.DB_PATH + ".new").close()        # an empty file stands in for the restored one
+os.replace(A.DB_PATH + ".new", A.DB_PATH)          # put in place while the old one still exists: a different file for certain
+for ext in ("-wal", "-shm"):
     if os.path.exists(A.DB_PATH + ext):
         os.remove(A.DB_PATH + ext)
-sqlite3.connect(A.DB_PATH).close()                 # an empty file stands in for the restored one
 with closing(A.get_db()) as con:
     assert con.execute("SELECT count(*) FROM sqlite_master WHERE name='mailboxes'").fetchone()[0] == 1
 assert calls["n"] == 1

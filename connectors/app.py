@@ -417,7 +417,9 @@ def _db_file_id():
 def get_db():
     con = sqlite3.connect(DB_PATH, timeout=DB_BUSY_SECONDS)
     fid = _db_file_id()
-    if fid is None or _DB_READY.get(DB_PATH) != fid:        # first open, or the file was replaced (a restore)
+    # First open, or another file has taken its place. (Best effort: a restore stops this service
+    # first, so the normal case is simply "first open after a start".)
+    if fid is None or _DB_READY.get(DB_PATH) != fid:
         with _DB_LOCK:
             if _DB_READY.get(DB_PATH) != _db_file_id() or _db_file_id() is None:
                 try:
