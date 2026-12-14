@@ -94,8 +94,9 @@ PRESETS = {
 
 
 # --- Storage ----------------------------------------------------------------
-def get_db():
-    con = sqlite3.connect(DB_PATH)
+def _db_schema(con):
+    """Create the tables and add the columns newer versions need. Run once per database file
+    (see get_db), not on every open."""
     con.execute("""
         CREATE TABLE IF NOT EXISTS mailboxes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -385,6 +386,61 @@ def get_db():
                 con.commit()
     except sqlite3.OperationalError:
         pass
+    con.commit()
+
+
+# --- Opening the database ----------------------------------------------------------------
+# Every request opens its own short connection. Three things made "database is locked" errors
+# a regular event on a busy install, and each is dealt with here:
+#   1. Every open used to run the whole schema above (47 CREATE TABLEs and a dozen column
+#      checks). It now runs once per database file.
+#   2. The file was in SQLite's default mode, where one writer blocks every reader and a
+#      reader blocks a writer's commit. It is now in write-ahead mode, where readers and the
+#      writer do not block each other. One connection is kept open for the life of the service
+#      so the write-ahead files stay in place (a read-only reader, such as a diagnostics tool,
+#      can then open the database) and are not rebuilt on every request.
+#   3. A writer that still has to wait gets DB_BUSY_SECONDS, not the default 5.
+DB_BUSY_SECONDS = 20
+_DB_LOCK = threading.Lock()
+_DB_READY = {}          # database path -> which file (device, inode) the schema was last applied to
+_DB_KEEP = {}           # database path -> the connection kept open
+
+
+def _db_file_id():
+    try:
+        st = os.stat(DB_PATH)
+        return (st.st_dev, st.st_ino)
+    except OSError:
+        return None
+
+
+def get_db():
+    con = sqlite3.connect(DB_PATH, timeout=DB_BUSY_SECONDS)
+    fid = _db_file_id()
+    # First open, or another file has taken its place. (Best effort: a restore stops this service
+    # first, so the normal case is simply "first open after a start".)
+    if fid is None or _DB_READY.get(DB_PATH) != fid:
+        with _DB_LOCK:
+            if _DB_READY.get(DB_PATH) != _db_file_id() or _db_file_id() is None:
+                try:
+                    con.execute("PRAGMA journal_mode=WAL")
+                    con.execute("PRAGMA synchronous=NORMAL")
+                except sqlite3.Error:
+                    pass                # a filesystem that cannot do write-ahead mode: the old mode still works
+                _db_schema(con)
+                old = _DB_KEEP.pop(DB_PATH, None)
+                if old is not None:
+                    try:
+                        old.close()
+                    except Exception:
+                        pass
+                try:
+                    keep = sqlite3.connect(DB_PATH, timeout=DB_BUSY_SECONDS, check_same_thread=False)
+                    keep.execute("SELECT 1").fetchone()
+                    _DB_KEEP[DB_PATH] = keep
+                except sqlite3.Error:
+                    pass
+                _DB_READY[DB_PATH] = _db_file_id()
     return con
 
 

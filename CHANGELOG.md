@@ -2,6 +2,15 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.101.3] — 2026-12-14
+
+No more "database is locked", and a hung service gets restarted
+- The dashboard's own database could refuse work with "database is locked" when several things used it at once (computers reporting, pages refreshing, agents calling tools). A lost device report and a failed tool call were the usual signs. Three causes, all fixed: every single open re-checked all 47 tables; the file was in a mode where one writer blocks every reader; and a writer waited only 5 seconds. The tables are now checked once, the file uses write-ahead mode, and a writer waits up to 20 seconds.
+- Under the same test load (six writers, six readers and three slow readers at once) the previous version completed about 18 writes a second and returned "database is locked" errors. This version completes about 600 a second with none.
+- Nothing to do on an existing install: the database switches over by itself the first time the updated service starts, and backups and restores already handle the new mode.
+- A hung service is now restarted. The connections, voice and video services had no health check, so the watchdog saw "running" and left them alone even when they answered nothing. Each now reports its health, and the watchdog restarts one that has not answered for about two and a half minutes.
+- Build checks: a test runs that load on every change and fails on any "database is locked"; the social, voice and video parts of the compose file are now validated too.
+
 ## [0.101.2] — 2026-12-14
 
 Four ways to lose or take over something, closed

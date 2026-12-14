@@ -202,6 +202,15 @@ services:
     # This service holds the team's whole task list in memory while it builds the Tasks and
     # Overview pages. 256M was reached on a busy board and Docker ended the process.
     mem_limit: ${CONNECTORS_MEM_LIMIT:-1G}
+    # The watchdog (scripts/watchdog.sh) restarts a container Docker reports unhealthy. Without a
+    # check here a service that hangs (still "running", answering nothing) was never restarted.
+    # About two and a half minutes of no answer before it counts, so a busy moment does not.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=8)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
 
   # Speech for Chat: turns a recording of the owner into text and (the free fallback) text
   # into a spoken reply, with local models on the CPU. Shut in like the renderer: a network
@@ -224,6 +233,13 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: 2g
     pids_limit: 200
+    # Restarted by the watchdog if it stops answering (see connectors). The models take a while to load.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8011/health',timeout=8)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
 
   # Films an animated web page, written by the assistant, into an MP4 (render_video), and
   # photographs one into pictures (render_image).
@@ -248,6 +264,13 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: 1536M
     pids_limit: 400
+    # Restarted by the watchdog if it stops answering (see connectors).
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8010/health',timeout=8)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
 
   # Bundled automation engine (our own fresh n8n — never a migration of anyone's).
   # Runs under the "automation" profile. Reached directly on :5678 for the editor

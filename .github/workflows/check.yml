@@ -16,7 +16,7 @@ jobs:
           done > .env
           echo "CLOUDFLARE_TUNNEL_TOKEN=ci" >> .env
           docker compose config -q
-          COMPOSE_PROFILES=memory,automation,control-plane,tunnel docker compose config -q
+          COMPOSE_PROFILES=memory,automation,control-plane,tunnel,social,voice,video docker compose config -q
       - name: yaml themes parse
         run: python3 -c "import yaml,glob;[yaml.safe_load(open(f)) for f in glob.glob('templates/dashboard-themes/*.yaml')]"
       - name: image refs match (compose vs images workflow)
@@ -42,6 +42,8 @@ jobs:
           python3 tests/test_waiting_count.py
       - name: nothing can be wiped or taken over by accident
         run: python3 tests/test_data_safety.py
+      - name: the database stays usable when everything talks to it at once
+        run: python3 tests/test_database_busy.py
       - name: dashboard scripts parse
         run: |
           for f in plugins/*/dashboard/dist/index.js brand/*.js; do
