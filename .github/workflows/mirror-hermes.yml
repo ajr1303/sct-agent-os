@@ -1,0 +1,69 @@
+name: Mirror the pinned Hermes build
+
+# Keeps our own copy of the exact Hermes Agent image that docker-compose.yml pins,
+# so an install never depends on that build staying available upstream.
+# The copy is byte for byte the same image: same digest, nothing rebuilt or changed.
+# Hermes Agent is MIT-licensed (Copyright (c) 2025 Nous Research); the licence text
+# travels inside the image.
+#
+# Runs when the pinned digest changes on main, or by hand (Actions -> this workflow -> Run).
+# First run only: the owner sets the new package's visibility to Public on GitHub,
+# because installs pull without signing in.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [docker-compose.yml]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the pinned build from docker-compose.yml
+        id: pin
+        run: |
+          ref=$(grep -oE 'nousresearch/hermes-agent@sha256:[0-9a-f]{64}' docker-compose.yml | head -n1)
+          if [ -z "$ref" ]; then echo "docker-compose.yml does not pin Hermes by digest"; exit 1; fi
+          digest=${ref#*@}
+          owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          {
+            echo "src=docker.io/$ref"
+            echo "digest=$digest"
+            echo "dst=ghcr.io/$owner/hermes-agent"
+            echo "tag=pinned-${digest:7:12}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Skip if our copy already exists
+        id: have
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if skopeo inspect --raw "docker://${{ steps.pin.outputs.dst }}@${{ steps.pin.outputs.digest }}" >/dev/null 2>&1; then
+            echo "yes=1" >> "$GITHUB_OUTPUT"; echo "Already mirrored."
+          fi
+
+      - name: Copy the image, every platform, unchanged
+        if: steps.have.outputs.yes != '1'
+        run: |
+          skopeo copy --all --preserve-digests --retry-times 3 \
+            "docker://${{ steps.pin.outputs.src }}" \
+            "docker://${{ steps.pin.outputs.dst }}:${{ steps.pin.outputs.tag }}"
+
+      - name: Prove the copy is the same build
+        run: |
+          got="sha256:$(skopeo inspect --raw "docker://${{ steps.pin.outputs.dst }}@${{ steps.pin.outputs.digest }}" | sha256sum | cut -d' ' -f1)"
+          echo "pinned: ${{ steps.pin.outputs.digest }}"
+          echo "copy:   $got"
+          [ "$got" = "${{ steps.pin.outputs.digest }}" ]
+          {
+            echo "### Hermes mirror"
+            echo "\`${{ steps.pin.outputs.dst }}@${{ steps.pin.outputs.digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
