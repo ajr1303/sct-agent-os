@@ -628,24 +628,24 @@
             }))) : null);
       }
 
-      function blockedLabel(b) {
-        var m = tasks.filter(function (t) { return t.key === b.issue_key || t.id === b.issue_key; })[0];
-        if (m && m.title) return m.title;
-        return b.issue_key ? ("Task " + b.issue_key) : "A task";
-      }
+      // Tasks the run limit halted that are still open and have no decision card of their own.
+      // The server leaves out, and forgets, the ones whose task is finished or gone.
       function blockedBanner() {
         if (!blocked || blocked.length === 0) return null;
         return h("div", { className: "st-halt" },
           h("div", { className: "st-halt-head" },
             h("span", { className: "st-halt-ic" }, "⛔"),
             h("span", null, blocked.length === 1
-              ? "1 task was automatically stopped after repeated retries."
-              : (blocked.length + " tasks were automatically stopped after repeated retries."))),
+              ? "1 open task was stopped after too many tries."
+              : (blocked.length + " open tasks were stopped after too many tries."))),
           h("div", { className: "st-halt-sub" },
-            "Agent OS halts a task once it has tried to run too many times, so a stuck task can't keep spending. Look at what it was doing, then release it to let the agent try again."),
+            "Agent OS stops a task once it has started too many times, so a stuck task can't keep spending. Open it to see what it was doing. Release gives it its tries back; if the task is no longer wanted, cancel it instead."),
           h("div", { className: "st-halt-list" }, blocked.map(function (b, i) {
+            var name = (b.key ? b.key + "  " : "") + (b.title || "A task");
             return h("div", { className: "st-halt-row", key: b.session_key || i },
-              h("span", { className: "st-halt-name" }, blockedLabel(b)),
+              b.key ? h("button", { type: "button", className: "st-halt-name st-halt-open", title: "Open this task",
+                onClick: function () { setView("list"); setFilter("all"); open(b.key); } }, name)
+                : h("span", { className: "st-halt-name" }, name),
               h("span", { className: "st-halt-n" }, (b.attempts || 0) + " tries"),
               h("button", { className: "st-halt-btn", disabled: unblk === b.session_key,
                 onClick: function () { unblock(b.session_key); } },

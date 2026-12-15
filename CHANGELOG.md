@@ -2,6 +2,16 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.101.4] — 2026-12-14
+
+The "stopped after too many tries" banner shows only what still needs you
+- Now that the Tasks banner is visible (0.101.1), it listed every task ever halted by the run limit, including ones finished or cancelled weeks ago, many shown only as "Task" and a long id. Nothing ever removed a halted run once its task was closed.
+- The banner now lists a halted task only while it is still open, with its number and title, and you can click it to open the task. Halted runs of finished, cancelled or deleted tasks are dropped and forgotten.
+- A task that already has a decision card under "Needs you" is left out of the banner. Its card's "Try again" gives it its tries back, so showing it twice only invited pressing Release on everything.
+- Closing or cancelling a task forgets its halted runs. If the team board cannot be read, the banner shows nothing and deletes nothing.
+- My devices: the Linux installer now stops on a Mac with a clear message before signing the computer up. Run on a Mac it used to add the computer to My devices, where it then never reported, and its report was rejected every five minutes. Mac computers are not supported yet.
+- Build check: a test covers the banner rules.
+
 ## [0.101.3] — 2026-12-14
 
 No more "database is locked", and a hung service gets restarted

@@ -3,6 +3,13 @@
 # Run as root, or push it with your management tool. Safe to run again. To undo: rm -rf /opt/agent-os-report /etc/cron.d/agent-os-report
 set -eu
 BASE='__BASE__'; TOKEN='__TOKEN__'; ENROLL='__ENROLL__'
+# Linux only. On a Mac the report script cannot read what it needs, so the computer would sit
+# on My devices and never report. Stop here, before it is signed up.
+case "$(uname -s 2>/dev/null)" in
+  Linux) ;;
+  Darwin) echo "This is the Linux installer and this computer is a Mac. Agent OS cannot watch Mac computers yet, so nothing was installed."; exit 1 ;;
+  *) echo "This installer is for Linux computers. Nothing was installed."; exit 1 ;;
+esac
 [ "$(id -u)" = "0" ] || { echo "Run this as root (put sudo before sh)."; exit 1; }
 command -v curl >/dev/null 2>&1 || { echo "Install curl first, then run the command again."; exit 1; }
 DIR=/opt/agent-os-report

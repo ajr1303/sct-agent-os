@@ -44,6 +44,8 @@ jobs:
         run: python3 tests/test_data_safety.py
       - name: the database stays usable when everything talks to it at once
         run: python3 tests/test_database_busy.py
+      - name: the stopped-task banner shows only what still needs the owner
+        run: python3 tests/test_stopped_banner.py
       - name: dashboard scripts parse
         run: |
           for f in plugins/*/dashboard/dist/index.js brand/*.js; do
