@@ -13,10 +13,14 @@ cd "$(dirname "$0")/.." || exit 1
 # The dashboard writes data/backup/mfa-state ("on" or "off"). "on" means the proxy must
 # ask for a code before serving anything; that is done by two small include files.
 mfa_sync() {
-  local want have gate=data/proxy
+  local want have loaded gate=data/proxy
   want=$(head -n1 data/backup/mfa-state 2>/dev/null | tr -cd 'a-z'); [ "$want" = on ] || want=off
   if [ -f "$gate/mfa-gate-page.inc" ] && [ -f "$gate/mfa-gate-api.inc" ]; then have=on; else have=off; fi
-  if [ "$want" = "$have" ]; then
+  # What the running proxy last loaded successfully. The files being in place is not proof:
+  # if the reload failed after they were written, the proxy still runs without them, and
+  # reporting "on" from the files alone told the owner two-step was on when it was not.
+  loaded=$(head -n1 "$gate/.mfa-loaded" 2>/dev/null | tr -cd 'a-z')
+  if [ "$want" = "$have" ] && [ "$loaded" = "$have" ]; then
     [ "$(cat data/backup/mfa-applied 2>/dev/null)" = "$have" ] || echo "$have" > data/backup/mfa-applied
     return 0
   fi
@@ -29,11 +33,15 @@ mfa_sync() {
     rm -f "$gate"/mfa-gate-*.inc
   fi
   if docker exec agent-os-proxy nginx -t >/dev/null 2>&1; then
-    docker exec agent-os-proxy nginx -s reload >/dev/null 2>&1 && echo "$want" > data/backup/mfa-applied
+    if docker exec agent-os-proxy nginx -s reload >/dev/null 2>&1; then
+      echo "$want" > "$gate/.mfa-loaded"; echo "$want" > data/backup/mfa-applied
+    else
+      echo "error" > data/backup/mfa-applied     # files are right, the proxy has not taken them: tried again next minute
+    fi
   else
     # Never leave the proxy with a config it cannot load.
     rm -f "$gate"/mfa-gate-*.inc
-    docker exec agent-os-proxy nginx -s reload >/dev/null 2>&1
+    docker exec agent-os-proxy nginx -s reload >/dev/null 2>&1 && echo off > "$gate/.mfa-loaded"
     echo "error" > data/backup/mfa-applied
   fi
 }

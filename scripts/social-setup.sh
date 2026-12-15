@@ -6,6 +6,7 @@
 #   ./scripts/social-setup.sh          settings + start
 #   ./scripts/social-setup.sh off      stop it and keep it off (data is kept)
 #   ./scripts/social-setup.sh on       turn it back on
+#   ./scripts/social-setup.sh upgrade  move to the newest published version of the social software
 set -u
 cd "$(dirname "$0")/.." || exit 0
 [ -f .env ] || exit 0
@@ -47,12 +48,33 @@ if ! grep -q '^SOCIAL_ENABLED=' .env; then
 fi
 [ "$(getkv SOCIAL_ENABLED)" = 1 ] || { [ -f "$STATE" ] || say off "Social posting is switched off on this server."; exit 0; }
 
+# Keep the version of the social software this server already runs. Its image has no version
+# number we can name, so "latest" meant every update could bring in whatever was published
+# that day, untested with Agent OS. The exact image in use is written to .env once; after that
+# it only changes on purpose:  ./scripts/social-setup.sh upgrade
+pin_postiz() {
+  local img ref
+  [ -z "$(getkv POSTIZ_IMAGE)" ] || return 0
+  img=$(docker inspect -f '{{.Image}}' agent-os-postiz 2>/dev/null) || return 0
+  ref=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$img" 2>/dev/null | grep 'postiz-app@sha256:' | head -n1)
+  [ -n "$ref" ] || return 0
+  setkv POSTIZ_IMAGE "$ref"
+  echo "  social: staying on the version in use ($(printf '%s' "$ref" | sed 's/.*@sha256:\(.\{12\}\).*/\1/')). To move to the newest: ./scripts/social-setup.sh upgrade"
+}
+if [ "${1:-}" = upgrade ]; then
+  grep -v '^POSTIZ_IMAGE=' .env > .env.tmp && cat .env.tmp > .env; rm -f .env.tmp
+  echo "  social: moving to the newest published version"
+else
+  pin_postiz
+fi
+
 say starting "Starting. The first start downloads about 2 GB and takes several minutes."
 if ! docker compose --profile social pull -q postiz postiz-db postiz-redis temporal temporal-db temporal-es 2>/dev/null; then
   docker image inspect "$(docker compose --profile social config --images 2>/dev/null | grep postiz-app | head -n1)" >/dev/null 2>&1 \
     || { say failed "The social posting software could not be downloaded. Check this server's internet connection; the next update tries again."; exit 0; }
 fi
 if docker compose --profile social up -d postiz >/dev/null 2>&1; then
+  pin_postiz      # a first install, or an upgrade just now: stay on what was just started
   say running "Running."
 else
   say failed "The social posting services did not start. On the server, see: docker compose --profile social logs --tail 80 postiz temporal"

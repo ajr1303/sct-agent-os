@@ -2,6 +2,21 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.101.5] — 2026-12-14
+
+Updates and backups that say what really happened
+- An update that could not reach the update server used to rebuild and restart the version already installed and then print "Updated". It now stops at once, says it could not reach the server, and restarts nothing.
+- Files of Agent OS changed by hand on the server are no longer discarded without a trace. Before the published version replaces them, what was different is saved to `data/backup/local-changes-<date>.patch` and the update says so.
+- Social posting is now in the nightly backup and in a restore: connected accounts and scheduled posts always, and the pictures and videos attached to posts up to 2 GB (`POSTIZ_UPLOADS_BACKUP_MAX_MB`). It was left out before, though the Backups page said "a full copy".
+- The social posting software stays on the version your server already runs. It was set to "latest", so any update could bring in whatever had been published that day, untested with Agent OS. Move to the newest on purpose with `./scripts/social-setup.sh upgrade`.
+- The clean-up after an update now removes only old images of Agent OS's own software. It used to remove every unused image on the server, including those of other software you run there.
+- An update no longer tries to download the three parts that are built on your server (connections, voice, video) from a public registry under the same name.
+- If dashboard pages could not be switched on, or the scheduled jobs could not be installed, the update now says exactly what is not working and the command to fix it. The first used to print "Plugins enabled." regardless; the second was silent, which quietly disabled nightly backups, the watchdog and Update now.
+- Two-step sign-in could read "On" when the proxy had failed to load it and was not asking for a code. It now reads On only after the proxy has really loaded it, and keeps trying until then.
+- Fifteen documented settings did nothing, because they were never passed to the service that reads them (file size limits, picture and video limits, Brain limits and others). They work now, a mistyped value falls back to the default instead of stopping the service, and `.env.example` lists them. A single upload is held to 24 MB, the most the proxy lets through.
+- Installs that keep the agent's files in a custom folder (`HERMES_HOME_DIR`): the dashboard pages, branding and update notice now go to that folder too.
+- Build check: a test runs the update script against a real git remote and fails if it reports success without fetching, or loses a hand edit.
+
 ## [0.101.4] — 2026-12-14
 
 The "stopped after too many tries" banner shows only what still needs you

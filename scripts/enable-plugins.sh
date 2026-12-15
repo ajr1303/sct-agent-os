@@ -27,7 +27,13 @@ wait_for_hermes() {
 }
 
 wait_for_hermes
+failed=""
 for plug in $AOS_PLUGINS; do
-  docker compose exec -T hermes hermes plugins enable "$plug" || warn "could not enable $plug"
+  docker compose exec -T hermes hermes plugins enable "$plug" || { warn "could not enable $plug"; failed="$failed $plug"; }
 done
+# Say what happened. This used to print "Plugins enabled." and succeed even when none were.
+if [ -n "$failed" ]; then
+  echo "Not enabled:$failed" >&2
+  exit 1
+fi
 echo "Plugins enabled."

@@ -230,7 +230,7 @@
 
       return h("div", { className: "sbk-wrap" },
         h("div", { className: "sbk-h1" }, "Backups"),
-        h("div", { className: "sbk-sub" }, "A full copy of this system is made every night: the team, their memory, automations, connections and settings. Lock it and keep a copy off this server so it survives the machine."),
+        h("div", { className: "sbk-sub" }, "A full copy of this system is made every night: the team, their memory, automations, connections, social accounts and scheduled posts, and settings. Lock it and keep a copy off this server so it survives the machine."),
         err ? h("div", { className: "sbk-msg" }, err) : null,
         statusCard, encCard, storeCard, keepCard);
     }

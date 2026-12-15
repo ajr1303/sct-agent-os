@@ -52,6 +52,23 @@ if running agent-os-honcho-db; then
   docker exec agent-os-honcho-db pg_dump -U honcho honcho 2>/dev/null | gzip > "$STAGE/honcho.sql.gz" || fail honcho.sql.gz
 fi
 
+# 1b. Social posting (Postiz): connected accounts and scheduled posts live in its database,
+#     and the pictures and videos attached to posts in its uploads folder. Uploads over
+#     POSTIZ_UPLOADS_BACKUP_MAX_MB (2048) are left out, so one large video cannot fill the disk
+#     with nightly copies; the database is always saved.
+if running agent-os-postiz-db; then
+  docker exec agent-os-postiz-db pg_dump -U postiz postiz 2>/dev/null | gzip > "$STAGE/postiz.sql.gz" || fail postiz.sql.gz
+fi
+if running agent-os-postiz; then
+  UPMAX=$(sed -n 's/^POSTIZ_UPLOADS_BACKUP_MAX_MB=//p' .env 2>/dev/null | tail -n1); UPMAX=${UPMAX:-2048}
+  UPMB=$(docker exec agent-os-postiz du -sm /uploads 2>/dev/null | awk '{print $1}'); UPMB=${UPMB:-0}
+  if [ "$UPMB" -le "$UPMAX" ] 2>/dev/null; then
+    docker exec agent-os-postiz tar -C /uploads -czf - . > "$STAGE/postiz-uploads.tar.gz" 2>/dev/null || fail postiz-uploads.tar.gz
+  else
+    echo "backup: social uploads are ${UPMB} MB, over the ${UPMAX} MB limit, and were left out (accounts and scheduled posts are saved)" >&2
+  fi
+fi
+
 # 2. The team: Paperclip's database, then its files (keys, uploads, agent instructions)
 if running agent-os-paperclip; then
   docker exec agent-os-paperclip sh -c '

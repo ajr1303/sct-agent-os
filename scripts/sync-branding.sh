@@ -37,7 +37,9 @@ if [ -f .env ]; then
   fi
 fi
 
-H=data/hermes
+# The folder Hermes reads, wherever this install keeps it (same rule as sync-chat-tools.sh).
+H="${HERMES_HOME_DIR:-./data/hermes}"
+[ -f .env ] && _h=$(sed -n 's/^HERMES_HOME_DIR=//p' .env | tail -n1) && [ -n "${_h:-}" ] && H="$_h"
 mkdir -p "$H/dashboard-themes" "$H/plugins" "$H/brand"
 cp templates/dashboard-themes/*.yaml "$H/dashboard-themes/"
 cp brand/* "$H/brand/"
