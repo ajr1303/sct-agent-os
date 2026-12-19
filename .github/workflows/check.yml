@@ -54,6 +54,8 @@ jobs:
         run: python3 tests/test_wait_does_not_loop.py
       - name: no agent tool can put the same note on a task twice
         run: python3 tests/test_no_repeat_notes.py
+      - name: the try limit tells a system loop from a failing task
+        run: python3 tests/test_loop_aware_limit.py
       - name: the update script is honest about what it did
         run: bash tests/test_update_script.sh
       - name: dashboard scripts parse

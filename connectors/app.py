@@ -176,6 +176,14 @@ def _db_schema(con):
             blocked_at  TEXT
         )
     """)
+    # How a task came to be stopped: "burst" counts starts that followed each other within
+    # seconds; "cause" is set when it is stopped ("loop" = started again and again within
+    # minutes, which points at the system and not the task); "version" is the Agent OS version
+    # at that moment, so tasks stopped by a system loop can be released once after an update.
+    have = {r[1] for r in con.execute("PRAGMA table_info(run_budget)")}
+    for col, kind in (("burst", "INTEGER NOT NULL DEFAULT 0"), ("cause", "TEXT"), ("version", "TEXT")):
+        if col not in have:
+            con.execute("ALTER TABLE run_budget ADD COLUMN %s %s" % (col, kind))
     # Workflow activations an agent has asked for. An agent can build a workflow
     # (always inactive) but can never switch one on: it files a request here and
     # the owner approves it in the Automations tab.
@@ -1306,6 +1314,11 @@ AGENT_BUDGET_CENTS = _env_int("AGENT_BUDGET_CENTS", 0)          # off; company c
 # seconds on a tight retry loop — long before the monthly dollar cap above would
 # — and is the thing that actually caps a single runaway task. 0 disables.
 RUN_MAX_ATTEMPTS = _env_int("RUN_MAX_ATTEMPTS", 6)
+# A task started this many times in a row, each within this many seconds of the last, was not
+# failing at its work: something was starting it over and over. It is stopped all the same,
+# but reported as a system loop and released once after the next update.
+RUN_LOOP_STARTS = 4
+RUN_LOOP_GAP_SECONDS = 90
 
 
 def _pc_stored_key():
@@ -7582,24 +7595,34 @@ def gateway_authorize(request: Request):
     try:
         with closing(get_db()) as con:
             row = con.execute(
-                "SELECT attempts FROM run_budget WHERE session_key=?", (skey,)
+                "SELECT attempts, last_at, burst FROM run_budget WHERE session_key=?", (skey,)
             ).fetchone()
             attempts = row[0] if row else 0
+            # A start that follows the last one within RUN_LOOP_GAP_SECONDS continues a burst.
+            # An agent doing real work does not start the same task several times a minute.
+            quick = False
+            if row and row[1]:
+                try:
+                    quick = (_now() - datetime.datetime.fromisoformat(row[1])).total_seconds() <= RUN_LOOP_GAP_SECONDS
+                except Exception:
+                    quick = False
+            burst = ((row[2] or 0) + 1) if (row and quick) else 1
             if attempts >= RUN_MAX_ATTEMPTS:
+                cause = "loop" if burst >= RUN_LOOP_STARTS else "tries"
                 con.execute(
-                    "UPDATE run_budget SET blocked=1, "
-                    "blocked_at=COALESCE(blocked_at,?), last_at=? WHERE session_key=?",
-                    (now, now, skey))
+                    "UPDATE run_budget SET blocked=1, blocked_at=COALESCE(blocked_at,?), last_at=?, "
+                    "cause=COALESCE(cause,?), version=COALESCE(version,?) WHERE session_key=?",
+                    (now, now, cause, _tpl_version(), skey))
                 con.commit()
                 return Response(status_code=403)  # terminal -> adapter halts the task
             if row:
                 con.execute(
-                    "UPDATE run_budget SET attempts=attempts+1, last_at=? WHERE session_key=?",
-                    (now, skey))
+                    "UPDATE run_budget SET attempts=attempts+1, last_at=?, burst=? WHERE session_key=?",
+                    (now, burst, skey))
             else:
                 con.execute(
                     "INSERT INTO run_budget(session_key, issue_key, attempts, blocked, "
-                    "first_at, last_at) VALUES(?,?,?,?,?,?)",
+                    "first_at, last_at, burst) VALUES(?,?,?,?,?,?,1)",
                     (skey, _issue_from_skey(skey), 1, 0, now, now))
             con.commit()
     except Exception:
@@ -7640,15 +7663,16 @@ def gateway_blocked(_auth=Depends(require_auth)):
     leaves out a task that already has a decision card: "Try again" there gives the task its
     tries back, and showing it twice only invited pressing Release on all of them."""
     out, gone, hidden = [], [], 0
+    freed = _loop_auto_release()
     try:
         with closing(get_db()) as con:
             rows = con.execute(
-                "SELECT session_key, issue_key, attempts, blocked_at FROM run_budget "
+                "SELECT session_key, issue_key, attempts, blocked_at, cause FROM run_budget "
                 "WHERE blocked=1 ORDER BY blocked_at DESC LIMIT ?", (GW_BLOCKED_SHOW,)).fetchall()
     except Exception:
         rows = []
     if not rows:
-        return {"blocked": [], "max_attempts": RUN_MAX_ATTEMPTS, "checked": True}
+        return {"blocked": [], "max_attempts": RUN_MAX_ATTEMPTS, "checked": True, "auto_released": freed}
     if not _pc_key() or not _pc_up():
         # Without the board there is no telling which of these are still open. Say so, and
         # show none, in place of listing every row as if it needed an answer.
@@ -7658,7 +7682,7 @@ def gateway_blocked(_auth=Depends(require_auth)):
     except Exception:
         carded = set()
     checked = True
-    for skey, ikey, attempts, at in rows:
+    for skey, ikey, attempts, at, cause in rows:
         iid = str(ikey or _issue_from_skey(skey) or "")
         if not iid:
             gone.append(skey)
@@ -7676,7 +7700,7 @@ def gateway_blocked(_auth=Depends(require_auth)):
             continue
         out.append({"session_key": skey, "issue_key": iid, "attempts": attempts, "blocked_at": at,
                     "key": issue.get("identifier") or "", "title": _clip(str(issue.get("title") or ""), 140),
-                    "status": issue.get("status")})
+                    "status": issue.get("status"), "cause": cause or "tries"})
     if gone:
         try:
             with closing(get_db()) as con:
@@ -7684,12 +7708,41 @@ def gateway_blocked(_auth=Depends(require_auth)):
                 con.commit()
         except Exception:
             pass
-    return {"blocked": out, "max_attempts": RUN_MAX_ATTEMPTS, "checked": checked, "with_card": hidden}
+    return {"blocked": out, "max_attempts": RUN_MAX_ATTEMPTS, "checked": checked, "with_card": hidden,
+            "auto_released": freed}
+
+
+def _loop_auto_release():
+    """Give their tries back, once, to tasks a system loop stopped under an earlier version.
+
+    A task stopped as a "loop" did nothing wrong: the system started it over and over. When
+    Agent OS has been updated since, the cause may well be fixed, so the owner should not have
+    to press Release on each one. If the loop is still there, the task is stopped again under
+    the new version and stays stopped until the next update or the owner's own Release.
+    Returns how many were released in the last day, for one line on the Tasks page."""
+    now = _now()
+    try:
+        ver = _tpl_version()
+        note = json.loads(_kv_get("loop_auto_released") or "{}")
+        if ver:
+            with closing(get_db()) as con:
+                n = con.execute("DELETE FROM run_budget WHERE blocked=1 AND cause='loop' AND version IS NOT NULL "
+                                "AND version<>'' AND version<>?", (ver,)).rowcount
+                con.commit()
+            if n:
+                note = {"n": n, "at": now.isoformat(), "version": ver}
+                _kv_set("loop_auto_released", json.dumps(note))
+        if note.get("n") and (now - datetime.datetime.fromisoformat(note["at"])).total_seconds() < 86400:
+            return {"n": int(note["n"]), "version": str(note.get("version") or "")}
+    except Exception:
+        pass
+    return None
 
 
 class GwUnblock(BaseModel):
     issue: str = ""
     session_key: str = ""
+    cause: str = ""          # "loop": release every task a system loop stopped, in one go
 
 
 @app.post("/gateway/unblock")
@@ -7698,6 +7751,14 @@ def gateway_unblock(b: GwUnblock, _auth=Depends(require_auth)):
     why it was looping). Deletes the row -> the task starts fresh at 0 attempts."""
     key = (b.session_key or "").strip()
     iss = (b.issue or "").strip()
+    if (b.cause or "").strip() == "loop" and not key and not iss:
+        try:
+            with closing(get_db()) as con:
+                n = con.execute("DELETE FROM run_budget WHERE blocked=1 AND cause='loop'").rowcount
+                con.commit()
+        except Exception:
+            raise HTTPException(status_code=500, detail="Could not release the tasks")
+        return {"ok": True, "released": n}
     if not key and not iss:
         raise HTTPException(status_code=400, detail="Provide issue or session_key")
     try:
