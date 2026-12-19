@@ -205,6 +205,17 @@ def _db_schema(con):
             created_at TEXT NOT NULL, decided_at TEXT, finished_at TEXT
         )
     """)
+    # A new agent somebody proposed. Nothing exists on the team until the owner approves the
+    # card; the row holds exactly what will be created, so it cannot change after they saw it.
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS agent_proposals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL, role TEXT NOT NULL, title TEXT, summary TEXT NOT NULL, instructions TEXT NOT NULL,
+            provider TEXT, model TEXT, needs TEXT, by TEXT, issue_id TEXT, issue_key TEXT,
+            status TEXT NOT NULL, result TEXT, agent_id TEXT,
+            created_at TEXT NOT NULL, decided_at TEXT
+        )
+    """)
     # A copy of every workflow the owner archived or deleted from Chat, so nothing is lost.
     con.execute("""
         CREATE TABLE IF NOT EXISTS workflow_backups (
@@ -6359,10 +6370,31 @@ def _local_cards_more():
                           "buttons": [_BTN_APPROVE, dict(_BTN_DECLINE, label="Decline and remove")], "ref": ("computer", str(cid2), "")})
     except Exception:
         pass
+    try:
+        for h in _hire_pending():
+            try:
+                needs = [str(x) for x in json.loads(h["needs"] or "[]")]
+            except Exception:
+                needs = []
+            facts = "Role: %s.%s%s" % (h["role"], (" Title: %s." % h["title"]) if h["title"] else "",
+                                       (" Model: %s." % h["model"]) if h["model"] else " Model: this install's default.")
+            body = h["summary"] + "\n\n" + facts
+            if needs:
+                body += "\n\nBefore it can do its job it needs: " + "; ".join(needs) + "."
+            if h["result"]:
+                body += "\n\nLast try: " + h["result"]
+            body += "\n\nIts instructions:\n" + h["instructions"]
+            cards.append({"id": "hire:%d" % h["id"], "kind": "approval", "tag": "New agent", "issue_id": None, "key": h["issue_key"] or "",
+                          "title": _clip("Add %s to your team" % h["name"], 160), "agent": h["by"] or None, "at": h["created_at"],
+                          "summary": _clip(body, 2400), "question": "Create this agent?",
+                          "recommendation": "Approve creates it right away with these instructions. You can change them later on the Agents page.",
+                          "buttons": [dict(_BTN_APPROVE, label="Approve and create"), _BTN_DECLINE], "ref": ("hire", str(h["id"]), "")})
+    except Exception:
+        pass
     return cards
 
 
-_LOCAL_CARD_TYPES = ("vault", "mail", "action", "social", "socialchange", "workflow", "computer")
+_LOCAL_CARD_TYPES = ("vault", "mail", "action", "social", "socialchange", "workflow", "computer", "hire")
 
 
 def _waiting_public(d=None):
@@ -6771,6 +6803,12 @@ def decisions_act(b: DecisionAct, _auth=Depends(require_auth)):
         finally:
             _DEC_CACHE.clear()
         return {"ok": True, "message": (r or {}).get("message") or ("Approved." if yes else "Declined.")}
+    if typ == "hire":
+        try:
+            said = _hire_decide(int(rid), act == "approve")
+        finally:
+            _DEC_CACHE.clear()
+        return {"ok": True, "message": said}
     if typ == "action":
         rows = _action_rows("id=? AND status='pending'", (int(rid),))
         if not rows:
@@ -10743,11 +10781,230 @@ def t_request_hiring_review(a):
             "or decline:\n1. Is this recurring, or a one-off?\n2. Could an n8n workflow do it with no "
             "agent? Prefer that when the steps are the same every time.\n3. Could an existing agent take "
             "it with a small change to their instructions?\n4. Only if not: propose a new agent - name, "
-            "role, what it would do, what access it needs.\n\nYou propose; the owner decides. Do not "
-            "create, change or remove any agent.")
+            "role, what it would do, what access it needs.\n\nIf you recommend a new agent, load the "
+            "hiring-an-agent skill and file it with propose_agent in this same run, with this task's id in "
+            "task. That puts one card in front of the owner, and their Approve creates the agent. Do not ask "
+            "with need_owner_input as well: one hire, one card. Then finish this task with complete_task. If "
+            "you recommend a workflow or widening an existing agent instead, say so in your reply and "
+            "finish.\n\nYou propose; the owner decides. Do not create, change or remove any agent yourself.")
     key = _create_issue(cid, ceo, "Hiring review: " + need[:120], desc, "medium")
-    return ("Hiring review %s sent to %s. Tell the owner the recommendation will appear in the Tasks tab "
-            "for them to approve or decline." % (key, _agent_name(ceo)))
+    return ("Hiring review %s sent to %s. Tell the owner: if %s recommends a new agent, one card will appear under "
+            "Waiting on you, and approving it creates the agent." % (key, _agent_name(ceo), _agent_name(ceo)))
+
+
+# --- Proposing a new agent: one card, and the owner's Approve creates it -----------------
+# The chat assistant or the lead agent prepares the agent (name, role, instructions). Nothing
+# exists on the team until the owner approves; Approve runs the same code as the Create button.
+HIRE_PENDING_MAX = 5
+HIRE_CREATING_MINUTES = 3        # a create that never reported back is offered again after this
+_HIRE_PLACEHOLDER = re.compile(r"\[(?:company|business|your|owner|insert|client|agent|name)\b[^\]\n]{0,40}\]|\{\{[^}\n]{1,60}\}\}"
+                               r"|<(?:company|business|your|insert)\b[^>\n]{0,40}>", re.I)
+_HIRE_KEYS = ("id", "name", "role", "title", "summary", "instructions", "provider", "model", "needs", "by", "issue_id",
+              "issue_key", "status", "result", "agent_id", "created_at", "decided_at")
+
+
+def _hire_rows(where, args=()):
+    with closing(get_db()) as con:
+        rows = con.execute("SELECT %s FROM agent_proposals WHERE %s ORDER BY id DESC LIMIT 40" % (", ".join(_HIRE_KEYS), where), args).fetchall()
+    return [dict(zip(_HIRE_KEYS, r)) for r in rows]
+
+
+def _hire_set(rid, **kw):
+    with closing(get_db()) as con:
+        con.execute("UPDATE agent_proposals SET %s WHERE id=?" % ", ".join(k + "=?" for k in kw), list(kw.values()) + [rid])
+        con.commit()
+
+
+def _hire_pending():
+    """Proposals waiting for the owner. One whose create never reported back is offered again:
+    approving it a second time cannot make a duplicate, because the name is checked first."""
+    cut = (_now() - datetime.timedelta(minutes=HIRE_CREATING_MINUTES)).isoformat()
+    with closing(get_db()) as con:
+        n = con.execute("UPDATE agent_proposals SET status='pending', result='The last try did not finish. Approve again.' "
+                        "WHERE status='creating' AND (decided_at IS NULL OR decided_at < ?)", (cut,)).rowcount
+        if n:
+            con.commit()
+    return _hire_rows("status='pending'")
+
+
+def _hire_live_names(agents):
+    return {_agent_name(x).strip().lower() for x in agents if str(x.get("status") or "").lower() != "terminated"}
+
+
+def _hire_template(tid):
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent_templates.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        data = []
+    items = data if isinstance(data, list) else (data.get("templates") or [])
+    for t in items:
+        if isinstance(t, dict) and str(t.get("id") or "").lower() == tid:
+            return t
+    raise ToolError("There is no template %r. The templates are: %s. Leave template_id out and write the instructions yourself."
+                    % (tid, ", ".join(str(t.get("id")) for t in items if isinstance(t, dict))))
+
+
+def t_propose_agent(a):
+    """Put one card in front of the owner for a new agent. Their Approve creates it."""
+    _require_bundled()
+    cid, agents = _tool_agents()
+    aid = str(a.get("agent_id") or "").strip()
+    lead = next((x for x in agents if str(x.get("role") or "").lower() == "ceo"
+                 and str(x.get("status") or "").lower() != "terminated"), None)
+    if aid and not (lead and str(lead.get("id")) == aid):
+        raise ToolError("Only the lead agent proposes a new hire. Pass this to %s with hand_off_task, with what the "
+                        "role would do and why nobody covers it." % (_agent_name(lead) if lead else "the lead agent"))
+    name = re.sub(r"\s+", " ", str(a.get("name") or "")).strip()
+    if not 2 <= len(name) <= 40 or not re.match(r"^[\w][\w .'&-]*$", name):
+        raise ToolError("Give the agent a name of 2 to 40 characters: letters, numbers, spaces and . ' & - only.")
+    tpl = None
+    tid = str(a.get("template_id") or "").strip().lower()
+    if tid:
+        tpl = _hire_template(tid)
+    instructions = str(a.get("instructions") or "").strip()
+    if tpl:
+        if instructions:
+            raise ToolError("Give template_id or instructions, not both. Put what is specific to this business in extra.")
+        extra = str(a.get("extra") or "").strip()
+        instructions = str(tpl.get("instructions") or "").strip() + (("\n\n" + extra) if extra else "")
+    instructions = _strip_footer(instructions)
+    if not 200 <= len(instructions) <= 12000:
+        raise ToolError("The instructions must be 200 to 12,000 characters (these are %d). Say who the agent is, what it "
+                        "owns, what it hands to whom, its safety rules and what done looks like." % len(instructions))
+    m = _HIRE_PLACEHOLDER.search(instructions)
+    if m:
+        raise ToolError("The instructions still hold a placeholder (%s). Fill it in with the real business details "
+                        "from get_business_profile." % m.group(0)[:40])
+    if _tpl_scrub(instructions) != instructions:
+        raise ToolError("The instructions contain something that looks like a password, key or token. Take it out: "
+                        "the owner gives an agent its logins in the Vault, never in its instructions.")
+    if instructions.count("```") >= 2 and len(re.sub(r"```.*?```", "", instructions, flags=re.S)) < 200:
+        raise ToolError("Instructions describe the job in plain language; they are not code. If the agent needs a "
+                        "program built first, give that to an engineer agent with assign_task, then propose the agent.")
+    role = str(a.get("role") or tpl and tpl.get("role") or "general").strip().lower()
+    if role not in AGENT_ROLES:
+        role = "general"
+    summary = re.sub(r"\s+", " ", str(a.get("summary") or tpl and tpl.get("summary") or "")).strip()[:600]
+    if len(summary) < 20:
+        raise ToolError("Give summary: one or two plain sentences for the owner on what this agent does and what it can touch.")
+    provider, model = str(a.get("provider") or "").strip(), str(a.get("model") or "").strip()
+    if (provider or model) and not (model and _MODEL_RE.match(model) and (not provider or _MODEL_RE.match(provider))):
+        raise ToolError("That model or provider name is not valid. Leave both out to use this install's default model.")
+    needs = a.get("needs") or []
+    if isinstance(needs, str):
+        needs = [needs]
+    needs = [re.sub(r"\s+", " ", str(x)).strip()[:120] for x in needs if str(x).strip()][:8]
+    title = re.sub(r"\s+", " ", str(a.get("title") or "")).strip()[:80]
+    low = name.lower()
+    if low in _hire_live_names(agents):
+        raise ToolError("%s is already on the team. To change what they do, the owner edits them on the Agents page; "
+                        "to add someone else, use a different name." % name)
+    pending = _hire_pending()
+    if any(r["name"].lower() == low for r in pending):
+        return "%s is already proposed and waiting for the owner under Waiting on you. Do not file it again." % name
+    if len(pending) >= HIRE_PENDING_MAX:
+        raise ToolError("%d new agents are already waiting for the owner's answer. Wait for those before proposing more."
+                        % len(pending))
+    issue = None
+    if a.get("task"):
+        try:
+            issue = _pc_get("/api/issues/" + _safe_id(str(a["task"]).strip()))
+        except Exception:
+            issue = None
+    by = _app_caller(a) if aid else "Chat"
+    with closing(get_db()) as con:
+        con.execute("INSERT INTO agent_proposals(name, role, title, summary, instructions, provider, model, needs, by, issue_id, "
+                    "issue_key, status, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,'pending',?)",
+                    (name, role, title, summary, instructions, provider, model, json.dumps(needs), by,
+                     str((issue or {}).get("id") or ""), str((issue or {}).get("identifier") or ""), _now().isoformat()))
+        con.commit()
+    _DEC_CACHE.clear()
+    return ("Proposed %s. One card is waiting for the owner under Waiting on you; their Approve creates the agent. You cannot "
+            "create it yourself, and do not also ask with need_owner_input. Tell the owner in one sentence." % name)
+
+
+def _hire_note(row, text):
+    if row.get("issue_id"):
+        try:
+            _pc_send("POST", "/api/issues/" + _safe_id(row["issue_id"]) + "/comments", {"body": text}, what="note the decision")
+        except Exception:
+            pass
+
+
+def _hire_decide(rid, yes):
+    """The owner answered a new-agent card. Approve creates the agent with the same code as the
+    Create button. Whatever goes wrong before the agent exists leaves the card open with the
+    reason; once the agent exists the card is closed for good, so a second tap cannot make two."""
+    stamp = _now().isoformat()
+    with closing(get_db()) as con:
+        n = con.execute("UPDATE agent_proposals SET status=?, decided_at=? WHERE id=? AND status='pending'",
+                        ("creating" if yes else "declined", stamp, rid)).rowcount
+        con.commit()
+    if not n:
+        raise HTTPException(status_code=404, detail="That hire is no longer waiting. It may already be answered.")
+    row = _hire_rows("id=?", (rid,))[0]
+    if not yes:
+        _hire_note(row, "**The owner declined** adding %s. Do not propose it again unless something changes." % row["name"])
+        return "Declined. Nothing was created."
+
+    def back(why):
+        _hire_set(rid, status="pending", result=str(why)[:400])
+        _DEC_CACHE.clear()
+    try:
+        _task_writable()
+        _cid, agents = _tool_agents()
+        if row["name"].strip().lower() in _hire_live_names(agents):
+            raise HTTPException(status_code=409, detail="An agent called %s is already on your team, so nothing was created. "
+                                "Decline this card, or ask for it again under another name." % row["name"])
+        role, demoted = row["role"], False
+        if role == "ceo" and any(str(x.get("role") or "").lower() == "ceo" and str(x.get("status") or "").lower() != "terminated"
+                                 for x in agents):
+            role, demoted = "general", True
+        made = create_agent(AgentCreate(name=row["name"], instructions=row["instructions"], role=role), _auth=True)
+    except HTTPException as e:
+        back(e.detail)
+        raise
+    except ToolError as e:
+        back(e)
+        raise HTTPException(status_code=502, detail=str(e)[:300])
+    except Exception as e:
+        back(_scrub_secrets(str(e)))
+        raise HTTPException(status_code=500, detail="The agent could not be created: " + _scrub_secrets(str(e))[:200])
+    new_id = str((made.get("agent") or {}).get("id") or "")
+    _hire_set(rid, status="done", agent_id=new_id, result="Created.")      # from here on the card never comes back
+    notes = []
+    if not new_id:
+        notes.append("The team board accepted the request but did not say the agent is ready. Check the Agents page.")
+    if demoted:
+        notes.append("You already have a lead agent, so this one joined as a regular agent.")
+    if new_id:
+        extra = {}
+        if row.get("title"):
+            extra["title"] = row["title"]
+        lead = _lead_agent(agents)
+        if lead and role != "ceo":
+            extra["reportsTo"] = str(lead.get("id"))
+        if extra:
+            try:
+                _pc_send("PATCH", "/api/agents/" + _safe_id(new_id), extra, what="finish setting up the agent")
+            except Exception:
+                pass
+        if row.get("model"):
+            try:
+                team_model_set(new_id, ModelChange(model=row["model"], provider=row.get("provider") or None), _auth=True)
+            except HTTPException as e:
+                notes.append("The model was not changed: %s Change it on the Agents page." % str(e.detail)[:200])
+            except Exception as e:
+                notes.append("The model was not changed: %s. Change it on the Agents page." % _scrub_secrets(str(e))[:160])
+    said = "Created %s. It is on your team now and can be given work." % row["name"]
+    if notes:
+        said += " " + " ".join(notes)
+    _hire_set(rid, result=said[:600])
+    _hire_note(row, "**The owner approved.** %s is now on the team%s. Give it work with assign_task."
+               % (row["name"], (" (" + row["title"] + ")") if row.get("title") else ""))
+    return said
 
 
 def _n8n_all_workflows(cap=2000):
@@ -17147,11 +17404,35 @@ MCP_TOOLS = {
         "Use when the owner asks for 'someone to handle' an ongoing responsibility (a role, such as "
         "payroll, bookkeeping, support) that no current agent covers. A schedule in the request does "
         "not make it a workflow: a role needs judgment. "
-        "Sends the CEO agent a hiring review; the CEO proposes whether to add an agent and the owner "
-        "decides. This never creates an agent.",
+        "Sends the CEO agent a hiring review; the CEO weighs it and, if a new agent is the answer, files "
+        "the hire for the owner to approve. Use this when the need is vague. When the owner plainly asked "
+        "for a specific agent ('hire a bookkeeper', 'build me an agent that...'), use propose_agent instead.",
         _schema({"need": {"type": "string", "description": "The work that has no owner"},
                  "request": {"type": "string", "description": "The owner's request in their words"}},
                 ("need",))),
+    "propose_agent": (t_propose_agent, "all",
+        "Propose one new agent for the team. Use when the owner asked for an agent or a role to be added, or, "
+        "for the lead agent, when a hiring review ends in 'add an agent'. Load the hiring-an-agent skill first. "
+        "This puts ONE card in front of the owner showing the name, role, summary and instructions; nothing "
+        "exists until they press Approve, and Approve creates the agent. You never create an agent yourself. "
+        "Do not also ask with need_owner_input. One call per agent. Only the chat assistant and the lead agent "
+        "may propose.",
+        _schema({"name": {"type": "string", "description": "The agent's name, 2 to 40 characters, not already on the team"},
+                 "role": {"type": "string", "description": "One of: ceo, cto, cmo, cfo, security, engineer, designer, pm, qa, devops, researcher, general"},
+                 "summary": {"type": "string", "description": "One or two plain sentences for the owner: what it does and what it can touch"},
+                 "instructions": {"type": "string", "description": "The agent's full instructions in plain language, 200 to 12,000 "
+                                  "characters. Leave out when template_id is given. No passwords or keys, no placeholders."},
+                 "template_id": {"type": "string", "description": "Optional starter: n8n-engineer, front-desk, lead-qualifier, "
+                                 "customer-support, social-media, reputation, bookkeeping, it-helpdesk, ceo"},
+                 "extra": {"type": "string", "description": "With template_id: what is specific to this business, added to the template"},
+                 "title": {"type": "string", "description": "Optional job title shown on the team, e.g. 'Bookkeeper'"},
+                 "provider": {"type": "string", "description": "Optional. Only with model"},
+                 "model": {"type": "string", "description": "Optional. Leave out to use this install's default model"},
+                 "needs": {"type": "array", "items": {"type": "string"},
+                           "description": "Optional: connections or setup it needs that are missing today"},
+                 "task": {"type": "string", "description": "Optional: id of the task this hire came from; the result is noted there"},
+                 "agent_id": {"type": "string", "description": "Your own agent id, when you are an agent"}},
+                ("name", "summary"))),
     "get_business_plan": (t_get_business_plan, "all",
         "Read the business plan: what the business does, who it serves, this quarter's goals and what to avoid. "
         "Read it before work where direction matters (content, outreach, priorities).",

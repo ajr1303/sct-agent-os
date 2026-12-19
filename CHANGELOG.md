@@ -2,6 +2,20 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.102.0] — 2026-12-19
+
+Hiring an agent now works: one card, and your Approve creates it
+- Asking for a new agent used to end in an error every time. The only hiring tool asked the lead agent for a recommendation; you approved that recommendation, and nothing was wired to create the agent afterwards. The lead agent woke up, found no way to do it, and reported failure.
+- New: the chat assistant, or the lead agent at the end of a hiring review, proposes the agent. One card appears under Waiting on you with the name, role, a plain summary and the full instructions. **Approve and create** makes the agent with the same code as the Create button, reporting to your lead agent. Decline creates nothing.
+- One hire is one card. The lead agent no longer asks you to approve a recommendation first and then leaves you with nothing.
+- If the team board refuses, the card stays open and shows the reason, so you can approve again once it is sorted. Once the agent exists the card is closed for good: a second tap, or a slow connection, cannot make two.
+- If someone took the name in the meantime, nothing is created and the card says so.
+- If the model asked for cannot be set, the agent is still created and you are told to pick the model on the Agents page.
+- A proposal is refused, in plain words, when the name is taken, the instructions are too short, still hold a placeholder such as [Company Name], or contain something that looks like a password or key. At most five hires wait for you at once.
+- Only the chat assistant and the lead agent can propose. No agent can create one.
+- The hiring instructions the team follows now ship with Agent OS and reach every agent, and they match the tool. An update replaces any earlier copy on the server.
+- Build check: a test fails if approving a hire creates no agent, creates two, or loses the card when the board refuses.
+
 ## [0.101.4] — 2026-12-14
 
 The "stopped after too many tries" banner shows only what still needs you

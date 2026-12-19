@@ -24,7 +24,7 @@ fi
 
 # Skills every agent on the team needs, not only the chat assistant: each agent profile keeps
 # its own skills folder, so a skill copied only to the default profile never reaches them.
-for skill in creating-social-content writing-to-the-owner; do
+for skill in creating-social-content writing-to-the-owner hiring-an-agent; do
   [ -d "skills/agent-os/$skill" ] || continue
   for prof in "$H"/profiles/*/; do
     [ -d "${prof}skills" ] || continue
