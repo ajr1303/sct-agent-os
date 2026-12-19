@@ -19,7 +19,7 @@ inside() { docker compose exec -T connectors python - "$@" < tests/board/setup.p
 
 rnd() { python3 -c "import secrets;print(secrets.token_hex(24))"; }
 {
-  echo "API_SERVER_KEY=$(rnd)"; echo "DASHBOARD_PASSWORD=$(rnd)"; echo "HONCHO_DB_PASSWORD=$(rnd)"
+  echo "API_SERVER_KEY=$(rnd)"; echo "DASHBOARD_PASSWORD=$(rnd)"; echo "HONCHO_DB_PASSWORD=$(rnd)"; echo "N8N_ENCRYPTION_KEY=$(rnd)"; echo "CLOUDFLARE_TUNNEL_TOKEN=unused"
   echo "CONNECTORS_KEY=$(python3 -c "import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())")"
   echo "BETTER_AUTH_SECRET=$(rnd)"; echo "PAPERCLIP_TOOL_ACTION_SIGNING_SECRET=$(rnd)"
   echo "CHAT_TOOLS_TOKEN=$(rnd)"; echo "DASHBOARD_TOKEN=$(rnd)"; echo "PAPERCLIP_PUBLIC_URL=http://localhost:3100"
