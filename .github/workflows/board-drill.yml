@@ -42,6 +42,6 @@ jobs:
         run: git show e1cebe8:connectors/app.py > connectors/app.py
       - name: Run the drill, expecting the loop
         run: |
-          DRILL_WATCH_SECONDS=150 bash tests/board/drill.sh; rc=$?
+          rc=0; DRILL_WATCH_SECONDS=60 bash tests/board/drill.sh || rc=$?
           if [ "$rc" = 2 ]; then echo "::notice title=Old code::the drill caught the wake loop on the code from before the fix, as expected"; exit 0; fi
           echo "::warning title=Old code::the drill did not show the loop on the old code (exit $rc), so it may not be able to see one"; exit 1
