@@ -2,6 +2,16 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.102.4] — 2026-12-19
+
+The try limit now tells a system loop from a task that keeps failing
+- Both are still stopped at the same number of starts, because both would keep spending. But a task started four or more times in a row, each within a minute and a half of the last, was not failing at its work: something was starting it over and over. Agent OS now records that and says so.
+- On the Tasks page, tasks stopped by a system loop are one line with one button ("Release all"), with the list a click away. They no longer appear as a row each for you to judge. Tasks stopped for too many tries are listed as before.
+- After an update, tasks that a system loop stopped under the earlier version get their tries back by themselves, once, and the Tasks page says how many. If the loop is still there, the task is stopped again and stays stopped until the next update or your own Release, so there is no release-and-loop cycle.
+- Tasks stopped for too many tries are never released automatically: those need your eyes.
+- Existing installs are upgraded in place; tasks already stopped keep showing as "too many tries".
+- Build check: a test drives the limit through quick, slow and mixed starts, an update, and a repeat loop.
+
 ## [0.102.3] — 2026-12-19
 
 Tasks that wait for other tasks are no longer stopped for "too many tries"

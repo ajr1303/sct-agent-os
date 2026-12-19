@@ -149,6 +149,8 @@
       s = useState("all"); var filter = s[0], setFilter = s[1];    // all|working|attn|done
       s = useState(null);  var err = s[0], setErr = s[1];
       s = useState([]);    var blocked = s[0], setBlocked = s[1];  // tasks halted by the fast-stop
+      s = useState(null);  var freed = s[0], setFreed = s[1];      // tasks released by themselves after an update
+      s = useState(false); var loopOpen = s[0], setLoopOpen = s[1];
       s = useState(null);  var unblk = s[0], setUnblk = s[1];      // session_key being unblocked
       s = useState("");    var reply = s[0], setReply = s[1];      // owner reply being typed
       s = useState(false); var rBusy = s[0], setRBusy = s[1];
@@ -176,7 +178,7 @@
           .catch(function (e) { setErr(String(e.message || e)); });
       }
       function loadBlocked() {
-        return api("/gateway/blocked").then(function (d) { setBlocked((d && d.blocked) || []); })
+        return api("/gateway/blocked").then(function (d) { setBlocked((d && d.blocked) || []); setFreed((d && d.auto_released) || null); })
           .catch(function () { /* non-fatal: banner just won't show */ });
       }
       function loadDec() {
@@ -227,6 +229,13 @@
       function unblock(sk) {
         setUnblk(sk);
         api("/gateway/unblock", { method: "POST", body: JSON.stringify({ session_key: sk }) })
+          .then(function () { return loadBlocked(); })
+          .catch(function (e) { setErr(String(e.message || e)); })
+          .then(function () { setUnblk(null); });
+      }
+      function unblockLoops() {
+        setUnblk("loops");
+        api("/gateway/unblock", { method: "POST", body: JSON.stringify({ cause: "loop" }) })
           .then(function () { return loadBlocked(); })
           .catch(function (e) { setErr(String(e.message || e)); })
           .then(function () { setUnblk(null); });
@@ -634,16 +643,53 @@
       // Tasks the run limit halted that are still open and have no decision card of their own.
       // The server leaves out, and forgets, the ones whose task is finished or gone.
       function blockedBanner() {
-        if (!blocked || blocked.length === 0) return null;
-        return h("div", { className: "st-halt" },
+        var all = blocked || [];
+        var loops = all.filter(function (b) { return b.cause === "loop"; });
+        var tried = all.filter(function (b) { return b.cause !== "loop"; });
+        var note = freed && freed.n ? h("div", { className: "st-halt-sub", style: { marginBottom: 10 } },
+          "Agent OS released " + freed.n + (freed.n === 1 ? " task" : " tasks") + " by itself after the last update. " +
+          (freed.n === 1 ? "It was" : "They were") + " stopped by a system loop, not by anything the task did.") : null;
+        if (all.length === 0) return note ? h("div", { className: "st-halt" }, note) : null;
+        function row(b, i) {
+          var name = (b.key ? b.key + "  " : "") + (b.title || "A task");
+          return h("div", { className: "st-halt-row", key: b.session_key || i },
+            b.key ? h("button", { type: "button", className: "st-halt-name st-halt-open", title: "Open this task",
+              onClick: function () { setView("list"); setFilter("all"); open(b.key); } }, name)
+              : h("span", { className: "st-halt-name" }, name),
+            h("span", { className: "st-halt-n" }, (b.attempts || 0) + " tries"),
+            h("button", { className: "st-halt-btn", disabled: unblk === b.session_key,
+              onClick: function () { unblock(b.session_key); } },
+              unblk === b.session_key ? "Releasing…" : "Release"));
+        }
+        // Tasks the system started over and over: one line and one button, not a row to judge each.
+        var loopBox = loops.length ? h("div", null,
           h("div", { className: "st-halt-head" },
             h("span", { className: "st-halt-ic" }, "⛔"),
-            h("span", null, blocked.length === 1
+            h("span", null, loops.length === 1
+              ? "1 task was started again and again within minutes, and was paused."
+              : (loops.length + " tasks were started again and again within minutes, and were paused."))),
+          h("div", { className: "st-halt-sub" },
+            "That pattern points to the system, not to the " + (loops.length === 1 ? "task" : "tasks") +
+            ": an agent doing real work does not start the same task several times a minute. Nothing more is being spent. " +
+            "After the next update Agent OS releases " + (loops.length === 1 ? "it" : "them") + " by itself; you can also release " +
+            (loops.length === 1 ? "it" : "them") + " now."),
+          h("div", { className: "st-halt-row" },
+            h("button", { type: "button", className: "st-halt-name st-halt-open", onClick: function () { setLoopOpen(!loopOpen); } },
+              loopOpen ? "Hide the list" : "Show which " + (loops.length === 1 ? "task" : "tasks")),
+            h("span", { className: "st-halt-n" }, ""),
+            h("button", { className: "st-halt-btn", disabled: unblk === "loops", onClick: unblockLoops },
+              unblk === "loops" ? "Releasing…" : loops.length === 1 ? "Release it" : "Release all " + loops.length)),
+          loopOpen ? h("div", { className: "st-halt-list" }, loops.map(row)) : null) : null;
+        if (!tried.length) return h("div", { className: "st-halt" }, note, loopBox);
+        return h("div", { className: "st-halt" }, note, loopBox, loopBox ? h("div", { style: { height: 14 } }) : null,
+          h("div", { className: "st-halt-head" },
+            h("span", { className: "st-halt-ic" }, "⛔"),
+            h("span", null, tried.length === 1
               ? "1 open task was stopped after too many tries."
-              : (blocked.length + " open tasks were stopped after too many tries."))),
+              : (tried.length + " open tasks were stopped after too many tries."))),
           h("div", { className: "st-halt-sub" },
             "Agent OS stops a task once it has started too many times, so a stuck task can't keep spending. Open it to see what it was doing. Release gives it its tries back; if the task is no longer wanted, cancel it instead."),
-          h("div", { className: "st-halt-list" }, blocked.map(function (b, i) {
+          h("div", { className: "st-halt-list" }, tried.map(function (b, i) {
             var name = (b.key ? b.key + "  " : "") + (b.title || "A task");
             return h("div", { className: "st-halt-row", key: b.session_key || i },
               b.key ? h("button", { type: "button", className: "st-halt-name st-halt-open", title: "Open this task",
