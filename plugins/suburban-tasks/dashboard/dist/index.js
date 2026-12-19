@@ -583,7 +583,10 @@
           h("div", { className: "st-sec" },
             h("div", { className: "st-section-h" }, latest ? "Earlier activity" : "Activity", earlier.length ? h("span", { className: "st-section-r" }, earlier.length + (earlier.length === 1 ? " entry" : " entries")) : null),
             earlier.length === 0
-              ? h("div", { className: "st-empty st-sm" }, dLoad ? "Loading…" : latest ? "Nothing before the latest update." : "No messages yet. The agent may still be working.")
+              ? h("div", { className: "st-empty st-sm" }, dLoad ? "Loading…"
+                  : (detail && detail.errors && detail.errors.length) ? h("span", { style: { color: "#f2c66d" } }, "Could not load this task: " + detail.errors.join("; ") + " ",
+                      h("button", { type: "button", className: "st-linkbtn", onClick: function () { loadDetail(sel); } }, "Try again"))
+                  : latest ? "Nothing before the latest update." : "No messages yet. The agent may still be working.")
               : h("div", { className: "st-thread" }, earlier.map(msg))),
           d && d.can_reply ? (function () {
             var st = d.issue_status || cur.status, closed = isClosed(st), who = agentName || "the agent";

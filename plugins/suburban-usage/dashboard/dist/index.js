@@ -67,8 +67,9 @@
       function loadStats() {
         try {
           var a = SDK.api, pr = a && typeof a.getModelsAnalytics === "function" ? a.getModelsAnalytics(14) : null;
-          if (pr) Promise.resolve(pr).then(function (v) { setByProv(provStats(v)); }).catch(function () {});
-        } catch (e) {}
+          if (pr) Promise.resolve(pr).then(function (v) { setByProv(provStats(v)); }).catch(function () { setByProv({ _failed: true }); });
+          else setByProv({ _failed: true });
+        } catch (e) { setByProv({ _failed: true }); }
       }
       useEffect(function () { load(); loadStats(); var t = setInterval(function () { load(); loadStats(); }, 60000); return function () { clearInterval(t); }; }, []);
 
@@ -124,6 +125,8 @@
             h("div", null, h("b", null, money(st.cost)), h("span", null, "estimated spend")),
             h("div", null, h("b", null, fmtN(st.calls)), h("span", null, "requests"))),
           h("div", { className: "su-empty" }, "Counted by this server from its own runs. There is no \"percent left\" figure for " + p.label + " in this version." + tail));
+        if (byProv && byProv._failed) return h("div", { className: "su-empty" }, "This server's own count of use could not be read just now, so no figure is shown. That is not the same as no use." + tail);
+        if (!byProv) return h("div", { className: "su-empty" }, "Counting…");
         if (ag.length) return h("div", { className: "su-empty" }, "No use on this server in the last 14 days." + tail);
         return h("div", { className: "su-empty" }, "A key for " + p.label + " is set up" + (p.key_here ? "" : " on an agent's own machine") + ", and no agent uses it yet. To put an agent on it, open Agents, pick the agent and use Change model.");
       }
@@ -156,7 +159,8 @@
         h("div", { className: "su-h1" }, "Usage"),
         h("div", { className: "su-sub" }, "One card for each AI provider you have set up: what is left on a plan where the provider reports it, and what this server has used otherwise."),
         err ? h("div", { className: "su-msg" }, err) : null,
-        data == null ? h("div", { className: "su-empty" }, "Loading…")
+        data == null ? (err ? h("button", { className: "su-btn", onClick: load }, "Try again") : h("div", { className: "su-empty" }, "Loading…"))
+          : (data.providers || []).length === 0 && data.unknown ? h("div", { className: "su-msg" }, data.unknown)
           : (data.providers || []).length === 0 ? h("div", { className: "su-empty" }, "No AI provider has been reported yet. A card appears here for each provider you have a key for, within about half an hour of adding it.")
           : h("div", { className: "su-cards" }, (data.providers || []).map(card)));
     }

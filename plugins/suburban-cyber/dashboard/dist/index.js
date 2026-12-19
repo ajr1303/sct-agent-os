@@ -82,6 +82,7 @@
       var b = useState(null), data = b[0], setData = b[1];
       var c = useState(false), busy = c[0], setBusy = c[1];
       var d = useState(false), all = d[0], setAll = d[1];
+      var fl = useState(false), loadFailed = fl[0], setLoadFailed = fl[1];     // a first load that failed is not "still loading"
       function load(r) {
         var m = new Date(); m.setHours(0, 0, 0, 0);
         var since = m.getTime() - (r === "yesterday" ? 86400000 : r === "week" ? 6 * 86400000 : 0);
@@ -91,8 +92,8 @@
           fetch("/api/connectors/orchestration/summary?label=" + r + "&since=" + Math.floor(since / 1000) + "&until=" + Math.floor(until / 1000),
             { credentials: "same-origin" })
             .then(function (x) { return x.ok ? x.json() : null; })
-            .then(function (v) { if (v) setData(v); setBusy(false); }).catch(function () { setBusy(false); });
-        } catch (e) { setBusy(false); }
+            .then(function (v) { if (v) setData(v); setLoadFailed(!v); setBusy(false); }).catch(function () { setLoadFailed(true); setBusy(false); });
+        } catch (e) { setLoadFailed(true); setBusy(false); }
       }
       useEffect(function () {
         load(range);
@@ -110,7 +111,7 @@
           r === "today" ? "Today" : r === "yesterday" ? "Since yesterday" : "This week");
       }));
       var body;
-      if (!data) body = h("div", { className: "sc-empty" }, "Loading…");
+      if (!data) body = h("div", { className: "sc-empty" }, loadFailed ? "Could not load the summary. It tries again every 20 seconds." : "Loading…");
       else {
         var n = data.numbers || {}, heavy = data.heavy || [], day = data.day || [];
         var tiles = data.ok && !data.quiet ? h("div", { className: "sc-sum-nums" },
@@ -159,11 +160,12 @@
       var b = useState(""), msg = b[0], setMsg = b[1];
       var c = useState(false), busy = c[0], setBusy = c[1];
       var e = useState(""), ans = e[0], setAns = e[1];
+      var gf = useState(false), getFailed = gf[0], setGetFailed = gf[1];
       function get() {
         try {
           fetch("/api/connectors/orchestration/idea?tz=" + new Date().getTimezoneOffset(), { credentials: "same-origin" })
-            .then(function (x) { return x.ok ? x.json() : null; }).then(function (v) { if (v) setD(v); }).catch(function () {});
-        } catch (err) {}
+            .then(function (x) { return x.ok ? x.json() : null; }).then(function (v) { if (v) setD(v); setGetFailed(!v); }).catch(function () { setGetFailed(true); });
+        } catch (err) { setGetFailed(true); }
       }
       function post(path, body) {
         setBusy(true); setMsg("");
@@ -181,7 +183,7 @@
       function act(action, extra) { post("act", Object.assign({ id: idea.id, action: action }, extra || {})); }
       var again = d && d.can_request
         ? h("button", { className: "sc-idea-b", disabled: busy, onClick: function () { post("request"); } }, "Get another idea") : null;
-      if (!d) body = h("div", { className: "sc-empty" }, "Loading…");
+      if (!d) body = h("div", { className: "sc-empty" }, getFailed ? "Could not load today's idea. It tries again every 20 seconds." : "Loading…");
       else if (d.state === "off") body = h("div", { className: "sc-idea-line" }, "Daily ideas are switched off. ",
         h("button", { className: "sc-idea-b", disabled: busy, onClick: function () { post("settings", { enabled: true }); } }, "Switch on"));
       else if (d.state === "none") body = h("div", { className: "sc-idea-line" },
@@ -237,9 +239,10 @@
         ? { id: "update", ok: false, title: "An update is waiting" + (upd.latest ? " (" + upd.latest + ")" : ""), detail: "Updates include security fixes. Press Check for updates at the top of this page.", href: "" }
         : { id: "update", ok: true, title: "Agent OS is up to date", detail: "", href: "" });
       var good = items.filter(function (i) { return i.ok === true; }).length, bad = items.filter(function (i) { return i.ok === false; });
+      var unsure = items.length - good - bad.length;        // a check that could not run is neither good nor bad
       return h("div", { className: "sc-panel sc-sec" },
         h("div", { className: "sc-panel-h" }, h("span", { className: "sc-panel-t" }, "Security check"),
-          h("span", { className: "sc-panel-r" + (bad.length ? " sc-sec-warn" : "") }, bad.length ? bad.length + " to look at" : "All " + good + " good")),
+          h("span", { className: "sc-panel-r" + (bad.length ? " sc-sec-warn" : "") }, bad.length ? bad.length + " to look at" : unsure ? good + " good, " + unsure + " could not be checked" : "All " + good + " good")),
         h("div", { className: "sc-panel-b" }, items.map(function (i) {
           var inner = [h("i", { key: "d", className: "sc-sum-dot " + (i.ok === true ? "ok" : i.ok === false ? "hot" : "") }),
             h("span", { key: "t", className: "sc-sec-t" }, i.title, i.ok === false && i.detail ? h("span", { className: "sc-sec-d" }, i.detail) : null)];
@@ -253,6 +256,8 @@
       var sc = useState(null), analytics = sc[0], setAnalytics = sc[1];
       var sd = useState(null), agents = sd[0], setAgents = sd[1];
       var se = useState(null), pcOv = se[0], setPcOv = se[1];
+      var pf = useState(false), pcFail = pf[0], setPcFail = pf[1];      // the read failed: not "still checking"
+      var hf = useState(false), hFail = hf[0], setHFail = hf[1];
       var su = useState(null), planUse = su[0], setPlanUse = su[1];
       var su2 = useState(null), byProv = su2[0], setByProv = su2[1];   // provider family -> {tokens, cost, calls}, 14 days
       var sk = useState(null), bk = sk[0], setBk = sk[1];
@@ -272,10 +277,10 @@
       useEffect(function () {
         function load() {
           var p1 = call("getStatus"); if (p1) p1.then(setStatus).catch(function () {});
-          var p2 = call("getSessions"); if (p2) p2.then(function (v) { setSessions(toList(v)); }).catch(function () {});
+          var p2 = call("getSessions"); if (p2) p2.then(function (v) { setSessions(toList(v)); setHFail(false); }).catch(function () { setHFail(true); });
           var p3 = call("getAnalytics", 14); if (p3) p3.then(setAnalytics).catch(function () {});
           var p3b = call("getModelsAnalytics", 14); if (p3b) p3b.then(function (v) { setByProv(provStats(v)); }).catch(function () {});
-          var p4 = call("getProfiles"); if (p4) p4.then(function (v) { setAgents(toList(v)); }).catch(function () {});
+          var p4 = call("getProfiles"); if (p4) p4.then(function (v) { setAgents(toList(v)); }).catch(function () { setHFail(true); });
           try {
             fetch("/api/connectors/usage", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
               .then(function (v) { if (v) setPlanUse(v); }).catch(function () {});
@@ -293,7 +298,7 @@
               .then(function (v) { if (v) setBk(v); }).catch(function () {});
             fetch("/api/connectors/orchestration/overview", { credentials: "same-origin" })
               .then(function (r) { return r.ok ? r.json() : null; })
-              .then(function (v) { if (v) setPcOv(v); }).catch(function () {});
+              .then(function (v) { if (v) setPcOv(v); setPcFail(!v); }).catch(function () { setPcFail(true); });
           } catch (e) {}
           try {
             fetch("/sct-brand/update-status.json", { cache: "no-store" })
@@ -331,7 +336,7 @@
         return (st.uploaded ? "Off-site copy · " : "This server only · ") + age;
       }
       function waitingBody() {
-        if (pcOv == null) return h("div", { className: "sc-empty" }, "Checking the control plane…");
+        if (pcOv == null) return h("div", { className: "sc-empty" }, pcFail ? "Could not check what is waiting on you. This page keeps trying; the Tasks page has the same list." : "Checking the control plane…");
         // One count, the same one Tasks and Live show: decisions the owner can answer. It comes
         // with the page data whether or not the team board is up, because emails, vault requests,
         // social posts and the like wait here too.
@@ -545,7 +550,7 @@
           // Four tiles at most, and none that repeats the summary card below (tasks in progress, today's runs, spend).
           var first = [Stat(agentTileLabel, agentTileVal, agentTileSub, true),
             autos ? Stat("Active automations", String(autos.active),
-            autos.count + " workflow" + (autos.count === 1 ? "" : "s") + " in total" + (watch && watch.active ? " · stuck-agent watch on" : ""), autos.active > 0) : null,
+            autos.count + " workflow" + (autos.count === 1 ? "" : "s") + " in total" + (watch && watch.known === false ? " · stuck-agent watch: could not check" : watch && watch.active ? " · stuck-agent watch on" : ""), autos.active > 0) : null,
             bookTile(), siteTile()];
           var spare = [work ? Stat("Agent runs, " + (work.days || 14) + " days", fmtNum(work.runs || 0),
             (work.succeeded || 0) + " succeeded · " + (work.failed || 0) + " failed · " + (work.runs_today || 0) + " today") : null,
@@ -574,7 +579,7 @@
           h("div", { className: "sc-col" }, h(SummaryCard, null), h(IdeaCard, null),
             Panel("Activity log", "Live from your gateway",
               recent.length === 0
-                ? h("div", { className: "sc-empty" }, sessions == null ? "Loading…" : "No recent sessions yet.")
+                ? h("div", { className: "sc-empty" }, sessions == null ? (hFail ? "Could not load recent activity. This page keeps trying." : "Loading…") : "No recent sessions yet.")
                 : recent.map(function (s, i) {
                     var title = pick(s, ["title", "preview", "name", "id"]) || "Session";
                     return h("div", { className: "sc-log", key: i },
@@ -599,7 +604,7 @@
                           agAll ? "Show fewer" : "Show all " + agentsSorted.length) : null))
               : Panel("Your agents", agents == null ? "" : agents.length + " configured",
                   agents == null
-                    ? h("div", { className: "sc-empty" }, "Loading…")
+                    ? h("div", { className: "sc-empty" }, hFail ? "Could not load your agents. This page keeps trying." : "Loading…")
                     : agents.length === 0
                       ? h("div", { className: "sc-empty" }, "No agents yet. Create one in the Agents tab.")
                       : agents.map(function (ag, i) {

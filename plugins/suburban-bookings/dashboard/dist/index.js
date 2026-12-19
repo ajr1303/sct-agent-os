@@ -12,6 +12,14 @@
 
   whenReady(function (PLUGINS, SDK) {
     var h = SDK.React.createElement;
+
+    // A load that failed keeps its reason: "could not load" is a different answer from "nothing here".
+    function failed(e) { return { failed: String((e && e.message) || e || "no answer") }; }
+    function couldNot(what, why, again) {
+      return h("div", { style: { padding: "14px 16px", fontSize: 13, color: "#f2c66d" } }, "Could not load " + what + ": " + why + " ",
+        again ? h("button", { onClick: again, style: { background: "none", border: "1px solid currentColor", color: "inherit", borderRadius: 6,
+          padding: "2px 9px", marginLeft: 8, cursor: "pointer", font: "inherit" } }, "Try again") : null);
+    }
     var hooks = SDK.hooks || {};
     var useState = hooks.useState, useEffect = hooks.useEffect;
 
@@ -42,7 +50,8 @@
     function Bookings() {
       var s;
       s = useState(null);  var providers = s[0], setProviders = s[1];
-      s = useState([]);    var accounts = s[0], setAccounts = s[1];
+      s = useState(null);  var accounts = s[0], setAccounts = s[1];
+      s = useState(null);  var loadErr = s[0], setLoadErr = s[1];
       s = useState(null);  var summary = s[0], setSummary = s[1];
       s = useState("");    var provider = s[0], setProvider = s[1];
       s = useState({});    var vals = s[0], setVals = s[1];
@@ -54,8 +63,8 @@
       s = useState(null);  var confirmId = s[0], setConfirmId = s[1];
 
       function refresh() {
-        api("/bookings/accounts").then(setAccounts).catch(function () {});
-        api("/bookings/summary").then(setSummary).catch(function () {});
+        api("/bookings/accounts").then(function (a) { setLoadErr(null); setAccounts(a); }).catch(function (e) { setLoadErr(String(e.message || e)); });
+        api("/bookings/summary").then(setSummary).catch(function (e) { setSummary(failed(e)); });
       }
       useEffect(function () {
         api("/bookings/providers").then(function (p) {
@@ -64,7 +73,7 @@
           if (keys.length) setProvider(keys[0]);
         }).catch(function (e) { setErr("Connector service unavailable: " + (e.message || e)); });
         refresh();
-        var t = setInterval(function () { api("/bookings/summary").then(setSummary).catch(function () {}); }, 60000);
+        var t = setInterval(function () { api("/bookings/summary").then(setSummary).catch(function (e) { setSummary(failed(e)); }); }, 60000);
         return function () { clearInterval(t); };
       }, []);
 
@@ -86,7 +95,7 @@
           .catch(function (e2) { setBusy(false); setErr(String(e2.message || e2)); });
       }
 
-      function del(id) { setConfirmId(null); api("/bookings/accounts/" + id, { method: "DELETE" }).then(refresh).catch(function () {}); }
+      function del(id) { setConfirmId(null); api("/bookings/accounts/" + id, { method: "DELETE" }).then(refresh).catch(function (e) { setErr("Could not remove it: " + String(e.message || e)); }); }
 
       function acctSummary(id) {
         if (!summary || !summary.accounts) return null;
@@ -125,6 +134,8 @@
         var sm = acctSummary(a.id);
         var up = sm && sm.upcoming ? sm.upcoming : [];
         var aerr = sm && sm.error ? sm.error : null;
+        // Not read yet, or the read failed: say so. "0 upcoming" is a real answer and must not stand in for either.
+        var unread = !sm ? (summary && summary.failed ? "Could not check: " + summary.failed : "Checking…") : null;
         return h("div", { className: "sb-card", key: a.id },
           h("div", { className: "sb-card-head" },
             h("div", { className: "sb-card-id" },
@@ -132,13 +143,15 @@
               h("div", { className: "sb-card-prov" }, a.provider_label || a.provider)),
             h("div", { className: "sb-card-right" },
               aerr ? h("span", { className: "sb-badge sb-badge-err", title: aerr }, "error")
-                : h("span", { className: "sb-badge" }, up.length + " upcoming"),
+                : unread ? h("span", { className: "sb-badge" }, summary && summary.failed ? "not checked" : "…")
+                : h("span", { className: "sb-badge" }, (up.length >= 5 ? "5 or more" : up.length) + " upcoming"),
               confirmId === a.id
                 ? h("span", { className: "sb-confirm" },
                     h("button", { className: "sb-x", onClick: function () { del(a.id); } }, "Remove"),
                     h("button", { className: "sb-x sb-x-mut", onClick: function () { setConfirmId(null); } }, "Cancel"))
                 : h("button", { className: "sb-iconbtn", title: "Remove", onClick: function () { setConfirmId(a.id); } }, "✕"))),
           aerr ? h("div", { className: "sb-card-err" }, aerr)
+            : unread ? h("div", { className: "sb-card-empty" }, unread)
             : up.length === 0
               ? h("div", { className: "sb-card-empty" }, "No upcoming appointments.")
               : h("div", { className: "sb-appts" }, up.map(function (ev, i) {
@@ -166,6 +179,7 @@
               h("span", { className: "sb-next-title" }, ev.title),
               h("span", { className: "sb-next-acct" }, ev.account || ""));
           })) : null,
+        accounts === null ? (loadErr ? couldNot("your booking apps", loadErr, refresh) : h("div", { className: "sb-card-empty" }, "Loading…")) : null,
         (accounts && accounts.length === 0 && !showForm)
           ? h("div", { className: "sb-zero" },
               h("div", { className: "sb-zero-title" }, "No booking apps connected yet"),

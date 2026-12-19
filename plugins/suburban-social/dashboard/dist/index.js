@@ -222,7 +222,8 @@
       if (!d) return h("div", { className: "sx-wrap" }, h("div", { className: "sx-msg sx-bad" }, err));
 
       var ready = d.linked && d.accounts.length > 0;
-      var showSetup = !ready || setupOpen;
+      var away = !!d.unreachable;                 // a key is saved but the posting service did not answer: not the same as "not linked"
+      var showSetup = (!ready && !away) || setupOpen;
       var https = /^https:/.test(d.public_url || "");
       var cal = d.calendar || [];
       var upcoming = cal.filter(function (c) { return c.state === "scheduled"; });
@@ -231,7 +232,8 @@
       var changes = d.changes || [];
 
       var lines = [];
-      if (!d.running) lines.push("Social posting is still starting on this server.");
+      if (away) lines.push("I cannot reach the posting service right now, so I cannot show your accounts or schedule. Anything waiting for your approval is still listed below.");
+      else if (!d.running) lines.push("Social posting is still starting on this server.");
       else if (!d.linked) lines.push("Finish the setup below and I can start posting for you.");
       else if (!d.accounts.length) lines.push("Connect your first account below and I will get to work.");
       else {
@@ -456,7 +458,8 @@
               h("button", { type: "button", className: "sx-btn sx-primary", disabled: busy === "new" || busy === "up" || !draft.text.trim(), onClick: function () {
                 call("new", "/social/drafts", { text: draft.text, when: toIso(draft.when), images: (draft.images || []).map(function (m) { return { id: m.id, path: m.path }; }),
                   accounts: Object.keys(draft.accounts).filter(function (k) { return draft.accounts[k]; }) }).then(function (x) { if (x) setDraft(null); }); } }, "Add to drafts")))) : null,
-        d.linked ? changes.map(changeCard) : null,
+        d.linked || away ? changes.map(changeCard) : null,
+        away && !ready && d.drafts.length ? d.drafts.map(draftCard) : null,
         ready ? (d.drafts.length || changes.length ? d.drafts.map(draftCard)
           : (draft ? null : h("div", { className: "sx-dim" }, "Nothing is waiting. Tell " + who.name + " what you would like posted, or write one yourself."))) : null,
 

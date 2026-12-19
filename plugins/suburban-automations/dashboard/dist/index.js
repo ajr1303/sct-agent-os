@@ -77,8 +77,15 @@
       s = useState(null);  var reqBusy = s[0], setReqBusy = s[1];
       s = useState(null);  var reqErr = s[0], setReqErr = s[1];
 
+      // A load that failed keeps its reason. "Could not load" is a different answer from "nothing here".
+      function failed(e) { return { failed: String((e && e.message) || e || "no answer") }; }
+      function couldNot(what, why, again) {
+        return h("div", { style: { padding: "14px 16px", fontSize: 13, color: "#f2c66d" } }, "Could not load " + what + ": " + why + " ",
+          h("button", { onClick: again, style: { background: "none", border: "1px solid currentColor", color: "inherit", borderRadius: 6,
+            padding: "2px 9px", marginLeft: 8, cursor: "pointer", font: "inherit" } }, "Try again"));
+      }
       function loadReqs() {
-        api("/automations/requests").then(setReqs).catch(function () { setReqs(null); });
+        api("/automations/requests").then(setReqs).catch(function (e) { setReqs(failed(e)); });
       }
       function decide(r, approve) {
         setReqErr(null); setReqBusy(r.id);
@@ -88,6 +95,8 @@
       }
       // Workflows an agent built and wants switched on. Only this button activates them.
       function approvals() {
+        if (reqs && reqs.failed) return h("div", { className: "sa-panel sa-approvals" },
+          h("div", { className: "sa-panel-h" }, "WAITING FOR YOUR APPROVAL"), couldNot("approval requests", reqs.failed, loadReqs));
         var pend = reqs && reqs.pending ? reqs.pending : [];
         if (!pend.length) return null;
         return h("div", { className: "sa-panel sa-approvals" },
@@ -108,7 +117,7 @@
           reqErr ? h("div", { className: "sa-msg sa-err" }, reqErr) : null);
       }
 
-      function loadWatch() { api("/automations/stuck-watch").then(setSw).catch(function () {}); }
+      function loadWatch() { api("/automations/stuck-watch").then(setSw).catch(function (e) { setSw(failed(e)); }); }
       function swCall(name, path, opts, after) {
         setSwBusy(name); setSwErr(null);
         api(path, opts).then(function (d) { setSwBusy(""); if (after) after(d); else setSw(d); loadData(); })
@@ -116,13 +125,15 @@
       }
       function swWhen(iso) { try { return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); } catch (e) { return ""; } }
       // Built-in: a workflow that checks every ten minutes for agents that stopped moving.
-      function loadSummary() { api("/automations/task-summary").then(setDs).catch(function () {}); }
+      function loadSummary() { api("/automations/task-summary").then(setDs).catch(function (e) { setDs(failed(e)); }); }
       // Built-in: one daily digest of what agents closed, what is waiting on you and what is in progress.
       function summaryPanel() {
         if (!ds) return null;
+        if (ds.failed) return h("div", { className: "sa-panel sa-watch" },
+          h("div", { className: "sa-panel-h" }, "DAILY TASK SUMMARY"), couldNot("the daily summary", ds.failed, loadSummary));
         return h("div", { className: "sa-panel sa-watch" },
           h("div", { className: "sa-panel-h" }, "DAILY TASK SUMMARY",
-            h("span", { className: "sa-watch-state" + (ds.active ? " sa-on" : "") }, ds.active ? "On · every morning" : ds.installed ? "Created · switched off" : "Not set up")),
+            h("span", { className: "sa-watch-state" + (ds.active ? " sa-on" : "") }, ds.known === false ? "Could not check" : ds.active ? "On · every morning" : ds.installed ? "Created · switched off" : "Not set up")),
           h("div", { className: "sa-watch-body" },
             h("div", { className: "sa-watch-p" }, "One message a day with what your agents closed, what is waiting on you and what is in progress, so you do not have to approve routine work one item at a time."
               + (ds.agents_close_routine ? " Agents are set to finish routine work without asking you." : " Agents are currently set to ask you about everything; change that on the Account page.")),
@@ -141,12 +152,14 @@
       }
       function watchPanel() {
         if (!sw) return null;
+        if (sw.failed) return h("div", { className: "sa-panel sa-watch" },
+          h("div", { className: "sa-panel-h" }, "STUCK-AGENT WATCH"), couldNot("the watch", sw.failed, loadWatch));
         var st = sw.settings || {}, last = sw.last, on = sw.active;
         var blocked = !sw.team_linked ? "Link your team on the Orchestration page first."
           : sw.read_only ? "This install only observes its Paperclip, so the watch cannot act." : null;
         return h("div", { className: "sa-panel sa-watch" },
           h("div", { className: "sa-panel-h" }, "STUCK-AGENT WATCH",
-            h("span", { className: "sa-watch-state" + (on ? " sa-on" : "") }, on ? "On · every 10 minutes" : "Off")),
+            h("span", { className: "sa-watch-state" + (on ? " sa-on" : "") }, sw.known === false ? "Could not check" : on ? "On · every 10 minutes" : "Off")),
           h("div", { className: "sa-watch-body" },
             h("div", { className: "sa-watch-p" }, "Checks for agents that have stopped moving and gives them a careful push: it retries a failed connection and reminds an agent about a task that has gone quiet. Each agent or task gets two tries. After that it stops, marks the task as needing you, and tells you."),
             blocked ? h("div", { className: "sa-msg sa-err" }, blocked) : null,
@@ -181,8 +194,8 @@
 
       function loadData() {
         loadWatch(); loadSummary();
-        api("/automations/workflows").then(setWf).catch(function () { setWf(null); });
-        api("/automations/executions").then(setEx).catch(function () { setEx(null); });
+        api("/automations/workflows").then(setWf).catch(function (e) { setWf(failed(e)); });
+        api("/automations/executions").then(setEx).catch(function (e) { setEx(failed(e)); });
         loadReqs();
       }
       function loadStatus() {
@@ -221,7 +234,7 @@
             h("div", { className: "sa-sub" }, "Your own n8n automation engine — build workflows once and let them run locally, off the token meter.")),
           h("div", { className: "sa-top-right" },
             h("span", { className: "sa-status" },
-              up == null ? h("span", null, h("span", { className: "sa-dot sa-mut" }), "checking…")
+              up == null ? h("span", null, h("span", { className: "sa-dot sa-mut" }), err ? "could not check" : "checking…")
                 : up ? h("span", null, h("span", { className: "sa-dot sa-ok" }), "Engine running")
                 : h("span", null, h("span", { className: "sa-dot sa-bad" }), "Engine starting…")),
             h("button", { className: "sa-btn sa-primary", disabled: !up, onClick: openN8n }, "Open builder ↗")));
@@ -258,11 +271,12 @@
         return h("div", { className: "sa-cols" },
           h("div", { className: "sa-col" },
             h("div", { className: "sa-stats" },
-              statCard("Workflows", wf ? String(wf.count) : "—"),
-              statCard("Active", wf ? String(wf.active) : "—", true)),
+              statCard("Workflows", wf && !wf.failed ? String(wf.count) : "—"),
+              statCard("Active", wf && !wf.failed ? String(wf.active) : "—", true)),
             h("div", { className: "sa-panel" },
               h("div", { className: "sa-panel-h" }, "WORKFLOWS"),
               wf == null ? h("div", { className: "sa-empty" }, "Loading…")
+                : wf.failed ? couldNot("your workflows", wf.failed + ". If the key was changed in n8n, disconnect and connect again.", loadData)
                 : wfs.length === 0 ? h("div", { className: "sa-empty" }, "No workflows yet. Open the builder to create one.")
                 : h("div", null,
                     wfs.length > 8 ? h("input", { className: "sa-wf-filter", value: wfQ, placeholder: "Filter " + wfs.length + " workflows…",
@@ -287,6 +301,7 @@
             h("div", { className: "sa-panel" },
               h("div", { className: "sa-panel-h" }, "RECENT RUNS"),
               ex == null ? h("div", { className: "sa-empty" }, "Loading…")
+                : ex.failed ? couldNot("recent runs", ex.failed, loadData)
                 : exs.length === 0 ? h("div", { className: "sa-empty" }, "No runs yet.")
                 : h("div", { className: "sa-list" }, exs.map(function (r, i) {
                     var st = (r.status || "").toLowerCase();
@@ -306,6 +321,7 @@
       return h("div", { className: "sa-wrap" },
         header(),
         up === false ? h("div", { className: "sa-note" }, "The automation engine is still starting — this can take a minute after a deploy. The status dot turns green when it's ready.") : null,
+        !status && err ? couldNot("Automations", err, loadStatus) : null,
         (up && !connected) ? connectPanel() : null,
         connected ? approvals() : null,
         connected ? watchPanel() : null,

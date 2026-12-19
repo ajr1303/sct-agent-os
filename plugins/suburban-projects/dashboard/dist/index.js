@@ -34,7 +34,7 @@
     function size(n) { n = Number(n || 0); return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
     function when(iso) { try { return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }); } catch (e) { return ""; } }
     function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
-    function nice(s) { s = String(s || "").replace(/_/g, " "); return s ? s.charAt(0).toUpperCase() + s.slice(1) : "Not started"; }
+    function nice(s) { s = String(s || "").replace(/_/g, " "); if (s === "unknown") return "Status unknown (the team board did not answer)"; if (s === "backlog") return "Not started"; return s ? s.charAt(0).toUpperCase() + s.slice(1) : "Not started"; }
 
     function Projects() {
       var s;

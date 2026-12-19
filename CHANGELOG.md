@@ -2,6 +2,25 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.102.2] — 2026-12-19
+
+"Could not load" is no longer shown as "nothing here"
+Across the dashboard, a read that failed used to look like an empty or switched-off state. Each of these now says it could not be read, and most offer Try again.
+- **Automations:** a rejected or unreachable n8n key left "Loading…" forever beside "connected"; it now shows the reason. The stuck-agent watch and daily summary read "Could not check" when n8n cannot be read, where they used to read "Off" and "Not set up". Approval requests that failed to load are no longer silently hidden.
+- **Automations, safety:** switching the watch on while n8n could not be read used to install a second copy of it. Switching on, switching off and creating the summary are now refused until n8n answers, with nothing changed.
+- **Social:** when the posting service is briefly unreachable (including for a couple of minutes after saving platform keys), the page no longer says "not linked" and no longer hides the posts waiting for your approval. It says the service is not answering and keeps your waiting posts in view.
+- **Mailboxes and Bookings:** "nothing connected yet" was shown while loading and whenever the read failed. Loading, failed and empty are now three different states. Email waiting for your approval says so when it cannot be read. A removal that failed is reported.
+- **Bookings:** a calendar that has not been read yet no longer shows "0 upcoming", and a full list reads "5 or more".
+- **Usage:** with the team board down, the page said "No AI provider has been reported yet". It now says the providers could not be read. A failed count of this server's own use no longer reads as "no use".
+- **Memory:** an error from the memory service was shown as "Nothing yet. It learns as you talk to it." It now says what it knows could not be read.
+- **Projects:** tasks that were finished or cancelled showed as "Not started", and so did every task when the board was down. Finished tasks show their real status; a task the board will not answer for shows "Status unknown".
+- **Overview:** the summary, today's idea, the activity log, your agents and "Waiting on you" no longer sit on "Loading…" after a failed read. The security card no longer says "All N good" when a check could not run.
+- **Orchestration:** a failed status check no longer makes the page look as if your team was never linked, and one failed side read no longer hides the whole agent list.
+- **Tasks:** a task that failed to load looked like a quiet task ("No messages yet"). It now says it could not be loaded.
+- **Chat:** a rename or delete that failed looked as if it had worked until the next reload. It now says so and puts the list back.
+- **Brain:** opening "Removed notes" did nothing when the read failed; it now reports it.
+- Build check: a test fails if any of the server answers above reports "none", "off" or "not linked" for a read that failed.
+
 ## [0.102.1] — 2026-12-19
 
 Updates and backups that say what really happened
