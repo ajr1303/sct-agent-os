@@ -52,6 +52,8 @@ jobs:
         run: python3 tests/test_unknown_is_not_empty.py
       - name: parking a task does not wake its agent in a loop
         run: python3 tests/test_wait_does_not_loop.py
+      - name: no agent tool can put the same note on a task twice
+        run: python3 tests/test_no_repeat_notes.py
       - name: the update script is honest about what it did
         run: bash tests/test_update_script.sh
       - name: dashboard scripts parse

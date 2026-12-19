@@ -33,6 +33,7 @@ import io
 import socket
 import hmac
 import time
+import contextvars
 import hashlib
 import subprocess
 import threading
@@ -5316,10 +5317,70 @@ def _pc_post(path, body=None, what="complete the request"):
     return _pc_send("POST", path, body, what)
 
 
+# --- One gate for every note an agent's tool puts on a task --------------------------------
+# The board wakes a task's agent on each new note. A note written here uses the board key, so
+# to the board it is the owner speaking, and the task's own agent is woken by it. A tool that
+# repeats a note when called twice therefore turns into a loop: note -> woken -> same call ->
+# same note -> woken. So while a tool call is running, the same note is never put on the same
+# task twice within NOTE_REPEAT_MINUTES. Anything else in the same write still goes through.
+# The owner's own actions (buttons, replies) do not pass through a tool call and are never held.
+_TOOL_CALL = contextvars.ContextVar("agent_os_tool_call", default="")
+NOTE_REPEAT_MINUTES = _env_int("NOTE_REPEAT_MINUTES", 60)
+_NOTES_SENT = {}
+_NOTE_PATH = re.compile(r"^/api/issues/([^/]+)(/comments)?$")
+
+
+def _note_of(method, path, body):
+    """(task, field, text) when this write puts a note on a task, else None."""
+    if method not in ("POST", "PATCH") or not isinstance(body, dict):
+        return None
+    m = _NOTE_PATH.match(path or "")
+    if not m:
+        return None
+    field = "body" if m.group(2) else "comment"
+    if bool(m.group(2)) != (method == "POST"):
+        return None
+    text = body.get(field)
+    if not isinstance(text, str) or not text.strip():
+        return None
+    return m.group(1), field, text
+
+
+def _note_key(task, text):
+    return task + ":" + hashlib.sha256(re.sub(r"\s+", " ", text).strip().encode("utf-8", "replace")).hexdigest()
+
+
+def _note_is_repeat(task, text):
+    at = _NOTES_SENT.get(_note_key(task, text))
+    return bool(at and NOTE_REPEAT_MINUTES > 0 and time.time() - at < NOTE_REPEAT_MINUTES * 60)
+
+
+def _note_sent(task, text):
+    _NOTES_SENT[_note_key(task, text)] = time.time()
+    if len(_NOTES_SENT) > 5000:
+        for k in sorted(_NOTES_SENT, key=_NOTES_SENT.get)[:1500]:
+            _NOTES_SENT.pop(k, None)
+
+
 def _pc_send(method, path, body=None, what="complete the request"):
     key = _pc_key()
     if not key:
         raise HTTPException(status_code=400, detail="Connect Paperclip first (board API key).")
+    note = _note_of(method, path, body) if _TOOL_CALL.get() else None
+    if note and _note_is_repeat(note[0], note[2]):
+        if note[1] == "body":
+            return {"skipped": "the same note is already on this task"}      # the write was only the note
+        body = {k: v for k, v in body.items() if k != "comment"}             # keep the rest of the change
+        note = None
+        if not body:
+            return {"skipped": "the same note is already on this task"}
+    out = _pc_send_now(key, method, path, body, what)
+    if note:
+        _note_sent(note[0], note[2])
+    return out
+
+
+def _pc_send_now(key, method, path, body, what):
     try:
         with httpx.Client(timeout=45.0, follow_redirects=True) as c:
             r = c.request(method, PAPERCLIP_URL + path, headers={"Authorization": "Bearer " + key},
@@ -13646,8 +13707,8 @@ def _wait_on(issue, blockers, comment):
     The board wakes a task's agent on every new comment. Parking used to post a comment each
     time, so: park -> comment -> woken -> the agent rightly parks again -> comment -> woken,
     several times a minute, until the try limit stopped a task that had done nothing wrong.
-    Now the comment is posted once. A task already waiting on the same tasks gets no comment,
-    and no write at all if it is still marked as waiting."""
+    Now parking writes no note (the task itself records what it waits on), and a task already
+    waiting on the same tasks gets no write at all if it is still marked as waiting."""
     iid, want = str(issue["id"]), {str(b["id"]) for b in blockers}
     have = {str(b.get("id")) for b in (issue.get("blockedBy") or []) if isinstance(b, dict)}
     rec = _WAITING.get(iid)
@@ -13655,12 +13716,14 @@ def _wait_on(issue, blockers, comment):
     if known and str(issue.get("status") or "") == "blocked":
         return False
     body = {"status": "blocked", "blockedByIssueIds": sorted(want | (have if known else set()))}
-    if not known:
-        body["comment"] = comment[:6000]
+    path = "/api/issues/" + _safe_id(iid)
     try:
-        _pc_send("PATCH", "/api/issues/" + _safe_id(iid), body, what="mark the task as waiting")
-    except HTTPException as e:
-        raise ToolError(str(e.detail))
+        _pc_send("PATCH", path, body, what="mark the task as waiting")         # no note: what it waits on is on the task itself
+    except HTTPException:
+        try:                                                                    # a board that insists on a note gets it once
+            _pc_send("PATCH", path, dict(body, comment=comment[:6000]), what="mark the task as waiting")
+        except HTTPException as e:
+            raise ToolError(str(e.detail))
     _WAITING[iid] = (frozenset(want), time.time())
     if len(_WAITING) > 2000:
         for k in sorted(_WAITING, key=lambda k: _WAITING[k][1])[:500]:
@@ -18113,12 +18176,15 @@ def _mcp_rpc(msg, scope, agent=None):
         args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
         if agent is not None:
             args = dict(args, agent_id=str(agent["id"]))
+        mark = _TOOL_CALL.set(str(name))           # notes written during this call pass the repeat gate in _pc_send
         try:
             text, is_err = visible[name][0](args), False
         except ToolError as e:
             text, is_err = str(e), True
         except Exception as e:
             text, is_err = "Tool failed: " + _scrub_secrets(str(e))[:200], True
+        finally:
+            _TOOL_CALL.reset(mark)
         content = [{"type": "text", "text": str(text)}]
         for mime, b64 in getattr(text, "images", ()) or ():       # a preview of what was made, for the agent to check
             content.append({"type": "image", "data": b64, "mimeType": mime})
