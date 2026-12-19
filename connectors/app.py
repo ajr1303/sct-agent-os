@@ -13635,14 +13635,37 @@ def t_read_task(a):
     return "\n\n".join(out)
 
 
+_WAITING = {}                 # task id -> (ids it was parked on, when): what this service last parked each task on
+WAIT_REMEMBER_HOURS = 24
+
+
 def _wait_on(issue, blockers, comment):
-    """Mark a task as waiting on other tasks. The team board wakes its agent when they are all finished."""
+    """Mark a task as waiting on other tasks. The team board wakes its agent when they are all finished.
+
+    Returns False when the task was already waiting on these and nothing was written.
+    The board wakes a task's agent on every new comment. Parking used to post a comment each
+    time, so: park -> comment -> woken -> the agent rightly parks again -> comment -> woken,
+    several times a minute, until the try limit stopped a task that had done nothing wrong.
+    Now the comment is posted once. A task already waiting on the same tasks gets no comment,
+    and no write at all if it is still marked as waiting."""
+    iid, want = str(issue["id"]), {str(b["id"]) for b in blockers}
+    have = {str(b.get("id")) for b in (issue.get("blockedBy") or []) if isinstance(b, dict)}
+    rec = _WAITING.get(iid)
+    known = bool(want) and (want <= have or bool(rec and want <= rec[0] and time.time() - rec[1] < WAIT_REMEMBER_HOURS * 3600))
+    if known and str(issue.get("status") or "") == "blocked":
+        return False
+    body = {"status": "blocked", "blockedByIssueIds": sorted(want | (have if known else set()))}
+    if not known:
+        body["comment"] = comment[:6000]
     try:
-        _pc_send("PATCH", "/api/issues/" + _safe_id(str(issue["id"])),
-                 {"status": "blocked", "blockedByIssueIds": [str(b["id"]) for b in blockers], "comment": comment[:6000]},
-                 what="mark the task as waiting")
+        _pc_send("PATCH", "/api/issues/" + _safe_id(iid), body, what="mark the task as waiting")
     except HTTPException as e:
         raise ToolError(str(e.detail))
+    _WAITING[iid] = (frozenset(want), time.time())
+    if len(_WAITING) > 2000:
+        for k in sorted(_WAITING, key=lambda k: _WAITING[k][1])[:500]:
+            _WAITING.pop(k, None)
+    return not known
 
 
 def t_wait_for_tasks(a):
@@ -13674,8 +13697,11 @@ def t_wait_for_tasks(a):
     if not open_:
         return ("Those tasks are all finished already (%s). Do not wait: read each one now with read_task, write "
                 "the combined result, and close this task with complete_task." % names)
-    _wait_on(issue, open_, "Waiting on %s. This task continues by itself when they are finished." %
-             ", ".join(str(o.get("identifier") or o.get("id")) for o in open_))
+    fresh = _wait_on(issue, open_, "Waiting on %s. This task continues by itself when they are finished." %
+                     ", ".join(str(o.get("identifier") or o.get("id")) for o in open_))
+    if not fresh:
+        return ("This task is already waiting on %s and nothing has changed. Stop now: call no more tools and post "
+                "nothing. You will be woken when they are all finished." % names)
     return ("This task is now waiting on %s. Stop here and do not check on them. You will be woken when they are "
             "all finished. Then read each one with read_task (and its files), write the combined result, save it "
             "with save_file if it is a document, and close this task with complete_task." % names)

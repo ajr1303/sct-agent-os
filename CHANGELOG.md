@@ -2,6 +2,15 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.102.3] — 2026-12-19
+
+Tasks that wait for other tasks are no longer stopped for "too many tries"
+- When a job is split into parts, the later parts wait for the earlier ones. Each time a part parked itself to wait, Agent OS posted a note on the task. The team board wakes an agent on every new note, so the agent was woken seconds later, correctly parked again, got another note, and was woken again. Six rounds of that took about three minutes, and the try limit then stopped a task that had done nothing wrong.
+- The note is now posted once. An agent woken on a task that is already waiting on the same tasks is told to stop, and nothing is written, so nothing wakes it again.
+- The same fix covers a task that waits because the owner was already asked the same question on another task.
+- The try limit itself is unchanged and did its job here: it stopped the loop before it could spend much.
+- Build check: a test fails if parking the same task twice writes to the board a second time.
+
 ## [0.102.2] — 2026-12-19
 
 "Could not load" is no longer shown as "nothing here"
