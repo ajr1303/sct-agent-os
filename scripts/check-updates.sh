@@ -7,7 +7,8 @@ cd "$(dirname "$0")/.."
 
 REPO_RAW="${UPDATE_VERSION_URL:-https://raw.githubusercontent.com/ajr1303/sct-agent-os/main/VERSION}"
 NOTES_URL="${UPDATE_NOTES_URL:-https://github.com/ajr1303/sct-agent-os/releases}"
-OUT="data/hermes/brand/update-status.json"
+HH=$(sed -n 's/^HERMES_HOME_DIR=//p' .env 2>/dev/null | tail -n1); HH=${HH:-data/hermes}   # wherever this install keeps it
+OUT="$HH/brand/update-status.json"
 mkdir -p "$(dirname "$OUT")"
 
 cur=$(tr -d '[:space:]' < VERSION 2>/dev/null || true); [ -n "$cur" ] || cur="0.0.0"

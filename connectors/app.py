@@ -1283,6 +1283,9 @@ HERMES_API_KEY = os.environ.get("HERMES_API_KEY", "").strip()
 # reached"), so a runaway loop can never blow past a hard dollar ceiling. The
 # company cap is the catastrophe backstop; the per-agent cap is off by default
 # so legit agents aren't surprised. Cents; 0 disables. Env-overridable per client.
+UPLOAD_PROXY_MAX_MB = 24    # the proxy refuses a request over 25 MB (templates/nginx.conf); a higher limit here could never apply
+
+
 def _env_int(name, default):
     try:
         return max(0, int(os.environ.get(name, "").strip() or default))
@@ -12054,7 +12057,7 @@ TEAM_FILE_TEXT_MAX = 400000                    # characters, for text sent as "c
 TEAM_FILE_BIN_MAX = 4 * 1024 * 1024            # bytes, for "content_base64"
 TEAM_FILES_PER_TASK = 20
 TEAM_FILES_MAX = 3000
-TEAM_STORE_MAX = int(os.environ.get("TEAM_FILES_MAX_MB") or 500) * 1024 * 1024
+TEAM_STORE_MAX = _env_int("TEAM_FILES_MAX_MB", 500) * 1024 * 1024
 _TEAM_TEXT_EXT = {"md": "text/markdown", "txt": "text/plain", "csv": "text/csv", "json": "application/json",
                   "html": "text/html", "htm": "text/html", "xml": "application/xml", "yaml": "text/plain", "yml": "text/plain",
                   "log": "text/plain", "sql": "text/plain", "py": "text/plain", "js": "text/plain", "css": "text/plain", "sh": "text/plain"}
@@ -13738,9 +13741,9 @@ def t_hand_off_task(a):
 # The assistant and the agents can read a project's files, search them and save notes
 # back, so the work has one shared memory. Files live in the database, so every
 # backup carries them.
-PROJECT_FILE_MAX = int(os.environ.get("PROJECT_FILE_MAX_MB") or 20) * 1024 * 1024
+PROJECT_FILE_MAX = min(_env_int("PROJECT_FILE_MAX_MB", 20), UPLOAD_PROXY_MAX_MB) * 1024 * 1024
 PROJECT_FILES_MAX = 300
-PROJECT_STORE_MAX = int(os.environ.get("PROJECT_STORE_MAX_MB") or 1024) * 1024 * 1024
+PROJECT_STORE_MAX = _env_int("PROJECT_STORE_MAX_MB", 1024) * 1024 * 1024
 PROJECT_TEXT_MAX = 400000
 _PROJ_READ_CHUNK = 12000
 _proj_ready = False
@@ -14276,9 +14279,9 @@ def t_create_project(a):
 # for every agent alike. Agents add and link; they cannot delete, and cannot change a note
 # someone else wrote. Every change keeps the version before it. Notes the owner marks private
 # are invisible to agents. Search is local (SQLite full text): no AI provider is involved.
-BRAIN_SAVES_PER_HOUR = int(os.environ.get("BRAIN_SAVES_PER_HOUR") or 30)
+BRAIN_SAVES_PER_HOUR = _env_int("BRAIN_SAVES_PER_HOUR", 30)
 BRAIN_NOTE_MAX = 20000
-BRAIN_NOTES_MAX = int(os.environ.get("BRAIN_NOTES_MAX") or 20000)
+BRAIN_NOTES_MAX = _env_int("BRAIN_NOTES_MAX", 20000)
 _BRAIN_COLS = ("id", "title", "body", "tags", "author", "author_id", "source", "outside", "private", "pinned",
                "task_id", "task_key", "project", "created_at", "updated_at")
 _BRAIN_LINK_RE = re.compile(r"\[\[([^\[\]|#\n]{1,120})(?:#[^\[\]|\n]*)?(?:\|[^\[\]\n]*)?\]\]")
@@ -15083,11 +15086,11 @@ def _proj_task_context(a):
 # assistant's own container can read, so it can open a photo with its vision tool or a
 # document as text. Images the assistant generates are kept the same way and shown in
 # the chat. Everything lives in the database (backups carry it); the folder is a copy.
-CHAT_FILE_MAX = int(os.environ.get("CHAT_FILE_MAX_MB") or 20) * 1024 * 1024
-CHAT_STORE_MAX = int(os.environ.get("CHAT_STORE_MAX_MB") or 500) * 1024 * 1024
+CHAT_FILE_MAX = min(_env_int("CHAT_FILE_MAX_MB", 20), UPLOAD_PROXY_MAX_MB) * 1024 * 1024
+CHAT_STORE_MAX = _env_int("CHAT_STORE_MAX_MB", 500) * 1024 * 1024
 CHAT_FILES_DIR = os.environ.get("CHAT_FILES_DIR") or "/chat-files"
 CHAT_FILES_AGENT_PATH = (os.environ.get("CHAT_FILES_AGENT_PATH") or "/opt/data/chat-files").rstrip("/")
-IMAGES_PER_HOUR = int(os.environ.get("IMAGES_PER_HOUR") or 20)
+IMAGES_PER_HOUR = _env_int("IMAGES_PER_HOUR", 20)
 _chat_ready = False
 _IMG_PROVIDERS = {
     "openai": {"label": "OpenAI", "model": "gpt-image-2"},
@@ -16204,7 +16207,7 @@ def _voice_health():
 
 # Settings live in kv "voice". Listening and the local voice are free and on by default; the paid
 # voice (ElevenLabs) is off until the owner saves a key and chooses it.
-VOICE_PAID_CHARS_PER_DAY = int(os.environ.get("VOICE_PAID_CHARS_PER_DAY") or 60000)     # about $3 a day at list price
+VOICE_PAID_CHARS_PER_DAY = _env_int("VOICE_PAID_CHARS_PER_DAY", 60000)     # about $3 a day at list price
 VOICE_SPEAK_MAX = 900            # characters of one spoken reply: about a minute
 _EL_API = "https://api.elevenlabs.io"
 _EL_MODELS = [("eleven_v3_conversational", "Most natural for conversation"),
@@ -16593,9 +16596,9 @@ async def voice_transcribe(request: Request, _auth=Depends(require_auth)):
 # OpenAI's video API was withdrawn in September 2026 and Google's Veo preview models in October
 # 2026, which is why neither is offered directly.
 VIDEOS_PER_DAY = int(os.environ.get("VIDEOS_PER_DAY") or 6)            # paid footage
-RENDERS_PER_DAY = int(os.environ.get("RENDERS_PER_DAY") or 40)         # code-built
+RENDERS_PER_DAY = _env_int("RENDERS_PER_DAY", 40)         # code-built
 RENDER_URL = (os.environ.get("RENDER_URL") or "http://renderer:8010").rstrip("/")
-RENDER_IMAGES_PER_HOUR = int(os.environ.get("RENDER_IMAGES_PER_HOUR") or 120)   # code-built pictures, each slide counts
+RENDER_IMAGES_PER_HOUR = _env_int("RENDER_IMAGES_PER_HOUR", 120)   # code-built pictures, each slide counts
 _PIC_SHAPES = {"portrait": "540 wide by 675 tall", "square": "540 by 540", "tall": "540 wide by 960 tall", "wide": "960 wide by 540 tall"}
 _RENDER_MUSIC = ("upbeat", "calm")
 VIDEO_WAIT_S, VIDEO_POLL_S = 100, 5

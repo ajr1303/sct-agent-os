@@ -161,6 +161,23 @@ services:
       # Per-task fast-stop: max run-creations for one agent+task before the gateway
       # halts it (trips in seconds on a tight loop, long before the dollar cap). 0 = off.
       RUN_MAX_ATTEMPTS: "${RUN_MAX_ATTEMPTS:-6}"
+      # Optional limits and switches (see .env.example). Empty = the built-in default. They are
+      # passed through here because a setting in .env that is not listed does nothing at all.
+      TEAM_FILES_MAX_MB: "${TEAM_FILES_MAX_MB:-}"
+      PROJECT_FILE_MAX_MB: "${PROJECT_FILE_MAX_MB:-}"
+      PROJECT_STORE_MAX_MB: "${PROJECT_STORE_MAX_MB:-}"
+      CHAT_FILE_MAX_MB: "${CHAT_FILE_MAX_MB:-}"
+      CHAT_STORE_MAX_MB: "${CHAT_STORE_MAX_MB:-}"
+      IMAGES_PER_HOUR: "${IMAGES_PER_HOUR:-}"
+      RENDERS_PER_DAY: "${RENDERS_PER_DAY:-}"
+      RENDER_IMAGES_PER_HOUR: "${RENDER_IMAGES_PER_HOUR:-}"
+      VOICE_PAID_CHARS_PER_DAY: "${VOICE_PAID_CHARS_PER_DAY:-}"
+      BRAIN_NOTES_MAX: "${BRAIN_NOTES_MAX:-}"
+      BRAIN_SAVES_PER_HOUR: "${BRAIN_SAVES_PER_HOUR:-}"
+      TOOL_PREVIEWS: "${TOOL_PREVIEWS:-1}"
+      META_GRAPH_VERSION: "${META_GRAPH_VERSION:-}"
+      META_SCOPES: "${META_SCOPES:-}"
+      HONCHO_URL: "${HONCHO_URL:-}"
       # Bearer token Hermes uses to call the chat tools (MCP) endpoint. Empty = off.
       CHAT_TOOLS_TOKEN: "${CHAT_TOOLS_TOKEN:-}"
       # Sign-in gate for the public Team and Automations addresses (see nginx.conf).

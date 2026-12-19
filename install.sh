@@ -286,7 +286,8 @@ start_stack() {
   say "Fetching prebuilt images"
   # Prebuilt, tested images come from our registry. Anything that can't be pulled
   # is built locally from its pinned source by `up` below (slower, same result).
-  docker compose pull -q --ignore-pull-failures 2>/dev/null || warn "some images could not be pulled; they will be built locally"
+  # Downloaded images only. The ones built on this server (connectors, voice, video) are never pulled.
+  docker compose pull -q --ignore-buildable --ignore-pull-failures 2>/dev/null || warn "some images could not be downloaded yet; starting the services will try again"
   docker compose build connectors
   say "Starting services (builds anything not prebuilt; can take a few minutes)"
   docker compose up -d

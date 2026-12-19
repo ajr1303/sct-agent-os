@@ -21,7 +21,27 @@ if [ -z "${AOS_UPDATE_REEXEC:-}" ]; then
   # .env and data/ are not tracked by git, so nothing of yours is touched.
   if ! git pull --ff-only; then
     br=$(git rev-parse --abbrev-ref HEAD)
-    git fetch origin "$br" && git reset --hard "origin/$br"
+    # A failed pull has two very different causes. If the update server cannot be reached,
+    # stop here and say so: carrying on would rebuild and restart the old version and then
+    # report "Updated".
+    if ! git fetch origin "$br"; then
+      echo
+      echo "x  Could not reach the update server, so nothing was updated and nothing was restarted."
+      echo "   Check this server's internet connection and run this again. Version: $(cat VERSION 2>/dev/null)"
+      exit 1
+    fi
+    # Otherwise this copy differs from the published one (a file edited by hand here, or a
+    # rewritten history). The published version wins, but a copy of what was different is
+    # kept first, so a hand fix is never lost without a trace.
+    if ! git diff --quiet HEAD 2>/dev/null || [ -n "$(git log --oneline "origin/$br..HEAD" 2>/dev/null)" ]; then
+      mkdir -p data/backup
+      keep="data/backup/local-changes-$(date +%Y%m%d-%H%M%S).patch"
+      { git log -p "origin/$br..HEAD" 2>/dev/null; git diff HEAD 2>/dev/null; } > "$keep" || true
+      chmod 600 "$keep" 2>/dev/null || true
+      echo "  ! Files of Agent OS were changed by hand on this server. The update replaces them with the"
+      echo "    published version. What was different is saved in $keep"
+    fi
+    git reset --hard "origin/$br"
   fi
   AOS_UPDATE_REEXEC=1 exec bash "$0" "$@"
 fi
@@ -147,7 +167,9 @@ fix_memory_owner
 # dashboard reads them from there to show them in Chat, so the folder has to exist
 # before the containers start, owned by whoever owns the rest of the agent's files.
 ensure_image_dir() {
-  local base=data/hermes ref=data/hermes/config.yaml d
+  local base ref d
+  base=$(sed -n 's/^HERMES_HOME_DIR=//p' .env 2>/dev/null | tail -n1); base=${base:-data/hermes}
+  ref=$base/config.yaml
   [ -d "$base" ] || return 0
   [ -f "$ref" ] || ref=$base
   for d in "$base/cache" "$base/cache/generated" "$base/cache/generated/images"; do
@@ -156,7 +178,10 @@ ensure_image_dir() {
 }
 ensure_image_dir
 # Prefer prebuilt images for this release; fall back to a local build if unavailable.
-docker compose pull -q --ignore-pull-failures 2>/dev/null || true
+# Only the images that are downloaded, never the ones built on this server (connectors, voice,
+# video): those have names that a public registry could also hold, and a build is what is wanted.
+docker compose pull -q --ignore-buildable --ignore-pull-failures 2>/dev/null \
+  || echo "  ! could not check for newer images of the bundled services; keeping the ones already here"
 docker compose build connectors
 # New dashboard pages go live only once the service behind them has built.
 ./scripts/sync-branding.sh
@@ -177,10 +202,18 @@ docker compose up -d
 ./scripts/voice-service.sh
 # Each update leaves the images it replaced behind, and they add up to tens of GB. Remove what no
 # container uses any more, and build leftovers older than a day. Running services keep theirs.
+# Only Agent OS's own images: other software on this server keeps its images, in use or not.
 tidy_images() {
-  local before after
+  local before after repo id
   before=$(df -Pk . | awk 'NR==2{print $4}')
-  docker image prune -af --filter "until=24h" >/dev/null 2>&1 || true
+  # Every image name this install can use, then every local image under one of those names.
+  # "docker rmi" without -f refuses an image a container still uses, so what runs stays.
+  for repo in $(docker compose --profile "*" config --images 2>/dev/null | sed 's/@.*//; s/:[^:/]*$//' | sort -u); do
+    for id in $(docker images --format '{{.ID}}' "$repo" 2>/dev/null | sort -u); do
+      docker rmi "$id" >/dev/null 2>&1 || true
+    done
+  done
+  docker image prune -f >/dev/null 2>&1 || true            # untagged build leftovers only
   docker builder prune -af --filter "until=24h" >/dev/null 2>&1 || true
   after=$(df -Pk . | awk 'NR==2{print $4}')
   [ "$((after - before))" -gt 1048576 ] && echo "  freed $(( (after - before) / 1048576 )) GB of images from earlier versions" || true
@@ -195,16 +228,22 @@ docker compose restart proxy
 docker compose restart gateway-tls 2>/dev/null || true
 # Re-enable plugins on every profile AFTER the restart, so the enable lands on a
 # ready gateway (enable-plugins.sh waits for readiness and covers all profiles).
-./scripts/enable-plugins.sh || echo "  ! plugin enable reported problems; check: docker compose logs hermes"
+./scripts/enable-plugins.sh || { echo "  ! Some dashboard pages could not be switched on. They will be missing from the menu until this works:"; echo "      sudo ./scripts/enable-plugins.sh     (details: docker compose logs --tail 60 hermes)"; UPDATE_WARN=1; }
 resume_team
 # Every scheduled job (watchdog, backups, update check, dashboard requests), so an
 # install that predates one of them, or never finished, still ends up with all of them.
 mkdir -p backups data/backup && chmod 700 backups data/backup
-./scripts/install-cron.sh || true
+if ! ./scripts/install-cron.sh; then
+  echo "  ! The scheduled jobs could not be installed. Until they are, these do NOT work: nightly backups,"
+  echo "    the watchdog, Update now, and password or two-step changes made from the dashboard."
+  echo "      sudo ./scripts/install-cron.sh"
+  UPDATE_WARN=1
+fi
 ./scripts/host-requests.sh || true   # keeps the two-step sign-in switch in step after the proxy was recreated
 ./scripts/agent-models.sh || echo "  ! could not read agent models; the Agents page will show them as not checked"
 ./scripts/check-updates.sh 2>/dev/null || true   # refresh update status (clears the banner)
 tidy_images
 rm -f data/.install-incomplete
 echo "Updated to $(cat VERSION 2>/dev/null). Hard-refresh the dashboard (Ctrl+Shift+R)."
+[ -z "${UPDATE_WARN:-}" ] || echo "One or more steps above reported a problem (lines starting with !). The update is in place; those still need doing."
 echo "Forgotten dashboard password with no reset code: sudo ./scripts/dashboard-password.sh"

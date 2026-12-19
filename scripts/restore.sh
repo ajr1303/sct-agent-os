@@ -123,6 +123,32 @@ if [ -f "$WORK/honcho.sql.gz" ]; then
   fi
 fi
 
+# Social posting: accounts and scheduled posts, then the uploaded pictures and videos.
+if [ -f "$WORK/postiz.sql.gz" ]; then
+  if docker compose --profile social up -d postiz-db >/dev/null 2>&1; then
+    for _ in $(seq 1 30); do docker exec agent-os-postiz-db pg_isready -U postiz >/dev/null 2>&1 && break; sleep 2; done
+    PF=pipefail; set -o $PF
+    docker exec agent-os-postiz-db psql -U postiz -d postgres -q -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS postiz WITH (FORCE)' -c 'CREATE DATABASE postiz' >/dev/null \
+      && gunzip -c "$WORK/postiz.sql.gz" | docker exec -i agent-os-postiz-db psql -U postiz -d postiz -q -v ON_ERROR_STOP=1 >/dev/null 2>&1 \
+      && say "Restored social accounts and scheduled posts" || note "social posting was not restored; the dump is $WORK/postiz.sql.gz"
+    set +o $PF
+    # As with agent memory: the restored settings carry the old server's database password.
+    PPW=$(grep -E '^POSTIZ_DB_PASSWORD=' .env 2>/dev/null | tail -1 | cut -d= -f2-)
+    if [ -n "$PPW" ] && printf '%s' "$PPW" | grep -Eq '^[A-Za-z0-9]+$'; then
+      docker exec agent-os-postiz-db psql -U postiz -d postgres -q -c "ALTER USER postiz PASSWORD '$PPW'" >/dev/null 2>&1 \
+        || note "could not reset the social database password; social posting may not connect"
+    fi
+  else note "social posting was not restored (its database did not start); the dump is $WORK/postiz.sql.gz"; fi
+fi
+if [ -f "$WORK/postiz-uploads.tar.gz" ]; then
+  V=$(vol postiz-uploads)
+  if [ -n "$V" ]; then
+    docker run --rm -v "$V:/uploads" -v "$WORK:/in:ro" --entrypoint sh agent-os/connectors:0.1 \
+      -c 'tar -xzf /in/postiz-uploads.tar.gz -C /uploads' \
+      && say "Restored pictures and videos for social posts"
+  else note "social uploads were not restored (no uploads volume found); they are in $WORK/postiz-uploads.tar.gz"; fi
+fi
+
 # Automations: this server's n8n was set up with a different encryption key than the
 # restored settings hold, and n8n refuses to start on a mismatch. Start it clean on
 # the restored key; workflows and credentials are imported below.
