@@ -2,6 +2,7 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+<<<<<<< HEAD
 ## [0.101.5] — 2026-12-14
 
 Updates and backups that say what really happened
@@ -16,6 +17,21 @@ Updates and backups that say what really happened
 - Fifteen documented settings did nothing, because they were never passed to the service that reads them (file size limits, picture and video limits, Brain limits and others). They work now, a mistyped value falls back to the default instead of stopping the service, and `.env.example` lists them. A single upload is held to 24 MB, the most the proxy lets through.
 - Installs that keep the agent's files in a custom folder (`HERMES_HOME_DIR`): the dashboard pages, branding and update notice now go to that folder too.
 - Build check: a test runs the update script against a real git remote and fails if it reports success without fetching, or loses a hand edit.
+=======
+## [0.102.0] — 2026-12-19
+
+Hiring an agent now works: one card, and your Approve creates it
+- Asking for a new agent used to end in an error every time. The only hiring tool asked the lead agent for a recommendation; you approved that recommendation, and nothing was wired to create the agent afterwards. The lead agent woke up, found no way to do it, and reported failure.
+- New: the chat assistant, or the lead agent at the end of a hiring review, proposes the agent. One card appears under Waiting on you with the name, role, a plain summary and the full instructions. **Approve and create** makes the agent with the same code as the Create button, reporting to your lead agent. Decline creates nothing.
+- One hire is one card. The lead agent no longer asks you to approve a recommendation first and then leaves you with nothing.
+- If the team board refuses, the card stays open and shows the reason, so you can approve again once it is sorted. Once the agent exists the card is closed for good: a second tap, or a slow connection, cannot make two.
+- If someone took the name in the meantime, nothing is created and the card says so.
+- If the model asked for cannot be set, the agent is still created and you are told to pick the model on the Agents page.
+- A proposal is refused, in plain words, when the name is taken, the instructions are too short, still hold a placeholder such as [Company Name], or contain something that looks like a password or key. At most five hires wait for you at once.
+- Only the chat assistant and the lead agent can propose. No agent can create one.
+- The hiring instructions the team follows now ship with Agent OS and reach every agent, and they match the tool. An update replaces any earlier copy on the server.
+- Build check: a test fails if approving a hire creates no agent, creates two, or loses the card when the board refuses.
+>>>>>>> origin/main
 
 ## [0.101.4] — 2026-12-14
 
