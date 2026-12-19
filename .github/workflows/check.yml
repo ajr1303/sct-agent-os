@@ -48,6 +48,8 @@ jobs:
         run: python3 tests/test_stopped_banner.py
       - name: a hire is one card and Approve creates the agent
         run: python3 tests/test_propose_agent.py
+      - name: a failed read is "could not check", never "none"
+        run: python3 tests/test_unknown_is_not_empty.py
       - name: the update script is honest about what it did
         run: bash tests/test_update_script.sh
       - name: dashboard scripts parse

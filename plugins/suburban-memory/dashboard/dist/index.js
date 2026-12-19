@@ -101,7 +101,9 @@
       }
 
       if (err && !data) return h("div", { className: "sm-wrap" }, h("div", { className: "sm-title" }, "Memory"), h("div", { className: "sm-empty" }, err));
-      if (!data) return h("div", { className: "sm-wrap" }, h("div", { className: "sm-title" }, "Memory"), h("div", { className: "sm-empty" }, "Loading…"));
+      if (!data) return h("div", { className: "sm-wrap" }, h("div", { className: "sm-title" }, "Memory"),
+        err ? h("div", { className: "sm-empty" }, "Could not load memory: " + err + " ", h("button", { className: "sm-btn", onClick: load }, "Try again"))
+            : h("div", { className: "sm-empty" }, "Loading…"));
       if (!data.available) return h("div", { className: "sm-wrap" }, h("div", { className: "sm-title" }, "Memory"), h("div", { className: "sm-empty" }, data.why));
 
       var facts = data.facts || [], needle = q.trim().toLowerCase();
@@ -140,7 +142,7 @@
               h("div", { className: "sm-panel-h" }, "Everything it knows about you",
                 h("span", { className: "sm-panel-r" }, plural(facts.length, "item", "items") + (data.facts_total > 100 ? ", newest shown" : ""))),
               facts.length > 8 ? h("input", { className: "sm-search", value: q, placeholder: "Search…", onChange: function (e) { setQ(e.target.value); } }) : null,
-              shown.length === 0 ? h("div", { className: "sm-empty" }, facts.length ? "Nothing matches." : "Nothing yet. It learns as you talk to it.")
+              shown.length === 0 ? h("div", { className: "sm-empty" }, facts.length ? "Nothing matches." : data.facts_error ? data.facts_error : "Nothing yet. It learns as you talk to it.")
                 : h("div", { className: "sm-facts" }, shown.map(function (f) {
                     return h("div", { key: f.id, className: "sm-fact" },
                       h("div", { className: "sm-fact-main" },

@@ -398,6 +398,8 @@
       var cp0 = useState(null), copiedKey = cp0[0], setCopiedKey = cp0[1];
       var ab0 = useState(true), atBottom = ab0[0], setAtBottom = ab0[1];
       var wsRef = useRef(null), activeRef = useRef(null), baseRef = useRef(null), scrollRef = useRef(null), atBottomRef = useRef(true);
+      var resyncRef = useRef(false);                                 // set when a rename or delete failed: the next list read replaces what is shown
+      var le = useState(""), listErr = le[0], setListErr = le[1];
       var waitingRef = useRef(false), pollNowRef = useRef(null), fileRef = useRef(null), sinceRef = useRef(0);
       var at0 = useState([]), atts = at0[0], setAtts = at0[1];          // files being attached to the next message
       var dr0 = useState(false), dragging = dr0[0], setDragging = dr0[1];
@@ -514,7 +516,7 @@
             var tg = l.teamTotal + ":" + tl.slice(0, 80).map(function (x) { return x.id + "|" + (x.title || "") + "|" + (x.message_count || 0); }).join(";");
             if (tg !== teamSig) { teamSig = tg; setTeam({ list: tl, total: l.teamTotal }); }
             var g = list.slice(0, 80).map(function (x) { return x.id + "|" + (x.title || "") + "|" + (x.message_count || 0) + "|" + (x.last_activity_description || ""); }).join(";");
-            if (g !== sessSig) { sessSig = g; setSessions(list); }
+            if (g !== sessSig || resyncRef.current) { resyncRef.current = false; sessSig = g; setSessions(list); }
             if (!activeRef.current) {
               var base = baseRef.current || {};
               var fresh = list.filter(function (x) { return !base[x.id]; });
@@ -769,12 +771,14 @@
         var title = (editTitle || "").trim(); setEditingId(null);
         if (!title) return;
         setSessions(function (list) { return list.map(function (s) { return s.id === id ? Object.assign({}, s, { title: title }) : s; }); });
-        Promise.resolve(api.renameSession(id, title)).catch(function () {});
+        setListErr("");
+        Promise.resolve(api.renameSession(id, title)).catch(function () { resyncRef.current = true; setListErr("The new name was not saved. The list will go back to what is stored."); });
       }
       function doDelete(id) {
         setConfirmId(null);
         setSessions(function (list) { return list.filter(function (s) { return s.id !== id; }); });
-        Promise.resolve(api.deleteSession(id)).catch(function () {});
+        setListErr("");
+        Promise.resolve(api.deleteSession(id)).catch(function () { resyncRef.current = true; setListErr("That chat was not deleted. It will come back in the list."); });
         if (activeRef.current === id) newChat();
       }
       function copyMsg(key, text) {
@@ -918,6 +922,7 @@
       return h("div", { className: "scc-wrap scc-phone-" + phoneView },
         h("div", { className: "scc-rail" },
           h("button", { className: "scc-newbtn", onClick: newChat }, "+  New chat"),
+          listErr ? h("div", { style: { fontSize: 12, color: "#f2c66d", padding: "6px 10px" } }, listErr) : null,
           h("div", { className: "scc-railtabs", role: "tablist", "aria-label": "Which conversations to show" },
             h("button", { type: "button", role: "tab", "aria-selected": railTab === "mine", className: "scc-railtab" + (railTab === "mine" ? " scc-railtab-on" : ""), onClick: function () { pickRail("mine"); } }, "My chats"),
             h("button", { type: "button", role: "tab", "aria-selected": railTab === "team", className: "scc-railtab" + (railTab === "team" ? " scc-railtab-on" : ""), onClick: function () { pickRail("team"); },

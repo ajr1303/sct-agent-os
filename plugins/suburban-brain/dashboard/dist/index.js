@@ -508,7 +508,7 @@
               h("span", { className: "sb-dot", style: { background: color(r.who) } }), h("span", { className: "sb-li-t" }, r.label), h("span", { className: "sb-meta" }, r.who + " · " + when(r.at)));
           }) : h("div", { className: "sb-empty" }, "No notes yet. Your agents add a note when they learn something worth keeping, and you can write one with New note. The dots you see now are the files and project notes the team already has."),
           msg ? h("div", { className: "sb-msg sb-ok" }, msg) : null,
-          data.removed ? h("button", { type: "button", className: "sb-link", onClick: function () { api("/brain/removed").then(function (j) { setRemoved(j.notes); }); } }, "Removed notes (" + data.removed + ")") : null);
+          data.removed ? h("button", { type: "button", className: "sb-link", onClick: function () { api("/brain/removed").then(function (j) { setRemoved(j.notes || []); }).catch(function (e) { setMsg("Could not load the removed notes: " + String(e.message || e)); }); } }, "Removed notes (" + data.removed + ")") : null);
 
       return h("div", { className: "sb-wrap" },
         h("div", { className: "sb-head" },

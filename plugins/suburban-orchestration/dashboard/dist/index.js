@@ -12,6 +12,14 @@
 
   whenReady(function (PLUGINS, SDK) {
     var h = SDK.React.createElement;
+
+    // A load that failed keeps its reason: "could not load" is a different answer from "nothing here".
+    function failed(e) { return { failed: String((e && e.message) || e || "no answer") }; }
+    function couldNot(what, why, again) {
+      return h("div", { style: { padding: "14px 16px", fontSize: 13, color: "#f2c66d" } }, "Could not load " + what + ": " + why + " ",
+        again ? h("button", { onClick: again, style: { background: "none", border: "1px solid currentColor", color: "inherit", borderRadius: 6,
+          padding: "2px 9px", marginLeft: 8, cursor: "pointer", font: "inherit" } }, "Try again") : null);
+    }
     var hooks = SDK.hooks || {};
     var useState = hooks.useState, useEffect = hooks.useEffect;
     var hapi = SDK.api || {};
@@ -45,6 +53,8 @@
       var s;
       s = useState(null); var status = s[0], setStatus = s[1];
       s = useState(null); var ov = s[0], setOv = s[1];
+      s = useState(null); var loadErr = s[0], setLoadErr = s[1];      // the status read failed: not the same as "not set up"
+      s = useState(null); var ovErr = s[0], setOvErr = s[1];
       s = useState("");   var apiKey = s[0], setApiKey = s[1];
       s = useState(false); var busy = s[0], setBusy = s[1];
       s = useState(null); var err = s[0], setErr = s[1];
@@ -154,12 +164,12 @@
 
       function load() {
         api("/orchestration/status").then(function (st) {
-          setStatus(st);
+          setStatus(st); setLoadErr(null);
           if (st.connected) {
-            api("/orchestration/overview").then(setOv).catch(function () {});
-            api("/orchestration/company").then(setCompany).catch(function () { setCompany(null); });
+            api("/orchestration/overview").then(function (o) { setOv(o); setOvErr(null); }).catch(function (e) { setOvErr(String(e.message || e)); });
+            api("/orchestration/company").then(setCompany).catch(function () {});
           }
-        }).catch(function () { setStatus({ paperclip_up: false, connected: false }); });
+        }).catch(function (e) { setLoadErr(String(e.message || e)); });   // keep what was shown: a failed check is not "team not linked"
       }
       useEffect(function () {
         load();
@@ -347,6 +357,7 @@
                 : up ? h("span", null, h("span", { className: "so-dot so-ok" }), "Team management on")
                 : h("span", null, h("span", { className: "so-dot so-bad" }), "Team management off")))),
 
+        loadErr ? couldNot("the team's status", loadErr, load) : null,
         up === false ? h("div", { className: "so-note" },
           "Team management isn't running on this system yet. If it was just installed or restarted, give it a few minutes. If it stays like this, ask whoever installed it to check.") : null,
 
@@ -477,8 +488,10 @@
           // Shown only while that agent is still paused: once it runs, the note is no longer true.
           runNote && (agents || []).some(function (x) { return x.id === runNote.id && isPaused(x); })
             ? h("div", { className: "so-msg so-note" }, runNote.text) : null,
-          ov == null ? h("div", { className: "so-empty" }, "Loading…")
-            : (ov.errors && ov.errors.length) ? h("div", { className: "so-empty" }, "Paperclip: " + ov.errors.join("; "))
+          ovErr ? couldNot(ov ? "the latest team list (showing the last one read)" : "your team", ovErr, load) : null,
+          ov && ov.errors && ov.errors.length ? h("div", { className: "so-msg so-note" }, "Part of this could not be read from the team board: " + ov.errors.join("; ")) : null,
+          ov == null ? (ovErr ? null : h("div", { className: "so-empty" }, "Loading…"))
+            : agents.length === 0 && ov.errors && ov.errors.length ? null
             : agents.length === 0 ? h("div", { className: "so-empty" }, "No managed agents yet. Use + Create agent to make one.")
             : h("div", { className: "so-list" }, agents.map(function (a, i) {
                 var isEditing = editId === a.id;

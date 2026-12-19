@@ -2184,16 +2184,23 @@ def _provider_family(slug):
     return s
 
 
+_PROVIDERS_READ = {"ok": True}      # False when the last read could not ask the team board: "unknown", not "none"
+
+
 def _providers_known():
     """(in_use, configured). in_use: family -> [{name, model, local}] for every agent whose
     own Hermes reported a provider. configured: family -> {label, here, elsewhere} for every
     provider some agent's machine holds a key for, whether or not anything runs on it."""
     models = _agent_models()
+    _PROVIDERS_READ["ok"] = True
     if not models:
         return {}, {}
     names, local = {}, {}
     try:
-        cid = _pc_company_id() if _pc_up() else None
+        up = _pc_up()
+        cid = _pc_company_id() if up else None
+        if not up:
+            _PROVIDERS_READ["ok"] = False          # models are on record, but the board that names their agents is not answering
         if cid:
             ag = _pc_get("/api/companies/" + str(cid) + "/agents")
             for a in (ag if isinstance(ag, list) else (ag.get("agents") or ag.get("data") or [])):
@@ -2202,6 +2209,7 @@ def _providers_known():
                     ac = a.get("adapterConfig") if isinstance(a.get("adapterConfig"), dict) else {}
                     local[str(a.get("id"))] = bool(_agent_host(ac)[1])
     except Exception:
+        _PROVIDERS_READ["ok"] = False
         return {}, {}
     out = {}
     for aid, m in models.items():
@@ -2229,6 +2237,9 @@ def _providers_in_use():
 def usage_get(_auth=Depends(require_auth)):
     out = {"providers": []}
     in_use, conf = _providers_known()
+    if not _PROVIDERS_READ["ok"]:
+        out["unknown"] = ("The team board is not answering, so the AI providers your agents use could not be read. "
+                          "Nothing is wrong with your keys; this page fills in when the board is back.")
     # One card per provider an agent is on or a key is set up for, plus any plan set up here.
     rest = sorted(set(in_use) | set(conf), key=lambda f: (0 if in_use.get(f) else 1, f))
     order = [p for p in USAGE_PROVIDERS] + [f for f in rest if f not in USAGE_PROVIDERS]
@@ -4398,20 +4409,38 @@ def _summary_workflow_body():
     }
 
 
-def _summary_workflow():
-    wid = _kv_get("task_summary_workflow_id")
+def _n8n_own_workflow(kv, strict=False):
+    """A workflow Agent OS installed, as (workflow or None, known). known is False when n8n
+    could not be read. That is not the same as "not installed": treating it so showed a
+    running watch as Off, and switching it "on" again then made a second copy. With strict,
+    an unreadable n8n is an error the caller shows, and nothing is changed."""
+    wid = _kv_get(kv)
     if not wid or not _n8n_conn():
-        return None
+        return None, True
     try:
         w = _n8n_api("/api/v1/workflows/" + wid)
-        return w if isinstance(w, dict) and w.get("id") and not w.get("isArchived") else None
+    except httpx.HTTPStatusError as e:
+        if e.response is not None and e.response.status_code == 404:
+            return None, True                      # deleted inside n8n
+        w, bad = None, True
     except Exception:
-        return None
+        w, bad = None, True
+    else:
+        bad = False
+    if bad:
+        if strict:
+            raise HTTPException(status_code=502, detail="Automations (n8n) could not be read just now, so nothing was changed. Try again in a moment.")
+        return None, False
+    return (w if isinstance(w, dict) and w.get("id") and not w.get("isArchived") else None), True
+
+
+def _summary_workflow(strict=False):
+    return _n8n_own_workflow("task_summary_workflow_id", strict)[0]
 
 
 def _summary_status():
-    w = _summary_workflow()
-    return {"n8n_connected": bool(_n8n_conn()), "team_linked": bool(_pc_key()), "installed": bool(w),
+    w, known = _n8n_own_workflow("task_summary_workflow_id")
+    return {"n8n_connected": bool(_n8n_conn()), "team_linked": bool(_pc_key()), "installed": bool(w), "known": known,
             "active": bool(w and w.get("active")), "workflow_id": w.get("id") if w else None,
             "agents_close_routine": _agents_close_routine()}
 
@@ -4426,7 +4455,7 @@ def task_summary_create(_auth=Depends(require_auth)):
     """Owner action: put the summary workflow in n8n, switched off, ready for an email step."""
     if not _n8n_conn():
         raise HTTPException(status_code=400, detail="Connect Automations first (the n8n key at the top of this page).")
-    if not _summary_workflow():
+    if not _summary_workflow(strict=True):
         try:
             w = _n8n_send("POST", "/api/v1/workflows", _summary_workflow_body())
             if not w.get("id"):
@@ -4485,20 +4514,13 @@ def _watch_workflow_body():
     }
 
 
-def _watch_workflow():
+def _watch_workflow(strict=False):
     """The installed workflow as n8n reports it, or None (never installed, or deleted in n8n)."""
-    wid = _kv_get("stuck_watch_workflow_id")
-    if not wid or not _n8n_conn():
-        return None
-    try:
-        w = _n8n_api("/api/v1/workflows/" + wid)
-        return w if isinstance(w, dict) and w.get("id") and not w.get("isArchived") else None
-    except Exception:
-        return None
+    return _n8n_own_workflow("stuck_watch_workflow_id", strict)[0]
 
 
 def _watch_status():
-    w = _watch_workflow()
+    w, known = _n8n_own_workflow("stuck_watch_workflow_id")
     try:
         last = json.loads(_kv_get("stuck_watch_last") or "null")
     except Exception:
@@ -4508,7 +4530,7 @@ def _watch_status():
                con.execute("SELECT at, action, target, detail FROM stuck_watch_log ORDER BY id DESC LIMIT 12").fetchall()]
     hosts = _ssh_hosts()
     return {"n8n_connected": bool(_n8n_conn()), "team_linked": bool(_pc_key()), "read_only": _pc_mode() == "external",
-            "installed": bool(w), "active": bool(w and w.get("active")), "workflow_id": w.get("id") if w else None,
+            "installed": bool(w), "active": bool(w and w.get("active")), "workflow_id": w.get("id") if w else None, "known": known,
             "settings": _watch_settings(), "restart_capable": sum(1 for h in hosts.values() if isinstance(h, dict) and h.get("can_restart")),
             "last": last, "log": log}
 
@@ -4551,7 +4573,7 @@ def stuck_watch_on(_auth=Depends(require_auth)):
     if not _pc_key():
         raise HTTPException(status_code=400, detail="Link your team first, on the Orchestration page.")
     _task_writable()
-    w = _watch_workflow()
+    w = _watch_workflow(strict=True)
     try:
         if not w:
             w = _n8n_send("POST", "/api/v1/workflows", _watch_workflow_body())
@@ -4566,7 +4588,7 @@ def stuck_watch_on(_auth=Depends(require_auth)):
 
 @app.post("/automations/stuck-watch/off")
 def stuck_watch_off(_auth=Depends(require_auth)):
-    w = _watch_workflow()
+    w = _watch_workflow(strict=True)
     if w and w.get("active"):
         _set_workflow_active(str(w["id"]), False)
     return _watch_status()
@@ -9612,7 +9634,16 @@ def _social_view(message=None):
         out["platforms"].append({"id": p["id"], "label": p["label"], "portal": p["portal"], "note": p["note"],
                                  "guide": "https://docs.postiz.com/providers/" + p["guide"], "keys": p["keys"], "saved": p["id"] in saved,
                                  "redirects": [out["public_url"] + "/integrations/social/" + r for r in p["redirects"]] if out["public_url"] else []})
-    if up and _soc_key():
+    # A saved key with a service that is not answering is "cannot check", not "not linked". Saying
+    # "not linked" hid the owner's waiting posts and sent them back through setup every time the
+    # posting service restarted, including for a couple of minutes after saving platform keys.
+    has_key = bool(_soc_key())
+    out["has_key"], out["unreachable"] = has_key, False
+    if has_key and not up:
+        out["unreachable"] = True
+        out["error"] = ("The posting service is not answering right now. Your accounts and posts are still there, "
+                        "and this page catches up when it is back.")
+    if up and has_key:
         try:
             me = _postiz("GET", "/me", timeout=8)
             out["linked"], out["org"] = True, _clip(((me.get("organization") or {}).get("name")) or "", 80)
@@ -9624,6 +9655,7 @@ def _social_view(message=None):
             out["drafts"], out["recent"] = _soc_drafts("status='pending'"), _soc_drafts("status!='pending'")[:30]
         except ToolError as e:
             out["error"] = str(e)
+            out["unreachable"] = "not answering" in str(e)
     if message:
         out["message"] = message
     return out
@@ -13880,6 +13912,9 @@ def _proj_touch(con, pid):
     con.execute("UPDATE projects SET updated_at=? WHERE id=?", (_now().isoformat(), pid))
 
 
+PROJECT_TASK_LOOKUPS = 25      # single-task reads per project view, for tasks no longer in the open list
+
+
 def _proj_detail(pid):
     with closing(_proj_db()) as con:
         pr = _proj_row(con, pid)
@@ -13895,8 +13930,23 @@ def _proj_detail(pid):
                 live[str(t.get("key"))] = t
         except Exception:
             live = {}
+        # The list above holds open work only. A task missing from it is finished, cancelled, not
+        # started, or could not be read: ask the board about each one (a bounded number) and say
+        # "unknown" when it does not answer. Every one of those used to show as "Not started".
+        asked = 0
         for t in tasks:
-            m = live.get(t["key"]) or {}
+            m = live.get(t["key"])
+            if m is None:
+                m = {}
+                if asked < PROJECT_TASK_LOOKUPS and re.match(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,60}$", t["key"] or ""):
+                    asked += 1
+                    try:
+                        one = _pc_get("/api/issues/" + t["key"])
+                        m = {"status": str(one.get("status") or ""), "title": one.get("title"), "agentName": ""}
+                    except Exception:
+                        m = {"status": "unknown"}
+                else:
+                    m = {"status": "unknown"}
             t["status"] = m.get("status") or ""
             t["agent"] = m.get("agentName") or ""
             t["title"] = m.get("title") or t["title"]
@@ -18352,6 +18402,8 @@ def memory_get(_auth=Depends(require_auth)):
                 out["card"] = [_clip(x, 300) for x in card if isinstance(x, str)][:60]
                 break
         st, d = _mem_call("POST", "/workspaces/%s/conclusions/list" % ws, {"filters": {"observed_id": conf["owner"]}}, {"size": 100, "page": 1})
+        if st not in (200, 201):
+            out["facts_error"] = "The memory service answered with an error (%s), so what it knows could not be read. This is not an empty memory." % st
         seen = set()
         for c in (d or {}).get("items") or []:
             if isinstance(c, dict) and c.get("content") and c["content"] not in seen:

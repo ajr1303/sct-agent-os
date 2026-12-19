@@ -12,6 +12,14 @@
 
   whenReady(function (PLUGINS, SDK) {
     var h = SDK.React.createElement;
+
+    // A load that failed keeps its reason: "could not load" is a different answer from "nothing here".
+    function failed(e) { return { failed: String((e && e.message) || e || "no answer") }; }
+    function couldNot(what, why, again) {
+      return h("div", { style: { padding: "14px 16px", fontSize: 13, color: "#f2c66d" } }, "Could not load " + what + ": " + why + " ",
+        again ? h("button", { onClick: again, style: { background: "none", border: "1px solid currentColor", color: "inherit", borderRadius: 6,
+          padding: "2px 9px", marginLeft: 8, cursor: "pointer", font: "inherit" } }, "Try again") : null);
+    }
     var hooks = SDK.hooks || {};
     var useState = hooks.useState, useEffect = hooks.useEffect;
 
@@ -56,7 +64,7 @@
       s = useState(null);  var edit = s[0], setEdit = s[1];          // {id, to, subject, body}
       s = useState(0);     var busy = s[0], setBusy = s[1];
       s = useState(null);  var note = s[0], setNote = s[1];          // {id, ok, text}
-      function load() { call("/mailboxes/outbox").then(setData).catch(function () {}); }
+      function load() { call("/mailboxes/outbox").then(setData).catch(function (e) { setData(function (d) { return d && !d.failed ? d : failed(e); }); }); }
       useEffect(function () { load(); var t = setInterval(load, 20000); return function () { clearInterval(t); }; }, []);
       function act(o, what) {
         setBusy(o.id); setNote(null);
@@ -68,6 +76,7 @@
           .catch(function (e) { setNote({ id: o.id, ok: false, text: String(e.message || e) }); })
           .then(function () { setBusy(0); load(); if (props.onChange) props.onChange(); });
       }
+      if (data && data.failed) return h("div", { className: "sm-out" }, couldNot("email waiting for your approval", data.failed, load));
       if (!data || (!data.waiting.length && !data.recent.length)) return null;
       return h("div", { className: "sm-out" },
         h("div", { className: "sm-out-h" }, "Waiting for you", data.waiting.length ? h("span", { className: "sm-badge" }, data.waiting.length) : null),
@@ -137,7 +146,8 @@
     function Mailboxes() {
       var s;
       s = useState(null);  var providers = s[0], setProviders = s[1];
-      s = useState([]);    var boxes = s[0], setBoxes = s[1];
+      s = useState(null);  var boxes = s[0], setBoxes = s[1];
+      s = useState(null);  var loadErr = s[0], setLoadErr = s[1];
       s = useState(null);  var summary = s[0], setSummary = s[1];
       s = useState("imap"); var provider = s[0], setProvider = s[1];
       s = useState("");    var emailv = s[0], setEmail = s[1];
@@ -155,7 +165,7 @@
       s = useState([]);    var activity = s[0], setActivity = s[1];
 
       function refresh() {
-        api("/mailboxes").then(setBoxes).catch(function () {});
+        api("/mailboxes").then(function (b) { setLoadErr(null); setBoxes(b); }).catch(function (e) { setLoadErr(String(e.message || e)); });
         api("/summary").then(setSummary).catch(function () {});
         api("/mailboxes/agent-activity").then(function (a) { setActivity(Array.isArray(a) ? a : []); }).catch(function () {});
       }
@@ -193,7 +203,7 @@
         }).catch(function (e2) { setBusy(false); setErr(String(e2.message || e2)); });
       }
 
-      function del(id) { setConfirmId(null); api("/mailboxes/" + id, { method: "DELETE" }).then(refresh).catch(function () {}); }
+      function del(id) { setConfirmId(null); api("/mailboxes/" + id, { method: "DELETE" }).then(refresh).catch(function (e) { setErr("Could not remove it: " + String(e.message || e)); }); }
 
       function sumFor(id) {
         if (!summary || !summary.mailboxes) return null;
@@ -286,6 +296,7 @@
         ok ? h("div", { className: "sm-msg sm-ok" }, ok) : null,
         form,
         h(Outbox, { onChange: refresh }),
+        boxes === null ? (loadErr ? couldNot("your mailboxes", loadErr, refresh) : h("div", { className: "sm-box-empty" }, "Loading…")) : null,
         (boxes && boxes.length === 0 && !showForm)
           ? h("div", { className: "sm-zero" },
               h("div", { className: "sm-zero-title" }, "No mailboxes connected yet"),
