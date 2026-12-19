@@ -2,8 +2,7 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
-<<<<<<< HEAD
-## [0.101.5] — 2026-12-14
+## [0.102.1] — 2026-12-19
 
 Updates and backups that say what really happened
 - An update that could not reach the update server used to rebuild and restart the version already installed and then print "Updated". It now stops at once, says it could not reach the server, and restarts nothing.
@@ -17,7 +16,6 @@ Updates and backups that say what really happened
 - Fifteen documented settings did nothing, because they were never passed to the service that reads them (file size limits, picture and video limits, Brain limits and others). They work now, a mistyped value falls back to the default instead of stopping the service, and `.env.example` lists them. A single upload is held to 24 MB, the most the proxy lets through.
 - Installs that keep the agent's files in a custom folder (`HERMES_HOME_DIR`): the dashboard pages, branding and update notice now go to that folder too.
 - Build check: a test runs the update script against a real git remote and fails if it reports success without fetching, or loses a hand edit.
-=======
 ## [0.102.0] — 2026-12-19
 
 Hiring an agent now works: one card, and your Approve creates it
@@ -31,7 +29,6 @@ Hiring an agent now works: one card, and your Approve creates it
 - Only the chat assistant and the lead agent can propose. No agent can create one.
 - The hiring instructions the team follows now ship with Agent OS and reach every agent, and they match the tool. An update replaces any earlier copy on the server.
 - Build check: a test fails if approving a hire creates no agent, creates two, or loses the card when the board refuses.
->>>>>>> origin/main
 
 ## [0.101.4] — 2026-12-14
 

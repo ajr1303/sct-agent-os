@@ -46,13 +46,10 @@ jobs:
         run: python3 tests/test_database_busy.py
       - name: the stopped-task banner shows only what still needs the owner
         run: python3 tests/test_stopped_banner.py
-<<<<<<< HEAD
-      - name: the update script is honest about what it did
-        run: bash tests/test_update_script.sh
-=======
       - name: a hire is one card and Approve creates the agent
         run: python3 tests/test_propose_agent.py
->>>>>>> origin/main
+      - name: the update script is honest about what it did
+        run: bash tests/test_update_script.sh
       - name: dashboard scripts parse
         run: |
           for f in plugins/*/dashboard/dist/index.js brand/*.js; do
