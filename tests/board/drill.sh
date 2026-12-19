@@ -25,13 +25,19 @@ rnd() { python3 -c "import secrets;print(secrets.token_hex(24))"; }
   echo "CHAT_TOOLS_TOKEN=$(rnd)"; echo "DASHBOARD_TOKEN=$(rnd)"; echo "PAPERCLIP_PUBLIC_URL=http://localhost:3100"
 } > .env
 ./scripts/gen-tls.sh >/dev/null 2>&1 || die "could not make the internal certificates"
-docker compose up -d --build hermes connectors gateway-tls paperclip >/tmp/up.log 2>&1 || { tail -30 /tmp/up.log; die "the stack did not start"; }
+short() { tail -n "${2:-12}" "$1" 2>/dev/null | cut -c1-220 | tr '\n' ';' | cut -c1-1800; }
+# Build only our own service. The team board is pulled as the prebuilt image an install uses:
+# "--build" on it would compile the whole board from source.
+docker compose build connectors >/tmp/build.log 2>&1 || { tail -30 /tmp/build.log; die "connectors did not build: $(short /tmp/build.log)"; }
+docker compose pull -q paperclip gateway-tls hermes >/tmp/pull.log 2>&1 || { tail -30 /tmp/pull.log; die "could not pull an image: $(short /tmp/pull.log)"; }
+docker compose up -d --no-build hermes connectors gateway-tls paperclip >/tmp/up.log 2>&1 || { tail -30 /tmp/up.log; die "the stack did not start: $(short /tmp/up.log)"; }
 
 for i in $(seq 1 90); do
   code=$(curl -s -m 4 -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/api/health || true)
   [ "$code" = 200 ] && break; sleep 4
 done
-[ "$code" = 200 ] || die "the team board did not come up (last answer $code)"
+docker compose logs --tail 12 paperclip > /tmp/pc.log 2>&1
+[ "$code" = 200 ] || die "the team board did not come up (last answer $code): $(docker compose ps --format '{{.Name}}={{.Status}}' | tr '\n' ' ') $(short /tmp/pc.log 8)"
 note "Board" "up after about $((i*4)) s"
 
 pw=$(rnd)
