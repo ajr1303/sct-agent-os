@@ -1,0 +1,47 @@
+name: board drill
+
+# Starts the real team board, connectors service and gateway with a stand-in engine, and
+# checks that a task which only has to wait is not started over and over. See tests/board/drill.sh.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['connectors/**', 'tests/board/**', 'templates/gateway-tls.conf', 'docker-compose.yml', '.github/workflows/board-drill.yml']
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sign in to the registry (for the team board image)
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Run the drill
+        run: bash tests/board/drill.sh
+
+  # The same drill against the code as it was before the fix. It is expected to show the loop;
+  # that is what proves the drill can see one. Reported, never a failure of the build.
+  drill-old-code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Sign in to the registry
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Put back the service code from before the fix (v0.102.2)
+        run: git show e1cebe8:connectors/app.py > connectors/app.py
+      - name: Run the drill, expecting the loop
+        run: |
+          rc=0; DRILL_WATCH_SECONDS=60 bash tests/board/drill.sh || rc=$?
+          if [ "$rc" = 2 ]; then echo "::notice title=Old code::the drill caught the wake loop on the code from before the fix, as expected"; exit 0; fi
+          echo "::warning title=Old code::the drill did not show the loop on the old code (exit $rc), so it may not be able to see one"; exit 1

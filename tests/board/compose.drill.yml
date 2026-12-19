@@ -1,0 +1,10 @@
+# Used only by the board drill (tests/board/drill.sh). Replaces the engine with a stand-in
+# that needs no model and no key; everything else is the real stack.
+services:
+  hermes:
+    image: python:3.12-alpine
+    command: ["python", "-u", "/drill/fake_engine.py"]
+    volumes:
+      - ./tests/board:/drill:ro
+    environment:
+      CHAT_TOOLS_TOKEN: "${CHAT_TOOLS_TOKEN:-}"
