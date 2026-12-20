@@ -120,7 +120,7 @@ denies after `RUN_MAX_ATTEMPTS`) → Hermes runs API on the **default profile**.
   itself (`chartLayout`) and draws them on a canvas that can be dragged, zoomed, fitted and
   taken full screen. Leaf reports stack in a column under their manager; narrow screens get
   one indented list. Clicking a card opens a panel fed by `/orchestration/team`, with pause,
-  resume, edit and a link to `/agents#agent=<id>`. Re-read every 30 seconds.
+  resume, edit and a link to `/team#agent=<id>`. Re-read every 30 seconds.
 - **Task actions** (`suburban-tasks`): `POST /orchestration/tasks/{key}/reply` posts an
   owner comment to Paperclip (`reopen` for finished tasks; Paperclip wakes the
   assignee) and `POST /orchestration/tasks/{key}/status` accepts `done`, `todo` or

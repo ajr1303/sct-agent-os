@@ -2,6 +2,19 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.102.6] — 2026-12-20
+
+Live page you can move around in
+- On a wide screen the Live picture is now a canvas, like the team chart. It opens with the whole team fitted to the space, however many agents there are, and picks the number of columns that makes it largest.
+- Zoom with the − and + buttons, Ctrl + scroll, a pinch, or a double-click; drag to move; "Fit all" brings everything back; "Full screen" gives it the whole window (Esc returns).
+- Click any agent, or the lead in the middle, to open a panel: what it is doing right now (with the task number), where it runs, its model, when it was last active and what it did lately. From there: open the agent, open Tasks, or "Answer in Tasks" when it is waiting on you. Clicking an agent used to leave for the Tasks page.
+- "Busy only" hides everyone who is idle or paused, so a large team shows just the agents working, waiting on you or stopped.
+- The moving lines now run in the gaps between the rows and drop into each card, instead of passing behind other cards. Every card is the same size.
+- Phones keep the stacked page; tapping an agent slides the same panel up from the bottom.
+
+Fixed
+- "Open agent" on the team chart (0.102.5) pointed at an address that does not exist. The Agents page is at `/team`; the link now goes there.
+
 ## [0.102.5] — 2026-12-20
 
 Team chart you can move around in
@@ -14,7 +27,7 @@ Team chart you can move around in
 - On a phone the chart is an indented list at full size, and the agent panel slides up from the bottom.
 - Cards show each agent's droid, and an agent whose runs are not finishing shows "Not working" (the old chart said "Ready").
 - The chart now sits directly under the three counters and uses the full width of the page.
-- The Agents page opens the agent named in its address (`/agents#agent=…`), which is what "Open agent" uses.
+- The Agents page opens the agent named in its address (`/team#agent=…`), which is what "Open agent" uses.
 
 ## [0.102.4] — 2026-12-19
 

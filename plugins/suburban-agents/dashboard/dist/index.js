@@ -278,7 +278,7 @@
       useEffect(function () {
         load();
         var t = setInterval(load, 30000);
-        // The team chart links here with the agent to open: /agents#agent=<id>. Used once, then cleared.
+        // The team chart links here with the agent to open: /team#agent=<id>. Used once, then cleared.
         try {
           var m = /[#&]agent=([^&]+)/.exec(location.hash || "");
           if (m) { open(decodeURIComponent(m[1])); history.replaceState(null, "", location.pathname + location.search); }
