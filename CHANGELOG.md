@@ -2,6 +2,20 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.102.5] — 2026-12-20
+
+Team chart you can move around in
+- The team chart on the Orchestration page is now a canvas. It opens with the whole team fitted to the space, so no part of the org runs off the side of the page.
+- Zoom with the − and + buttons, Ctrl + scroll, a pinch, or a double-click; drag to move; "Fit all" brings the whole team back.
+- "Full screen" gives the chart the whole window. Esc or "Exit full screen" returns to the page.
+- Click any agent to open a panel with its status, where it runs, its model, when it was last active, what it does, who it reports to and who reports to it. From there: open the agent on the Agents page, pause or resume it, edit its instructions, or zoom to its team.
+- Managers have a small button to fold their team away or bring it back, and "Find an agent" highlights matches by name or job.
+- A big team stays compact: people with no reports of their own are stacked in a column under their manager.
+- On a phone the chart is an indented list at full size, and the agent panel slides up from the bottom.
+- Cards show each agent's droid, and an agent whose runs are not finishing shows "Not working" (the old chart said "Ready").
+- The chart now sits directly under the three counters and uses the full width of the page.
+- The Agents page opens the agent named in its address (`/agents#agent=…`), which is what "Open agent" uses.
+
 ## [0.102.4] — 2026-12-19
 
 The try limit now tells a system loop from a task that keeps failing
