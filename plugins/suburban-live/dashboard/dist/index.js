@@ -9,7 +9,7 @@
     setTimeout(function () { whenReady(cb, tries + 1); }, 50);
   }
   whenReady(function (PLUGINS, SDK) {
-    var h = SDK.React.createElement, hooks = SDK.hooks || {}, useState = hooks.useState, useEffect = hooks.useEffect;
+    var h = SDK.React.createElement, hooks = SDK.hooks || {}, useState = hooks.useState, useEffect = hooks.useEffect, useRef = hooks.useRef;
     var ACCENT = "#25c9ee", AMBER = "#ffbd38", FAINT = "#27405f";
     // The same droids as the Agents page (kept in step with plugins/suburban-agents).
     var DROIDS = {
@@ -69,12 +69,72 @@
     var STATE = { working: "Working", waiting: "Waiting on you", idle: "Idle", paused: "Paused", stuck: "Needs attention" };
     var q = function () { return location.search || ""; };
 
+
+    // ---- The picture on a wide screen ------------------------------------------------
+    // Everything has a worked-out place (not a CSS grid), so the picture has a known size:
+    // it opens fitted to the space whatever the team size, and can be dragged, zoomed and
+    // taken full screen. Lines run in the gaps between rows instead of behind the cards.
+    var CW = 214, CH = 138, GX = 22, GY = 38, LW = 250, HUB = 180, MINK = 0.2, MAXK = 2.2;
+    function clampK(k) { return Math.max(MINK, Math.min(MAXK, k)); }
+    function f1(n) { return (+n).toFixed(1); }
+    function liveLayout(d, team, vw, vh) {
+      var srcs = [{ k: "you", h: 122 }];
+      if (d.automations) srcs.push({ k: "auto", h: 100 });
+      if (d.needs && d.needs.count) srcs.push({ k: "need", h: 156 });
+      var leftH = 0; srcs.forEach(function (x, i) { leftH += x.h + (i ? 18 : 0); });
+      var hubX = LW + 66, gridX = hubX + HUB + 88, n = team.length, best = null;
+      // As many columns as makes the whole picture largest in the space it has.
+      for (var c = 1; c <= Math.max(1, n); c++) {
+        var rows = Math.ceil(n / c) || 1;
+        var W = n ? gridX + c * CW + (c - 1) * GX : gridX + 220;
+        var H = Math.max(rows * CH + (rows - 1) * GY + GY + 8, leftH + 20, HUB + 52);
+        var k = Math.min(vw / W, vh / H);
+        if (!best || k > best.k + 1e-9) best = { c: c, rows: rows, W: W, H: H, k: k };
+      }
+      var W2 = best.W, H2 = best.H, cy = H2 / 2;
+      var hub = { x: hubX, y: cy - HUB / 2, l: hubX, r: hubX + HUB, cx: hubX + HUB / 2, cy: cy };
+      var at = {}, y = cy - leftH / 2;
+      srcs.forEach(function (x) { at[x.k] = { x: 0, y: y, w: LW, h: x.h, r: LW, cy: y + x.h / 2 }; y += x.h + 18; });
+      var gridH = best.rows * CH + (best.rows - 1) * GY, gy = (H2 - gridH) / 2, ex = gridX - 30;
+      var cards = team.map(function (a, i) {
+        var col = i % best.c, row = Math.floor(i / best.c), x = gridX + col * (CW + GX), top = gy + row * (CH + GY);
+        return { a: a, x: x, y: top, cx: x + CW / 2, above: top - GY / 2, below: top + CH + GY / 2 };
+      });
+      function curve(ax, ay, bx, by) { var dx = Math.max(40, Math.abs(bx - ax) / 2);
+        return "M" + f1(ax) + "," + f1(ay) + " C" + f1(ax + dx) + "," + f1(ay) + " " + f1(bx - dx) + "," + f1(by) + " " + f1(bx) + "," + f1(by); }
+      var lit = [], faint = [];
+      if (at.you) (d.inbound ? lit : faint).push({ d: curve(at.you.r, at.you.cy, hub.l, hub.cy), c: ACCENT, dur: 2.4 });
+      if (at.auto) ((d.automations || {}).recent ? lit : faint).push({ d: curve(at.auto.r, at.auto.cy, hub.l, hub.cy), c: ACCENT, dur: 3.2 });
+      cards.forEach(function (cd, i) {
+        // Out of the lead, along the gap above the card's row, then down into the card.
+        var pth = curve(hub.r, hub.cy, ex, cd.above) + " H" + f1(cd.cx) + " V" + f1(cd.y);
+        if (cd.a.state === "working") lit.push({ d: pth, c: ACCENT, dur: 2.8 + (i % 4) * 0.35 });
+        else faint.push({ d: pth });
+        if (cd.a.state === "waiting" && at.need) {
+          // Amber runs the other way: out of the card, back along the gap below it, to "Needs you".
+          lit.push({ c: AMBER, dur: 4.6, d: "M" + f1(cd.cx) + "," + f1(cd.y + CH) + " V" + f1(cd.below) + " H" + f1(ex) +
+            " C" + f1(ex - 150) + "," + f1(cd.below) + " " + f1(at.need.r + 150) + "," + f1(at.need.cy) + " " + f1(at.need.r) + "," + f1(at.need.cy) });
+        }
+      });
+      return { w: W2, h: H2, hub: hub, at: at, cards: cards, lit: lit, faint: faint, cols: best.c, gridX: gridX };
+    }
+
     function Live() {
       var s;
       s = useState(null); var d = s[0], setD = s[1];
       s = useState(null); var err = s[0], setErr = s[1];
       s = useState(null); var geo = s[0], setGeo = s[1];
       s = useState(0);    var tick = s[0], setTick = s[1];
+      s = useState(function () { return window.innerWidth <= 760; }); var flow = s[0], setFlow = s[1];   // phones: the stacked page
+      s = useState({ k: 1, x: 0, y: 0 }); var view = s[0], setView = s[1];
+      s = useState({ w: 1100, h: 600 });  var size = s[0], setSize = s[1];
+      s = useState(false); var max = s[0], setMax = s[1];
+      s = useState(null);  var sel = s[0], setSel = s[1];
+      s = useState(false); var busyOnly = s[0], setBusyOnly = s[1];
+      s = useState({});    var more = s[0], setMore = s[1];
+      s = useState(false); var nudge = s[0], setNudge = s[1];
+      var box = useRef(null), auto = useRef(true), vref = useRef(view), ptr = useRef({}), nudgeT = useRef(null), Lref = useRef(null);
+      var selRef = useRef(sel); selRef.current = sel; vref.current = view;
 
       useEffect(function () {
         var alive = true;
@@ -91,7 +151,7 @@
       // Lines are drawn from where the cards really are, so they follow any screen size.
       useEffect(function () {
         var stage = document.getElementById("lv-stage");
-        if (!stage || !d || !d.ok) return;
+        if (!flow || !stage || !d || !d.ok) { if (!flow) setGeo(null); return; }
         function measure() {
           var S = stage.getBoundingClientRect();
           var narrow = getComputedStyle(stage).gridTemplateColumns.trim().split(/\s+/).length < 3;
@@ -136,32 +196,242 @@
         if (ro) ro.observe(stage);
         window.addEventListener("resize", measure);
         return function () { cancelAnimationFrame(raf); if (ro) ro.disconnect(); window.removeEventListener("resize", measure); };
-      }, [d]);
+      }, [d, flow]);
       useEffect(function () { var t = setInterval(function () { setTick(function (n) { return n + 1; }); }, 30000); return function () { clearInterval(t); }; }, []);
+
+      // ---- Wide screens: move around in the picture ----
+      function room() {
+        var side = selRef.current ? 340 : 0;            // the open agent panel covers this much on the right
+        return { w: Math.max(200, size.w - side), h: size.h };
+      }
+      function fitAll() {
+        var l = Lref.current; if (!l) return;
+        auto.current = true;
+        var r = room(), pad = 30, top = 44;              // room for the buttons along the top
+        var k = clampK(Math.min((r.w - pad * 2) / l.w, (r.h - pad - top) / l.h, 1.25));
+        setView({ k: k, x: (r.w - l.w * k) / 2, y: top + Math.max(0, (r.h - pad - top - l.h * k) / 2) });
+      }
+      function zoomAt(px, py, f) {
+        auto.current = false;
+        var v = vref.current, k = clampK(v.k * f);
+        setView({ k: k, x: px - (px - v.x) * k / v.k, y: py - (py - v.y) * k / v.k });
+      }
+      function zoomBtn(f) { var r = room(); zoomAt(r.w / 2, r.h / 2, f); }
+      useEffect(function () {
+        function rs() { var nf = window.innerWidth <= 760; setFlow(nf); }
+        window.addEventListener("resize", rs);
+        return function () { window.removeEventListener("resize", rs); };
+      }, []);
+      var ready = !!(d && d.ok);
+      useEffect(function () {
+        var el = box.current; if (!el) return;
+        function read() { var w = el.clientWidth, ht = el.clientHeight; if (w && ht) setSize(function (o) { return o.w === w && o.h === ht ? o : { w: w, h: ht }; }); }
+        read();
+        var ro = window.ResizeObserver ? new ResizeObserver(read) : null;
+        if (ro) ro.observe(el);
+        window.addEventListener("resize", read);
+        function wheel(e) {
+          if (e.target && e.target.closest && e.target.closest(".lv-ui")) return;
+          if (!max && !e.ctrlKey && !e.metaKey) {       // leave the page's own scrolling alone
+            setNudge(true); clearTimeout(nudgeT.current); nudgeT.current = setTimeout(function () { setNudge(false); }, 1800);
+            return;
+          }
+          e.preventDefault();
+          var r = el.getBoundingClientRect();
+          zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * (e.ctrlKey && Math.abs(e.deltaY) < 30 ? 0.012 : 0.0016)));
+        }
+        el.addEventListener("wheel", wheel, { passive: false });
+        return function () { if (ro) ro.disconnect(); window.removeEventListener("resize", read); el.removeEventListener("wheel", wheel); };
+      }, [flow, max, ready]);
+      useEffect(function () {
+        if (!max) return;
+        function key(e) { if (e.key === "Escape") setMax(false); }
+        var old = document.body.style.overflow; document.body.style.overflow = "hidden";
+        window.addEventListener("keydown", key);
+        return function () { window.removeEventListener("keydown", key); document.body.style.overflow = old; };
+      }, [max]);
+      useEffect(function () {
+        if (!sel) return;
+        api("/orchestration/team").then(function (x) {
+          var m = {}; ((x && x.agents) || []).forEach(function (a) { m[a.id] = a; }); setMore(m);
+        }).catch(function () {});       // the panel works without the extra detail
+      }, [sel]);
+      // Dragging moves the picture and two fingers pinch it. A press that did not move is an
+      // ordinary click, so the cards and links work as usual.
+      function pDown(e) {
+        if (e.button) return;
+        if (e.target.closest && e.target.closest(".lv-ui")) return;
+        var p = ptr.current; p.pts = p.pts || {}; p.pts[e.pointerId] = [e.clientX, e.clientY];
+        var ids = Object.keys(p.pts), v = vref.current;
+        if (ids.length === 1) { p.sx = e.clientX; p.sy = e.clientY; p.vx = v.x; p.vy = v.y; p.moved = false; p.d0 = 0; }
+        else if (ids.length === 2) {
+          var a = p.pts[ids[0]], b = p.pts[ids[1]], r = box.current.getBoundingClientRect();
+          p.moved = true; p.d0 = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; p.k0 = v.k;
+          p.cx = ((a[0] + b[0]) / 2 - r.left - v.x) / v.k; p.cy = ((a[1] + b[1]) / 2 - r.top - v.y) / v.k;
+          ids.forEach(function (id) { try { box.current.setPointerCapture(+id); } catch (x) {} });
+        }
+      }
+      function pMove(e) {
+        var p = ptr.current; if (!p.pts || !p.pts[e.pointerId]) return;
+        p.pts[e.pointerId] = [e.clientX, e.clientY];
+        var ids = Object.keys(p.pts);
+        if (ids.length >= 2 && p.d0) {
+          var a = p.pts[ids[0]], b = p.pts[ids[1]], r = box.current.getBoundingClientRect();
+          var k = clampK(p.k0 * Math.hypot(a[0] - b[0], a[1] - b[1]) / p.d0);
+          auto.current = false;
+          setView({ k: k, x: (a[0] + b[0]) / 2 - r.left - p.cx * k, y: (a[1] + b[1]) / 2 - r.top - p.cy * k });
+          return;
+        }
+        var dx = e.clientX - p.sx, dy = e.clientY - p.sy;
+        if (!p.moved) {
+          if (Math.abs(dx) + Math.abs(dy) < 6) return;
+          p.moved = true; try { box.current.setPointerCapture(e.pointerId); } catch (x) {}
+        }
+        auto.current = false;
+        setView({ k: vref.current.k, x: p.vx + dx, y: p.vy + dy });
+      }
+      function pUp(e) {
+        var p = ptr.current; if (!p.pts || !p.pts[e.pointerId]) return;
+        delete p.pts[e.pointerId]; p.d0 = 0;
+        var left = Object.keys(p.pts);
+        if (left.length === 1) { var o = p.pts[left[0]]; p.sx = o[0]; p.sy = o[1]; p.vx = vref.current.x; p.vy = vref.current.y; }
+        if (!left.length && p.moved) { p.swallow = true; setTimeout(function () { p.swallow = false; }, 0); }
+      }
+      function clickGate(e) {            // the click that ends a drag is not a click on what was under it
+        if (ptr.current.swallow) { e.preventDefault(); e.stopPropagation(); return; }
+        if (e.target === box.current || (e.target.classList && e.target.classList.contains("lv-world"))) setSel(null);
+      }
+      function dbl(e) {
+        if (e.target.closest && (e.target.closest(".lv-ui") || e.target.closest("[data-lv-agent]") || e.target.closest("a"))) return;
+        var r = box.current.getBoundingClientRect(); zoomAt(e.clientX - r.left, e.clientY - r.top, 1.6);
+      }
+
+      // Worked out before the early returns below so the hooks run in the same order every time.
+      var L = null, shown = [], leadA = null, others = [];
+      if (ready) {
+        (d.agents || []).forEach(function (a) { if (a.id === d.lead_id) leadA = a; else others.push(a); });
+        shown = busyOnly ? others.filter(function (a) { return a.state === "working" || a.state === "waiting" || a.state === "stuck"; }) : others;
+        if (!flow) L = liveLayout(d, shown, size.w, size.h - 44);
+      }
+      Lref.current = L;
+      var shape = L ? L.w + "x" + L.h + "|" + size.w + "x" + size.h : "";
+      useEffect(function () { if (L && auto.current) fitAll(); }, [shape, max, !!sel, flow]);
 
       if (!d && !err) return h("div", { className: "lv-wrap" }, h("div", { className: "lv-dim" }, "Loading…"));
       if (!d) return h("div", { className: "lv-wrap" }, h("div", { className: "lv-note" }, err));
       if (!d.ok) return h("div", { className: "lv-wrap" }, h("h1", { className: "lv-h1" }, "Live"),
         h("div", { className: "lv-note" }, (d.note || "Nothing to show yet.") + " ", h("a", { className: "lv-link", href: "/orchestration" + q() }, "Open Orchestration")));
 
-      var agents = d.agents || [], lead = null, team = [];
-      agents.forEach(function (a) { if (a.id === d.lead_id) lead = a; else team.push(a); });
+      var agents = d.agents || [], lead = leadA, team = others;
       var midnight = new Date(); midnight.setHours(0, 0, 0, 0);
       var today = (d.done_times || []).filter(function (t) { return new Date(t) >= midnight; }).length;
       var working = d.counts.working, need = d.needs || { count: 0 };
       var dots = [];
-      if (geo) geo.lit.forEach(function (p, i) { (geo.one ? [0] : [0, 0.5]).forEach(function (k) {
+      var G = flow ? geo : L;
+      if (G) G.lit.forEach(function (p, i) { (G.one ? [0] : [0, 0.5]).forEach(function (k) {
         dots.push(h("div", { key: i + ":" + k, className: "lv-dot", style: { offsetPath: "path('" + p.d + "')", background: p.c, boxShadow: "0 0 10px " + p.c,
           animationDuration: p.dur + "s", animationDelay: "-" + (p.dur * k + i * 0.3).toFixed(2) + "s" } })); }); });
 
-      function card(a) {
-        var cls = "lv-agent lv-" + a.state;
-        return h("a", { key: a.id, className: cls, "data-lv-agent": a.id, href: "/tasks" + q(), title: "Open Tasks" },
+      function open(a) { setSel(a.id); }
+      function card(a, pos) {
+        var cls = "lv-agent lv-" + a.state + (sel === a.id ? " lv-on" : "") + (pos ? " lv-abs" : "");
+        var what = a.task || (a.state === "idle" ? "Nothing assigned" : (a.state === "paused" ? "Paused" : "Stopped with an error"));
+        return h("div", { key: a.id, className: cls, "data-lv-agent": a.id, role: "button", tabIndex: 0,
+            style: pos ? { left: pos.x, top: pos.y, width: CW, height: CH } : null,
+            title: a.name + " · " + (STATE[a.state] || a.state), "aria-label": a.name + ", " + (STATE[a.state] || a.state) + ". " + what + ". Open.",
+            onClick: function () { open(a); },
+            onKeyDown: function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(a); } } },
           a.state === "working" || a.state === "waiting" ? h("span", { className: "lv-ring", "aria-hidden": "true" }) : null,
           h("div", { className: "lv-who" }, h(Droid, { agent: a }),
             h("div", { className: "lv-id" }, h("div", { className: "lv-name" }, a.name), h("div", { className: "lv-role" }, a.title || a.role))),
-          h("div", { className: "lv-task" }, a.task || (a.state === "idle" ? "Nothing assigned" : (a.state === "paused" ? "Paused" : "Stopped with an error"))),
+          h("div", { className: "lv-task" }, what),
           h("div", { className: "lv-state" }, STATE[a.state] || a.state));
+      }
+      function fact(label, val) { return val ? h("div", { className: "lv-fact" }, h("span", null, label), h("b", null, val)) : null; }
+      function panel() {
+        var a = null; agents.forEach(function (x) { if (x.id === sel) a = x; });
+        if (!a) return null;
+        var x = more[a.id] || {}, mine = (d.events || []).filter(function (e) { return String(e.text || "").indexOf(a.name + " ") === 0; }).slice(0, 5);
+        var now = a.task || (a.state === "idle" ? "Nothing assigned right now." : (a.state === "paused" ? "Paused: it is not picking up new work." : "It stopped with an error. See the card on the Tasks page."));
+        return h("div", { className: "lv-side lv-ui lv-s-" + a.state },
+          h("button", { type: "button", className: "lv-x", title: "Close", "aria-label": "Close", onClick: function () { setSel(null); } }, "✕"),
+          h("div", { className: "lv-side-who" }, h(Droid, { agent: a, big: true }),
+            h("div", null,
+              h("div", { className: "lv-side-name" }, a.name),
+              h("div", { className: "lv-side-role" }, a.title || a.role),
+              h("div", { className: "lv-side-st" }, h("span", { className: "lv-pip" }), STATE[a.state] || a.state))),
+          h("div", { className: "lv-sec" }, h("div", { className: "lv-lab" }, a.state === "waiting" ? "Waiting on you for" : "Right now"),
+            h("div", { className: "lv-side-task" }, (a.key ? a.key + "  " : "") + now)),
+          h("div", { className: "lv-acts" },
+            a.state === "waiting" ? h("a", { className: "lv-btn2 lv-btn2-warn", href: "/tasks" + q() }, "Answer in Tasks") : null,
+            h("a", { className: "lv-btn2" + (a.state === "waiting" ? "" : " lv-btn2-on"), href: "/team" + q() + "#agent=" + encodeURIComponent(a.id) }, "Open agent"),
+            a.state === "waiting" ? null : h("a", { className: "lv-btn2", href: "/tasks" + q() }, "Open Tasks")),
+          h("div", { className: "lv-facts" }, fact("Runs on", x.runs_on), fact("Model", x.model), fact("Last active", x.last_active ? ago(x.last_active) : "")),
+          h("div", { className: "lv-sec" }, h("div", { className: "lv-lab" }, "Lately"),
+            mine.length ? mine.map(function (e, i) { return h("div", { key: i, className: "lv-side-ev" }, h("span", null, clock(e.at)), h("span", null, e.text)); })
+              : h("div", { className: "lv-dim" }, "Nothing in the last little while.")));
+      }
+      function src(kind, pos) {
+        var st = pos ? { left: pos.x, top: pos.y, width: pos.w, height: pos.h } : null, abs = pos ? " lv-abs" : "";
+        if (kind === "you") return h("a", { key: "you", className: "lv-src" + abs, style: st, "data-lv": "you", href: "/chat" + q() },
+          h("div", { className: "lv-lab" }, "You"),
+          h("div", { className: "lv-src-text" }, d.inbound ? "New: " + d.inbound.title : "Ask in Chat or add a task, and it shows up here."),
+          h("div", { className: "lv-dim" }, d.inbound ? ago(d.inbound.at) : "Open Chat"));
+        if (kind === "auto") return h("a", { key: "auto", className: "lv-src" + abs, style: st, "data-lv": "auto", href: "/automations" + q() },
+          h("div", { className: "lv-lab" }, "Automations"),
+          h("div", { className: "lv-src-text" }, d.automations.active + (d.automations.active === 1 ? " workflow is on" : " workflows are on")),
+          h("div", { className: "lv-dim" }, d.automations.last_run ? "Last one ran " + ago(d.automations.last_run) : "None has run yet"));
+        return h("a", { key: "need", className: "lv-src lv-need" + abs, style: st, "data-lv": "need", href: "/tasks" + q() },
+          h("div", { className: "lv-lab lv-c-warn" }, "Needs you · " + need.count),
+          h("div", { className: "lv-src-text" }, need.first ? (need.first.agent ? need.first.agent + ": " : "") + need.first.text : "Something is waiting for your answer."),
+          h("span", { className: "lv-btn" }, "Answer in Tasks"));
+      }
+      function hubEl(pos) {
+        var cls = "lv-hub" + (working ? " lv-hub-on" : "") + (pos ? " lv-abs" : "") + (lead && sel === lead.id ? " lv-on" : "");
+        var st = pos ? { left: pos.x, top: pos.y } : null;
+        var line = h("div", { className: "lv-hub-line" }, lead && lead.state === "working" ? "Working" : (working ? working + (working === 1 ? " job" : " jobs") + " in progress" : "All quiet"));
+        if (!lead) return h("div", { className: cls, style: st, "data-lv": "hub" }, h("div", { className: "lv-hub-name" }, "Your team"), line);
+        return h("div", { className: cls, style: st, "data-lv": "hub", "data-lv-agent": lead.id, role: "button", tabIndex: 0,
+            title: lead.name + " leads the team. Open.", "aria-label": lead.name + ", team lead. Open.",
+            onClick: function () { open(lead); },
+            onKeyDown: function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(lead); } } },
+          h("span", { className: "lv-orbit", "aria-hidden": "true" }),
+          h(Droid, { agent: lead, big: true }),
+          h("div", { className: "lv-hub-name" }, lead.name), line);
+      }
+      function lines(g) {
+        return h("svg", { className: "lv-lines", width: g.w, height: g.h, "aria-hidden": "true" },
+          g.faint.map(function (p, i) { return h("path", { key: "f" + i, d: p.d, fill: "none", stroke: FAINT, strokeWidth: 1 }); }),
+          g.lit.map(function (p, i) { return h("g", { key: "l" + i },
+            h("path", { d: p.d, fill: "none", stroke: p.c, strokeWidth: 5, opacity: 0.1 }),
+            h("path", { d: p.d, fill: "none", stroke: p.c, strokeWidth: 1.2, opacity: 0.55 }),
+            h("path", { className: "lv-flow", d: p.d, fill: "none", stroke: p.c, strokeWidth: 2 })); }));
+      }
+      var busyN = others.filter(function (a) { return a.state === "working" || a.state === "waiting" || a.state === "stuck"; }).length;
+      function canvas() {
+        return h("div", { className: "lv-view" + (max ? " lv-max" : ""), ref: box, onPointerDown: pDown, onPointerMove: pMove, onPointerUp: pUp, onPointerCancel: pUp,
+            onClickCapture: clickGate, onDoubleClick: dbl },
+          h("div", { className: "lv-world", style: { width: L.w, height: L.h, transform: "translate(" + view.x + "px," + view.y + "px) scale(" + view.k + ")" } },
+            lines(L), dots,
+            Object.keys(L.at).map(function (k) { return src(k, L.at[k]); }),
+            hubEl(L.hub),
+            L.cards.map(function (c) { return card(c.a, c); }),
+            !L.cards.length ? h("div", { className: "lv-dim lv-none", style: { left: L.gridX, top: L.h / 2 - 10 } },
+              busyOnly ? "Nobody is busy right now." : "No other agents yet.") : null),
+          h("div", { className: "lv-tools lv-ui", style: sel ? { right: 342 } : null },
+            max ? h("span", { className: "lv-tools-sum" }, working + " working · " + need.count + " waiting on you") : null,
+            h("button", { type: "button", className: "lv-b" + (busyOnly ? " lv-b-on" : ""), "aria-pressed": busyOnly,
+              title: busyOnly ? "Show the whole team again" : "Show only the agents doing something or needing you",
+              onClick: function () { auto.current = true; setBusyOnly(!busyOnly); } }, busyOnly ? "Busy only · " + busyN : "Busy only"),
+            h("button", { type: "button", className: "lv-b lv-b-sq", title: "Zoom out", "aria-label": "Zoom out", onClick: function () { zoomBtn(1 / 1.3); } }, "−"),
+            h("span", { className: "lv-pct", title: "Zoom" }, Math.round(view.k * 100) + "%"),
+            h("button", { type: "button", className: "lv-b lv-b-sq", title: "Zoom in", "aria-label": "Zoom in", onClick: function () { zoomBtn(1.3); } }, "+"),
+            h("button", { type: "button", className: "lv-b", title: "Show the whole team", onClick: fitAll }, "Fit all"),
+            h("button", { type: "button", className: "lv-b lv-b-max", title: max ? "Back to the page (Esc)" : "Fill the screen",
+              onClick: function () { auto.current = true; setMax(!max); } }, max ? "Exit full screen" : "Full screen")),
+          h("div", { className: "lv-tip" + (nudge ? " lv-tip-loud" : "") },
+            nudge ? "Hold Ctrl (⌘ on a Mac) and scroll to zoom" : max ? "Drag to move · scroll to zoom · click an agent to open it" : "Drag to move · Ctrl + scroll to zoom · click an agent to open it"),
+          panel());
       }
 
       return h("div", { className: "lv-wrap" },
@@ -174,36 +444,14 @@
             h("span", null, h("b", null, d.done_times ? today : "—"), " done today"))),
         err ? h("div", { className: "lv-note" }, "Showing the last picture; the latest refresh failed.")
           : d.age > 90 ? h("div", { className: "lv-note" }, "The picture of your team is " + Math.round(d.age / 60) + " min old; the team board is slow to answer. The count waiting on you is current.") : null,
-        h("div", { id: "lv-stage", className: "lv-stage" },
-          geo ? h("svg", { className: "lv-lines", width: geo.w, height: geo.h, "aria-hidden": "true" },
-            geo.faint.map(function (p, i) { return h("path", { key: "f" + i, d: p.d, fill: "none", stroke: FAINT, strokeWidth: 1 }); }),
-            geo.lit.map(function (p, i) { return h("g", { key: "l" + i },
-              h("path", { d: p.d, fill: "none", stroke: p.c, strokeWidth: 5, opacity: 0.1 }),
-              h("path", { d: p.d, fill: "none", stroke: p.c, strokeWidth: 1.2, opacity: 0.55 }),
-              h("path", { className: "lv-flow", d: p.d, fill: "none", stroke: p.c, strokeWidth: 2 })); })) : null,
+        flow ? h("div", { id: "lv-stage", className: "lv-stage" },
+          geo ? lines(geo) : null,
           dots,
-          h("div", { className: "lv-left" },
-            h("a", { className: "lv-src", "data-lv": "you", href: "/chat" + q() },
-              h("div", { className: "lv-lab" }, "You"),
-              h("div", { className: "lv-src-text" }, d.inbound ? "New: " + d.inbound.title : "Ask in Chat or add a task, and it shows up here."),
-              h("div", { className: "lv-dim" }, d.inbound ? ago(d.inbound.at) : "Open Chat")),
-            d.automations ? h("a", { className: "lv-src", "data-lv": "auto", href: "/automations" + q() },
-              h("div", { className: "lv-lab" }, "Automations"),
-              h("div", { className: "lv-src-text" }, d.automations.active + (d.automations.active === 1 ? " workflow is on" : " workflows are on")),
-              h("div", { className: "lv-dim" }, d.automations.last_run ? "Last one ran " + ago(d.automations.last_run) : "None has run yet")) : null,
-            need.count ? h("a", { className: "lv-src lv-need", "data-lv": "need", href: "/tasks" + q() },
-              h("div", { className: "lv-lab lv-c-warn" }, "Needs you · " + need.count),
-              h("div", { className: "lv-src-text" }, need.first ? (need.first.agent ? need.first.agent + ": " : "") + need.first.text : "Something is waiting for your answer."),
-              h("span", { className: "lv-btn" }, "Answer in Tasks")) : null),
-          h("div", { className: "lv-mid" },
-            lead ? h("a", { className: "lv-hub" + (working ? " lv-hub-on" : ""), "data-lv": "hub", href: "/team" + q() },
-              h("span", { className: "lv-orbit", "aria-hidden": "true" }),
-              h(Droid, { agent: lead, big: true }),
-              h("div", { className: "lv-hub-name" }, lead.name),
-              h("div", { className: "lv-hub-line" }, lead.state === "working" ? "Working" : (working ? working + (working === 1 ? " job" : " jobs") + " in progress" : "All quiet")))
-              : h("div", { className: "lv-hub", "data-lv": "hub" }, h("div", { className: "lv-hub-name" }, "Your team"),
-                  h("div", { className: "lv-hub-line" }, working ? working + " in progress" : "All quiet"))),
-          h("div", { className: "lv-team" }, team.length ? team.map(card) : h("div", { className: "lv-dim" }, "No other agents yet."))),
+          h("div", { className: "lv-left" }, src("you"), d.automations ? src("auto") : null, need.count ? src("need") : null),
+          h("div", { className: "lv-mid" }, hubEl()),
+          h("div", { className: "lv-team" }, team.length ? team.map(function (a) { return card(a); }) : h("div", { className: "lv-dim" }, "No other agents yet.")),
+          sel ? h("div", { className: "lv-sheet" }, panel()) : null)
+        : canvas(),
         h("div", { className: "lv-log" },
           h("div", { className: "lv-lab" }, "Just happened"),
           (d.events || []).length ? d.events.map(function (e, i) { return h("div", { key: i, className: "lv-ev" }, h("span", { className: "lv-ev-at" }, clock(e.at)), h("span", null, e.text)); })

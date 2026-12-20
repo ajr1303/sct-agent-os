@@ -35,7 +35,7 @@
 .lv-hub-name{font-size:22px;font-weight:700}
 .lv-hub-line{font-size:12px;color:#25c9ee}
 .lv-team{position:relative;z-index:1;display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:26px 22px}
-.lv-agent{position:relative;display:flex;flex-direction:column;gap:9px;min-height:138px;padding:13px;background:#0f1b2e;border:1px solid #24364f;color:inherit;text-decoration:none}
+.lv-agent{position:relative;cursor:pointer;display:flex;flex-direction:column;gap:9px;min-height:138px;padding:13px;background:#0f1b2e;border:1px solid #24364f;color:inherit;text-decoration:none}
 .lv-idle,.lv-paused{background:#0c1626;border-color:#1c2b42}
 .lv-idle .lv-name,.lv-paused .lv-name{color:#c7d3e3}
 .lv-idle .lv-bot,.lv-paused .lv-bot{opacity:.7}
@@ -48,7 +48,7 @@
 .lv-bot{flex:none;width:34px;height:34px;display:block}
 .lv-bot-big{width:56px;height:56px}
 .lv-id{min-width:0}
-.lv-name{font-size:15px;font-weight:600}
+.lv-name{font-size:15px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
 .lv-role{font-size:11px;color:#93a4ba;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lv-task{font-size:13px;line-height:1.35;overflow-wrap:anywhere}
 .lv-idle .lv-task,.lv-paused .lv-task{color:#93a4ba}
@@ -59,11 +59,68 @@
 .lv-log{display:flex;flex-direction:column;gap:7px;padding:14px 18px;background:#0f1b2e;border:1px solid #24364f}
 .lv-ev{display:flex;gap:14px;font-size:13px;line-height:1.45;color:#c7d3e3;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .lv-ev-at{flex:none;width:70px;color:#93a4ba}
-@media (max-width:1100px){
+@media (max-width:760px){
   .lv-stage{grid-template-columns:1fr;gap:18px;padding:16px;min-height:0;align-items:stretch}
   .lv-hub{width:auto;height:auto;border-radius:0;flex-direction:row;gap:12px;padding:14px 16px;justify-content:flex-start;flex:1}
   .lv-orbit{display:none}
   .lv-team{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
   .lv-ev{flex-direction:column;gap:2px;font-size:12.5px}
 }
+/* ---- Wide screens: the picture is a canvas you can move around in ---- */
+.lv-view{position:relative;overflow:hidden;height:clamp(540px,calc(100vh - 270px),1100px);cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;
+  background:radial-gradient(900px 560px at 38% 50%,#10203a 0%,#0b1424 50%,#070d18 100%);border:1px solid #1b2a40}
+.lv-view:active{cursor:grabbing}
+.lv-view.lv-max{position:fixed;inset:0;z-index:70;height:auto;border:0}
+.lv-world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+.lv-world .lv-lines{overflow:visible}
+.lv-abs{position:absolute;box-sizing:border-box;z-index:1}
+.lv-src.lv-abs{justify-content:center;overflow:hidden}
+.lv-src.lv-abs .lv-src-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.lv-agent.lv-abs{min-height:0;gap:7px;padding:12px 13px 11px}
+.lv-agent.lv-abs .lv-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14.5px}
+.lv-agent.lv-abs .lv-task{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.lv-hub{cursor:pointer}
+.lv-on,.lv-agent.lv-on{border-color:#25c9ee;box-shadow:0 0 0 2px rgba(37,201,238,.4)}
+.lv-none{position:absolute;white-space:nowrap}
+.lv-tools{position:absolute;top:10px;right:12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;cursor:default;z-index:4}
+.lv-tools-sum{font-size:12px;color:#c7d3e3;margin-right:8px}
+.lv-b{font:inherit;font-size:12px;font-weight:500;color:#e8eef7;background:rgba(15,27,46,.92);border:1px solid #33496a;padding:6px 11px;cursor:pointer;white-space:nowrap;line-height:1.2}
+.lv-b:hover{border-color:#25c9ee}
+.lv-b:focus-visible,.lv-x:focus-visible,.lv-btn2:focus-visible{outline:2px solid #25c9ee;outline-offset:2px}
+.lv-b-sq{width:30px;padding:6px 0;text-align:center;font-size:15px;line-height:1}
+.lv-b-on{background:#25c9ee;border-color:#25c9ee;color:#04121a;font-weight:600}
+.lv-b-max{border-color:#25c9ee;color:#25c9ee}
+.lv-pct{font-size:12px;min-width:42px;text-align:center;color:#c7d3e3;font-variant-numeric:tabular-nums}
+.lv-tip{position:absolute;left:12px;bottom:10px;pointer-events:none;font-size:11px;color:#a9b8cc;background:rgba(7,13,24,.82);padding:5px 9px;z-index:2}
+.lv-tip-loud{color:#04121a;background:#ffbd38;font-weight:600}
+/* ---- The agent you clicked ---- */
+.lv-side{position:absolute;top:0;right:0;bottom:0;width:330px;max-width:100%;box-sizing:border-box;overflow-y:auto;padding:16px 16px 20px;cursor:default;touch-action:auto;user-select:text;-webkit-user-select:text;
+  background:#0c1727;border-left:1px solid #33496a;color:#e8eef7;box-shadow:-10px 0 24px rgba(0,0,0,.4);z-index:5}
+.lv-x{position:absolute;top:8px;right:8px;width:28px;height:28px;background:none;border:0;color:#c7d3e3;font-size:14px;cursor:pointer}
+.lv-x:hover{color:#fff}
+.lv-side-who{display:flex;gap:12px;align-items:center;padding-right:24px}
+.lv-side-name{font-size:17px;font-weight:600;line-height:1.25}
+.lv-side-role{font-size:12px;color:#a9b8cc;margin-top:2px}
+.lv-side-st{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#c7d3e3}
+.lv-pip{width:7px;height:7px;border-radius:50%;background:#7f90a8;flex:none}
+.lv-s-working .lv-side-st{color:#25c9ee}.lv-s-working .lv-pip{background:#25c9ee}
+.lv-s-waiting .lv-side-st{color:#ffbd38}.lv-s-waiting .lv-pip{background:#ffbd38}
+.lv-s-stuck .lv-side-st{color:#f58a8a}.lv-s-stuck .lv-pip{background:#f06060}
+.lv-sec{margin-top:16px;display:flex;flex-direction:column;gap:7px}
+.lv-side-task{font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+.lv-acts{display:flex;flex-wrap:wrap;gap:7px;margin-top:14px}
+.lv-btn2{display:inline-block;padding:7px 12px;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;text-decoration:none;color:#e8eef7;border:1px solid #33496a;background:transparent}
+.lv-btn2:hover{border-color:#25c9ee}
+.lv-btn2-on{background:#25c9ee;border-color:#25c9ee;color:#04121a}
+.lv-btn2-warn{background:#ffbd38;border-color:#ffbd38;color:#1a1300}
+.lv-facts{margin-top:16px;border-top:1px solid #1f3049}
+.lv-facts:empty{display:none}
+.lv-fact{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #1a2940;font-size:12px}
+.lv-fact span{color:#a9b8cc;flex:none}
+.lv-fact b{font-weight:500;text-align:right;overflow-wrap:anywhere}
+.lv-side-ev{display:flex;gap:10px;font-size:12px;line-height:1.45;color:#c7d3e3}
+.lv-side-ev span:first-child{flex:none;width:58px;color:#93a4ba}
+/* Phones keep the stacked page; the agent you tap slides up from the bottom. */
+.lv-sheet{position:fixed;left:0;right:0;bottom:0;z-index:70;max-height:72vh;display:flex}
+.lv-sheet .lv-side{position:relative;width:100%;border-left:0;border-top:1px solid #33496a;box-shadow:0 -12px 28px rgba(0,0,0,.5);padding-bottom:calc(20px + env(safe-area-inset-bottom))}
 @media (prefers-reduced-motion:reduce){.lv-flow,.lv-ring,.lv-orbit{animation:none}.lv-dot{display:none}}

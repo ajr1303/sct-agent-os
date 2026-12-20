@@ -415,7 +415,7 @@
               h("div", { className: "so-ch-st " + st[0] }, h("span", { className: "so-node-dot" }), st[1]))),
           why ? h("div", { className: "so-ch-why" }, why) : null,
           h("div", { className: "so-ch-acts" },
-            h("a", { className: "so-btn so-primary so-sm", href: "/agents" + (location.search || "") + "#agent=" + encodeURIComponent(a.id) }, "Open agent"),
+            h("a", { className: "so-btn so-primary so-sm", href: "/team" + (location.search || "") + "#agent=" + encodeURIComponent(a.id) }, "Open agent"),
             props.canRun && a.status ? h("button", { type: "button", className: "so-btn so-sm", disabled: props.runBusy === a.id,
               onClick: function () { props.onRun(a); } }, props.runBusy === a.id ? "…" : (paused ? "▶ Resume" : "❚❚ Pause")) : null,
             props.canRun ? h("button", { type: "button", className: "so-btn so-sm", onClick: function () { setMax(false); props.onEdit(a); } }, "Edit instructions") : null,
