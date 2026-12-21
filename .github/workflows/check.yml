@@ -58,6 +58,8 @@ jobs:
         run: python3 tests/test_no_repeat_notes.py
       - name: the try limit tells a system loop from a failing task
         run: python3 tests/test_loop_aware_limit.py
+      - name: the business profile saves whole or refuses, never trims
+        run: python3 tests/test_business_profile_size.py
       - name: the team chart places every agent once, without overlaps
         run: node tests/test_team_chart_layout.js
       - name: the Live picture places everything without overlaps

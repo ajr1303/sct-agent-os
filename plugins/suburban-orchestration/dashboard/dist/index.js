@@ -498,6 +498,7 @@
       s = useState([]);   var tpls = s[0], setTpls = s[1];
       s = useState("");   var bName = s[0], setBName = s[1];
       s = useState("");   var bAbout = s[0], setBAbout = s[1];
+      s = useState(40000); var bMax = s[0], setBMax = s[1];     // the server says how much it holds
       s = useState(false); var bOpen = s[0], setBOpen = s[1];
       s = useState(false); var bBusy = s[0], setBBusy = s[1];
       s = useState(null); var bMsg = s[0], setBMsg = s[1];
@@ -589,7 +590,7 @@
       useEffect(function () {
         load();
         api("/orchestration/business").then(function (d) {
-          if (!d) return; setBName(d.name || ""); setBAbout(d.about || ""); setBSet(!!(d.name || d.about)); setBOpen(!(d.name || d.about));
+          if (!d) return; if (d.max) setBMax(d.max); setBName(d.name || ""); setBAbout(d.about || ""); setBSet(!!(d.name || d.about)); setBOpen(!(d.name || d.about));
         }).catch(function () {});
         api("/orchestration/agent-templates").then(function (d) { setTpls((d && d.templates) || []); }).catch(function () {});
         try {
@@ -790,13 +791,16 @@
             h("div", { className: "so-createhint" }, "Every agent reads this so their work sounds like your business. Without it they write placeholders like [Company Name]."),
             h("input", { className: "so-input", value: bName, maxLength: 120, placeholder: "Business name",
               onChange: function (e) { setBName(e.target.value); } }),
-            h("textarea", { className: "so-input so-ta so-biz-ta", value: bAbout, maxLength: 4000,
+            h("textarea", { className: "so-input so-ta so-biz-ta", value: bAbout,
               placeholder: "What you do, who your customers are, services and prices, hours, service area, how you like to sound (friendly, formal…), and a contact phone or email for customers.",
               onChange: function (e) { setBAbout(e.target.value); } }),
+            h("div", { className: "so-createhint so-biz-count" + (bAbout.length > bMax ? " so-biz-over" : "") },
+              bAbout.length.toLocaleString() + " of " + bMax.toLocaleString() + " characters" +
+              (bAbout.length > bMax ? ". Too long to save: cut " + (bAbout.length - bMax).toLocaleString() + "." : "")),
             h("div", { className: "so-createhint" }, "Don't put passwords or anything private here. Agents may quote it to customers."),
             bMsg ? h("div", { className: "so-msg" }, bMsg) : null,
             h("div", { className: "so-createactions" },
-              h("button", { type: "submit", className: "so-btn so-primary", disabled: bBusy }, bBusy ? "Saving…" : "Save"))) : null) : null,
+              h("button", { type: "submit", className: "so-btn so-primary", disabled: bBusy || bAbout.length > bMax }, bBusy ? "Saving…" : "Save"))) : null) : null,
 
         up && connected ? h("div", { className: "so-panel" },
           h("div", { className: "so-panel-h so-panel-h-row" },

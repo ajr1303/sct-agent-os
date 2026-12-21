@@ -2,6 +2,15 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.102.8] — 2026-12-21
+
+"About your business" holds ten times as much
+- The limit is now 40,000 characters (it was 4,000). An owner pasted about 11,000 and only the first 4,000 were kept, with nothing said.
+- Nothing is cut off silently any more. The form shows a running count ("11,240 of 40,000 characters"), and text over the limit is refused with both numbers and nothing saved, instead of being trimmed.
+- The box is taller and can be dragged larger.
+- Agents get the whole profile when they ask for it. Each task still carries only the opening (about 2,000 characters, ending on a full sentence) and now says when there is more and how to get it, so a long profile does not make every task long.
+- Build check: a test saves 11,000 and 40,000 characters and reads them back whole.
+
 ## [0.102.7] — 2026-12-21
 
 Post your own pictures and videos from a project
