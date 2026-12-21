@@ -7927,9 +7927,9 @@ def _create_issue_rec(cid, agent, title, description, priority, part=False, note
             description = description + "\n\n" + _remote_note(_pc_public_base())
     except Exception:
         pass
-    biz = _business_text()
+    biz = _business_for_task()
     if biz:
-        description = description + "\n\n--- About the business ---\n" + biz[:2000]
+        description = description + "\n\n--- About the business ---\n" + biz
     body = {"title": title[:200], "description": description[:12000],
             "assigneeAgentId": agent["id"], "priority": pr}
     try:
@@ -11621,6 +11621,26 @@ def _business_text():
     return ("Business name: " + (b["name"] or "(not set)") + ("\n" + b["about"] if b["about"] else "")).strip()
 
 
+# How much the owner may write about the business, and how much of it rides along on every
+# task. The whole text is always there for an agent that asks (get_business_profile); a task
+# carries the opening and says so when there is more, so a long profile does not make every
+# task long.
+BUSINESS_ABOUT_MAX = 40000
+BUSINESS_IN_TASK = 2000
+
+
+def _business_for_task():
+    text = _business_text()
+    if len(text) <= BUSINESS_IN_TASK:
+        return text
+    cut = text[:BUSINESS_IN_TASK]
+    brk = max(cut.rfind("\n"), cut.rfind(". ") + 1)
+    if brk > BUSINESS_IN_TASK * 0.6:
+        cut = cut[:brk]
+    return (cut.rstrip() + "\n[This is the start of the business profile, which is longer. Before writing anything that "
+            "depends on the business's services, prices, hours, area or tone, call get_business_profile for all of it.]")
+
+
 def t_get_business_profile(a):
     return _business_text() or ("The owner has not filled in the business profile yet. Ask them for the "
                                 "detail you need, and suggest they fill it in under Orchestration.")
@@ -12006,7 +12026,7 @@ def idea_act(b: IdeaAct, _auth=Depends(require_auth)):
         about = (biz["about"] + "\n" if biz["about"] else "") + "%s %s" % (r["question"], ans)
         with closing(get_db()) as con:
             con.execute("INSERT INTO business_profile(id, name, about, updated_at) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET "
-                        "about=excluded.about, updated_at=excluded.updated_at", (biz["name"], about[:4000], _now().isoformat()))
+                        "about=excluded.about, updated_at=excluded.updated_at", (biz["name"], about[:BUSINESS_ABOUT_MAX], _now().isoformat()))
             con.commit()
         with closing(_ideas_db()) as con:
             con.execute("UPDATE ideas SET question='' WHERE id=?", (r["id"],)); con.commit()
@@ -18733,13 +18753,18 @@ class BusinessProfile(BaseModel):
 
 @app.get("/orchestration/business")
 def get_business(_auth=Depends(require_auth)):
-    return _business()
+    return dict(_business(), max=BUSINESS_ABOUT_MAX)
 
 
 @app.put("/orchestration/business")
 def put_business(b: BusinessProfile, _auth=Depends(require_auth)):
     """What every agent may know about the business. Not a place for secrets."""
-    name, about = (b.name or "").strip()[:120], (b.about or "").strip()[:4000]
+    name, about = (b.name or "").strip()[:120], (b.about or "").strip()
+    if len(about) > BUSINESS_ABOUT_MAX:
+        # Refuse, do not trim: text cut off without a word is how an owner loses half of what they wrote.
+        raise HTTPException(status_code=400, detail="That is %s characters and the most this holds is %s. Nothing was saved. "
+                            "Shorten it, or put the longer material in a Brain note or a project file, which agents can also read."
+                            % (format(len(about), ","), format(BUSINESS_ABOUT_MAX, ",")))
     with closing(get_db()) as con:
         con.execute("INSERT INTO business_profile(id, name, about, updated_at) VALUES(1,?,?,?) "
                     "ON CONFLICT(id) DO UPDATE SET name=excluded.name, about=excluded.about, "
