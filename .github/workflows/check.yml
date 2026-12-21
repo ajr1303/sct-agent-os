@@ -50,6 +50,8 @@ jobs:
         run: python3 tests/test_propose_agent.py
       - name: a failed read is "could not check", never "none"
         run: python3 tests/test_unknown_is_not_empty.py
+      - name: a picture or video kept in a project can go on a post
+        run: python3 tests/test_post_media_from_project.py
       - name: parking a task does not wake its agent in a loop
         run: python3 tests/test_wait_does_not_loop.py
       - name: no agent tool can put the same note on a task twice

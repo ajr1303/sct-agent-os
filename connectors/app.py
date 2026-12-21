@@ -8737,8 +8737,38 @@ def _soc_upload_bytes(name, raw, ctype):
     return {"id": str(j.get("id") or ""), "path": str(j["path"])}
 
 
-_SOC_IMG_HELP = ("For the picture, give the file number of an image made with generate_image (for example 4), or a public "
-                 "https link that ends in .png, .jpg, .jpeg, .gif, .webp or .mp4.")
+_SOC_IMG_HELP = ("For the picture, give the file number of an image made with generate_image (for example 4), the name of a "
+                 "picture or MP4 video kept in a project (project_file, with project), or a public https link that ends in "
+                 ".png, .jpg, .jpeg, .gif, .webp or .mp4.")
+
+
+def _soc_project_ref(a, want):
+    """The owner keeps a picture or video in a project and wants it on a post: find it by the name
+    get_project shows and return the short reference _soc_image understands."""
+    pid, pname = _proj_pick({"project": a.get("project")})
+    row = _proj_pick_file(pid, {"file": want})
+    if row[2] == "note":
+        raise ToolError("'%s' in the project \"%s\" is a note, not a picture or video." % (row[1], pname))
+    return "projfile:%d" % row[0]
+
+
+def _soc_project_media(fid):
+    """Hand a project's picture or MP4 to the posting service. Returns (stored value, "")."""
+    with closing(_proj_db()) as con:
+        f = con.execute("SELECT name FROM project_files WHERE id=?", (fid,)).fetchone()
+        b = con.execute("SELECT data FROM project_blobs WHERE file_id=?", (fid,)).fetchone()
+    if not f or not b:
+        raise ToolError("That file is no longer in the project.")
+    name, data = str(f[0]), bytes(b[0])
+    kind = _img_kind(data)
+    if kind in ("png", "jpg", "jpeg", "gif", "webp"):
+        kind = "jpeg" if kind in ("jpg", "jpeg") else kind
+        up = _soc_upload_bytes("project-%d.%s" % (fid, "jpg" if kind == "jpeg" else kind), data, "image/" + kind)
+    elif name.lower().endswith(".mp4") and data[4:8] == b"ftyp":
+        up = _soc_upload_bytes("project-%d.mp4" % fid, data, "video/mp4")
+    else:
+        raise ToolError("'%s' is not a PNG, JPG, GIF or WebP picture or an MP4 video, so it cannot go on a post." % _clip(name, 80))
+    return "postiz:%s|%s" % (re.sub(r"[^A-Za-z0-9_-]", "", up["id"])[:80] or "x", up["path"][:500]), ""
 
 
 def _soc_image(ref):
@@ -8751,6 +8781,9 @@ def _soc_image(ref):
         if not re.match(r"^postiz:[A-Za-z0-9_-]{1,80}\|https?://[^\s\"'<>|]{4,500}$", ref):
             raise ToolError(_SOC_IMG_HELP)
         return ref, ""
+    m = re.match(r"^projfile:(\d{1,9})$", ref)
+    if m:      # a picture or video the owner keeps in a project
+        return _soc_project_media(int(m.group(1)))
     m = re.match(r"^(?:.*?/chat/files/|file\s*#?\s*|#)?(\d{1,9})(?:[?#].*)?$", ref, re.I)
     if m:      # a picture made here (generate_image) or attached in Chat: its bytes go to the posting service
         f = _chat_get(int(m.group(1)), with_data=True)
@@ -9956,6 +9989,13 @@ def t_draft_social_post(a):
     if isinstance(accounts, str):
         accounts = [x for x in re.split(r"\s*,\s*", accounts) if x]
     image_url, vjob, note = str(a.get("image_url") or "").strip(), int(_num(a.get("video_job"), 1) or 0), ""
+    pfile = str(a.get("project_file") or "").strip()
+    if pfile:
+        if image_url or vjob:
+            raise ToolError("Give the post one of image_url, video_job or project_file, not two.")
+        image_url = _soc_project_ref(a, pfile)
+    images = a.get("images") if isinstance(a.get("images"), list) else []
+    images = [_soc_project_ref(a, str(x).strip()[8:].strip()) if str(x).strip().lower().startswith("project:") else x for x in images]
     if vjob:
         row = _vid_row(vjob)
         if not row:
@@ -9969,7 +10009,7 @@ def t_draft_social_post(a):
     rid = _soc_new(a.get("text"), accounts or [], str(a.get("when") or ""), image_url,
                    _soc_caller(a), str(a.get("why") or ""),
                    {"channel": a.get("channel"), "title": a.get("title"), "subreddit": a.get("subreddit"), "video_job": vjob,
-                    "images": a.get("images") if isinstance(a.get("images"), list) and not vjob else []})
+                    "images": images if not vjob else []})
     return json.dumps({"ok": True, "draft": rid, "status": "waiting for the owner's approval on the Social page." + note,
                        "note": "Do not ask the owner about it in a task as well; the Social page shows it."})
 
@@ -14382,7 +14422,9 @@ def t_get_project(a):
     for f in d["files"][:120]:
         out.append("- %s | %s | %s | %s%s" % (
             f["name"], "note" if f["kind"] == "note" else "file", _proj_size(f["size"]),
-            "readable with read_project_file" if f["readable"] else "no readable text (image or unsupported type)",
+            "readable with read_project_file" if f["readable"] else (
+                "picture or video: can go on a social post (draft_social_post project_file)"
+                if re.search(r"\.(png|jpe?g|gif|webp|mp4)$", f["name"], re.I) else "no readable text (unsupported type)"),
             (" | saved by " + f["added_by"]) if f["added_by"] else ""))
     if not d["files"]:
         out.append("- none yet")
@@ -17846,13 +17888,16 @@ MCP_TOOLS = {
     "draft_social_post": (t_draft_social_post, "all",
         "Write a social media post for the owner to approve on the Social page. Nothing is published until they "
         "approve it, and they can edit it first. One call per post; the same text can go to several accounts. "
-        "Match each platform's limits (X is short; Instagram needs a picture).",
+        "Match each platform's limits (X is short; Instagram needs a picture). A picture or MP4 video the owner keeps in "
+        "a project goes on with project_file.",
         _schema({"text": {"type": "string", "description": "The post exactly as it should appear"},
                  "accounts": {"type": "array", "items": {"type": "string"}, "description": "Account names, platforms or ids from social_accounts"},
                  "when": {"type": "string", "description": "When to publish, as a full time with its offset. Leave out to publish when approved."},
                  "image_url": {"type": "string", "description": "The picture: the file number from generate_image (for example 4), or a public https link ending in .png, .jpg, .gif, .webp or .mp4. Instagram needs one. Never invent a link."},
                  "images": {"type": "array", "items": {"type": "string"}, "description": "For a carousel: up to 10 pictures in order, each a file number or a public https link, like image_url. Use this instead of image_url when there is more than one."},
                  "video_job": {"type": "integer", "description": "For a post that carries a video which is still rendering: the job number generate_video or render_video gave. The video is attached to the draft when it is ready. Use this instead of image_url; never put a picture on the post in the video's place."},
+                 "project_file": {"type": "string", "description": "A picture or MP4 video kept in a project, by its file name from get_project. Use this instead of image_url. In a carousel, an images entry may be project:<file name>."},
+                 "project": {"type": "string", "description": "The project project_file is in; optional if there is only one"},
                  "why": {"type": "string", "description": "One line for the owner: what this post is for"},
                  "channel": {"type": "string", "description": "Discord or Slack channel, or Pinterest board, for this one post (a name from social_accounts). Leave out to use the account's usual one."},
                  "subreddit": {"type": "string", "description": "Reddit only, required there: the subreddit name without r/"},
