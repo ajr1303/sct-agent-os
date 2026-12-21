@@ -85,6 +85,9 @@ Then use it:
 
 - Type what you want in the box beside your social agent, for example "three posts about our
   holiday hours". The drafts come back as cards.
+- To post a picture or video you already have, upload it to a project on the **Projects** page and tell
+  your agent which project and file to use, for example "post the video intro.mp4 from my project
+  Spring launch". Or attach it in the box beside your agent.
 - Each card shows the post, where it is going, when, and why. Press **Approve**, **Edit first**
   or **Decline**. Nothing is ever published without your approval.
 - Your agent can also ask to make a change, such as creating a Discord channel or cancelling a

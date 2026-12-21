@@ -2,6 +2,13 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.102.7] — 2026-12-21
+
+Post your own pictures and videos from a project
+- Your social agent can now put a picture or MP4 video that you keep in a project on a post. Upload the files to a project once, then ask for the posts and name the project; the agent picks each file by its name. Before this, a post could only carry a file the agents made, one attached in Chat or beside the agent on the Social page, or a public link, so drafts for videos kept in a project came back without the video.
+- The project's file list now tells agents which files can go on a post. A note, a document, or a file that is not a real PNG, JPG, GIF, WebP or MP4 is refused with a plain reason.
+- Nothing else changes: every post is still a draft until you approve it.
+
 ## [0.102.6] — 2026-12-20
 
 Live page you can move around in

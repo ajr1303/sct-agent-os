@@ -895,7 +895,9 @@ what it could not.
 ## Posting
 
 Pass the file numbers to `draft_social_post`: `image_url` for one picture or a finished video,
-`images` for a carousel, `video_job` for a video still rendering. Nothing is published until the
+`images` for a carousel, `video_job` for a video still rendering. For a picture or MP4 the owner
+already has in a project, pass its file name as `project_file` (and the project's name as `project`)
+instead; `get_project` lists the files. Nothing is published until the
 owner approves it; never say it was posted. When you show the owner your work, say in one line
 what it is for and name anything in it that is an example.
 """
