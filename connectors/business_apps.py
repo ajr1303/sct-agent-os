@@ -10,10 +10,12 @@ The same login is also saved in n8n (credential type and field names below) so w
 can use it without the owner entering it twice.
 """
 import base64
+import hashlib
 import json
 import re
 import ssl
 import time
+import urllib.parse
 
 import httpx
 
@@ -108,7 +110,421 @@ def _unifi_verify(f):
     return ctx
 
 
+
+# --- Google Workspace (Drive, Docs, Sheets) ------------------------------------------------
+# The owner signs in with Google once, through an OAuth app in their own Google Cloud project.
+# What is kept is the app's two keys and a refresh token; a short-lived access token is made
+# from those when needed and never stored. Agents work as the owner, so they can create files
+# in the owner's Drive (a service account cannot: it has no storage of its own).
+GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
+GOOGLE_SCOPES = ["https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/documents",
+                 "https://www.googleapis.com/auth/spreadsheets"]
+G_DRIVE = "https://www.googleapis.com/drive/v3"
+G_DOCS = "https://docs.googleapis.com/v1"
+G_SHEETS = "https://sheets.googleapis.com/v4"
+G_TYPES = {"doc": "application/vnd.google-apps.document", "sheet": "application/vnd.google-apps.spreadsheet",
+           "slides": "application/vnd.google-apps.presentation", "folder": "application/vnd.google-apps.folder",
+           "pdf": "application/pdf"}
+G_NAMES = {v: k for k, v in G_TYPES.items()}
+G_KIND = {"doc": "Google Doc", "sheet": "Google Sheet", "slides": "Google Slides", "folder": "folder", "pdf": "PDF"}
+G_ID = re.compile(r"^[A-Za-z0-9_-]{10,120}$")
+G_SIGNED_OUT = ("The Google sign-in has expired or was withdrawn. The owner signs in again on the Connections page, "
+                "on the Google Workspace card. (If it keeps expiring after a week, the Google Cloud app is still in "
+                "Testing: publish it under Audience.)")
+_G_TOKENS = {}
+
+
+def google_auth_url(client_id, redirect, state):
+    return GOOGLE_AUTH + "?" + urllib.parse.urlencode({
+        "client_id": client_id, "redirect_uri": redirect, "response_type": "code", "scope": " ".join(GOOGLE_SCOPES),
+        "access_type": "offline", "prompt": "consent", "state": state})
+
+
+def _g_http(method, url, headers=None, params=None, json_body=None, data=None):
+    """The one place Google is called from (tests stand in for Google here). Returns (status, headers, text)."""
+    with httpx.Client(timeout=TIMEOUT, follow_redirects=True) as c:
+        r = c.request(method, url, headers=dict(headers or {}, **{"User-Agent": "SuburbanCyber-AgentOS/1"}),
+                      params=params or None, json=json_body, data=data)
+    return r.status_code, dict(r.headers), r.text
+
+
+def google_exchange(client_id, client_secret, code, redirect):
+    """Swap the one-time code from the sign-in for a lasting refresh token. Returns the token answer."""
+    st, _h, text = _g_http("POST", GOOGLE_TOKEN, data={"client_id": client_id, "client_secret": client_secret, "code": code,
+                                                        "redirect_uri": redirect, "grant_type": "authorization_code"})
+    try:
+        j = json.loads(text)
+    except Exception:
+        j = {}
+    if st >= 400 or not isinstance(j, dict) or not j.get("access_token"):
+        why = (j.get("error_description") or j.get("error") or "status %s" % st) if isinstance(j, dict) else "status %s" % st
+        if "redirect_uri" in str(why):
+            why = "the redirect address in the Google Cloud app does not match the one on this card"
+        elif j.get("error") == "invalid_client":
+            why = "the Client ID or Client secret is not right"
+        raise RuntimeError("Google did not complete the sign-in: %s." % _scrub(why, [client_secret, code])[:200])
+    return j
+
+
+def _google_access(f):
+    """A working access token for this login, made from the refresh token and kept in memory until it is nearly spent."""
+    key = hashlib.sha256((f.get("client_id", "") + "|" + f.get("refresh_token", "")).encode()).hexdigest()
+    tok = _G_TOKENS.get(key)
+    if tok and tok[1] > time.time() + 60:
+        return tok[0]
+    if not f.get("refresh_token"):
+        raise RuntimeError(G_SIGNED_OUT)
+    st, _h, text = _g_http("POST", GOOGLE_TOKEN, data={"client_id": f["client_id"], "client_secret": f["client_secret"],
+                                                        "refresh_token": f["refresh_token"], "grant_type": "refresh_token"})
+    try:
+        j = json.loads(text)
+    except Exception:
+        j = {}
+    if st >= 400 or not j.get("access_token"):
+        _G_TOKENS.pop(key, None)
+        if j.get("error") in ("invalid_grant", "invalid_client", "unauthorized_client"):
+            raise RuntimeError(G_SIGNED_OUT)
+        raise RuntimeError("Google could not be reached to renew the sign-in (status %s). Try again shortly." % st)
+    _G_TOKENS[key] = (j["access_token"], time.time() + int(j.get("expires_in") or 3000))
+    return j["access_token"]
+
+
+def _g(f, method, url, params=None, body=None, text=False):
+    """One signed call to a Google API. JSON back, or the raw text when text=True."""
+    st, hd, raw = _g_http(method, url, headers=dict(_bearer(_google_access(f)), Accept="application/json"),
+                          params=params, json_body=body)
+    if st == 401:       # the token was withdrawn early: make a new one once
+        _G_TOKENS.clear()
+        st, hd, raw = _g_http(method, url, headers=dict(_bearer(_google_access(f)), Accept="application/json"),
+                              params=params, json_body=body)
+    if st >= 400:
+        try:
+            e = (json.loads(raw).get("error") or {})
+            msg, status = (e.get("message"), e.get("status")) if isinstance(e, dict) else (str(e), "")
+        except Exception:
+            msg, status = raw[:200], ""
+        if st == 404:
+            raise ValueError("Google has no file with that id that this account can open. Use find_files to get the id.")
+        if st == 403 and ("has not been used in project" in str(msg) or "is disabled" in str(msg)):
+            raise RuntimeError("That Google API is not switched on in the owner's Google Cloud project. The owner enables "
+                               "Google Drive API, Google Docs API and Google Sheets API under APIs & Services > Library.")
+        if st == 403 and ("insufficient" in str(msg).lower() or status == "PERMISSION_DENIED"):
+            raise PermissionError("Google refused: this account may only view that file, or a permission was not ticked "
+                                  "at sign-in (%s)." % str(msg)[:160])
+        if st == 429 or status == "RESOURCE_EXHAUSTED":
+            raise RuntimeError("Google is limiting requests right now. Wait a minute and try once more.")
+        raise RuntimeError("Google answered %s: %s" % (st, str(msg)[:300]))
+    if text:
+        return raw
+    try:
+        return json.loads(raw) if raw.strip() else {}
+    except Exception:
+        return {"text": raw[:4000]}
+
+
+def _g_id(v, what="file_id"):
+    v = str(v or "").strip()
+    m = re.search(r"/(?:d|folders)/([A-Za-z0-9_-]{10,120})", v) or re.search(r"[?&]id=([A-Za-z0-9_-]{10,120})", v)
+    if m:               # a pasted link works as well as the bare id
+        v = m.group(1)
+    if not G_ID.match(v):
+        raise ValueError("%s must be a Google file id or link (find_files gives the id)." % what)
+    return v
+
+
+def _g_q(text):
+    return str(text).replace("\\", "\\\\").replace("'", "\\'")
+
+
+def _g_file(x):
+    mt = x.get("mimeType") or ""
+    out = {"id": x.get("id"), "name": x.get("name"), "type": G_NAMES.get(mt, mt), "modified": x.get("modifiedTime"),
+           "link": x.get("webViewLink")}
+    if x.get("owners"):
+        out["owner"] = (x["owners"][0] or {}).get("displayName")
+    if x.get("size"):
+        out["bytes"] = int(x["size"])
+    if x.get("parents"):
+        out["folder_id"] = x["parents"][0]
+    return out
+
+
+G_FIELDS = "id,name,mimeType,modifiedTime,webViewLink,owners(displayName),size,parents,trashed,capabilities(canEdit)"
+
+
+def _g_meta(f, fid):
+    return _g(f, "GET", "%s/files/%s" % (G_DRIVE, fid), params={"fields": G_FIELDS, "supportsAllDrives": "true"})
+
+
+def _g_rows(rows):
+    if isinstance(rows, str):
+        try:
+            rows = json.loads(rows)
+        except Exception:
+            raise ValueError("rows must be a list of rows, each a list of cell values, e.g. [[\"Name\", \"Email\"], [\"Ana\", \"ana@example.com\"]].")
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, list) for r in rows):
+        raise ValueError("rows must be a list of rows, each a list of cell values, e.g. [[\"Name\", \"Email\"], [\"Ana\", \"ana@example.com\"]].")
+    if len(rows) > 2000 or any(len(r) > 200 for r in rows):
+        raise ValueError("That is too much for one call: at most 2,000 rows of 200 cells. Send it in parts.")
+    return [[("" if c is None else c) if isinstance(c, (str, int, float, bool)) or c is None else json.dumps(c) for c in r] for r in rows]
+
+
+def _g_tab(f, fid, tab):
+    """The tab to use: the one named, or the first one."""
+    info = _g(f, "GET", "%s/spreadsheets/%s" % (G_SHEETS, fid), params={"fields": "sheets.properties(title)"})
+    names = [(x.get("properties") or {}).get("title") for x in info.get("sheets") or []]
+    if tab:
+        if tab not in names:
+            raise ValueError("That spreadsheet has no tab named %r. Its tabs: %s." % (tab, ", ".join(names)))
+        return tab
+    if not names:
+        raise ValueError("That spreadsheet has no tabs.")
+    return names[0]
+
+
+def _g_range(tab, cells=""):
+    return "'%s'%s" % (str(tab).replace("'", "''"), ("!" + cells) if cells else "")
+
+
+def _g_place(f, fid, folder_id):
+    """A new Doc or Sheet starts in the top of My Drive; move it to the folder asked for."""
+    if folder_id:
+        _g(f, "PATCH", "%s/files/%s" % (G_DRIVE, fid), params={"addParents": _g_id(folder_id, "folder_id"), "removeParents": "root",
+                                                             "supportsAllDrives": "true", "fields": "id"})
+
+
+def _google_run(f, action, p):
+    if action == "find_files":
+        q = ["trashed = false"]
+        if p.get("query"):
+            t = _g_q(str(p["query"])[:200])
+            q.append("(name contains '%s' or fullText contains '%s')" % (t, t))
+        if p.get("type"):
+            if p["type"] not in G_TYPES:
+                raise ValueError("type is one of: %s." % ", ".join(G_TYPES))
+            q.append("mimeType = '%s'" % G_TYPES[p["type"]])
+        if p.get("folder_id"):
+            q.append("'%s' in parents" % _g_id(p["folder_id"], "folder_id"))
+        n = max(1, min(int(p.get("limit") or 25), 100))
+        params = {"q": " and ".join(q), "pageSize": n, "fields": "files(%s)" % G_FIELDS, "supportsAllDrives": "true",
+                  "includeItemsFromAllDrives": "true"}
+        if not p.get("query"):          # Google does not allow sorting a full-text search
+            params["orderBy"] = "modifiedTime desc"
+        got = [_g_file(x) for x in (_g(f, "GET", G_DRIVE + "/files", params=params).get("files") or [])]
+        return {"files": got, "count": len(got), "note": "" if got else "Nothing matched. Try fewer or different words."}
+    if action == "file_info":
+        return _g_file(_g_meta(f, _g_id(p["file_id"])))
+    if action == "read_file":
+        fid = _g_id(p["file_id"]); m = _g_meta(f, fid); mt = m.get("mimeType") or ""
+        if mt == G_TYPES["sheet"]:
+            raise ValueError("%r is a spreadsheet: use sheet_info, then read_sheet." % m.get("name"))
+        if mt == G_TYPES["folder"]:
+            raise ValueError("%r is a folder: use find_files with folder_id to list it." % m.get("name"))
+        if mt in (G_TYPES["doc"], G_TYPES["slides"]):
+            body = _g(f, "GET", "%s/files/%s/export" % (G_DRIVE, fid), params={"mimeType": "text/plain"}, text=True)
+        elif mt.startswith("text/") or mt in ("application/json", "application/xml", "application/x-yaml"):
+            if int(m.get("size") or 0) > 2000000:
+                raise ValueError("%r is too large to read here (%s bytes)." % (m.get("name"), m.get("size")))
+            body = _g(f, "GET", "%s/files/%s" % (G_DRIVE, fid), params={"alt": "media", "supportsAllDrives": "true"}, text=True)
+        else:
+            raise ValueError("%r is a %s, which cannot be read as text here. Google Docs, Slides and plain text files can." % (
+                m.get("name"), G_NAMES.get(mt, mt or "file")))
+        body = body.lstrip("\ufeff")
+        cut = len(body) > 24000
+        return {"name": m.get("name"), "link": m.get("webViewLink"), "text": body[:24000],
+                "note": ("Cut at 24,000 of %s characters." % format(len(body), ",")) if cut else ""}
+    if action == "sheet_info":
+        fid = _g_id(p["file_id"])
+        j = _g(f, "GET", "%s/spreadsheets/%s" % (G_SHEETS, fid),
+               params={"fields": "properties.title,spreadsheetUrl,sheets.properties(title,gridProperties(rowCount,columnCount))"})
+        return {"name": (j.get("properties") or {}).get("title"), "link": j.get("spreadsheetUrl"),
+                "tabs": [{"tab": (x["properties"] or {}).get("title"), "rows": ((x["properties"] or {}).get("gridProperties") or {}).get("rowCount"),
+                          "columns": ((x["properties"] or {}).get("gridProperties") or {}).get("columnCount")} for x in j.get("sheets") or []]}
+    if action == "read_sheet":
+        fid = _g_id(p["file_id"]); tab = _g_tab(f, fid, p.get("tab"))
+        cells = str(p.get("cells") or "").strip()
+        if cells and not re.match(r"^[A-Za-z]{1,3}\d{0,7}(:[A-Za-z]{1,3}\d{0,7})?$", cells):
+            raise ValueError("cells looks like A1:F50 or A:C (no tab name: give that in tab).")
+        j = _g(f, "GET", "%s/spreadsheets/%s/values/%s" % (G_SHEETS, fid, urllib.parse.quote(_g_range(tab, cells), safe="")))
+        rows = j.get("values") or []
+        cut = len(rows) > 500
+        return {"tab": tab, "range": j.get("range"), "rows": rows[:500], "row_count": len(rows),
+                "note": "Showing the first 500 rows. Ask for a cells range to see the rest." if cut else ""}
+    # ---- changes ----
+    if action == "create_folder":
+        body = {"name": str(p["name"])[:200], "mimeType": G_TYPES["folder"]}
+        if p.get("parent_id"):
+            body["parents"] = [_g_id(p["parent_id"], "parent_id")]
+        return _g_file(_g(f, "POST", G_DRIVE + "/files", params={"fields": G_FIELDS, "supportsAllDrives": "true"}, body=body))
+    if action == "create_doc":
+        d = _g(f, "POST", G_DOCS + "/documents", body={"title": str(p["title"])[:200]})
+        fid = d.get("documentId")
+        if p.get("text"):
+            _g(f, "POST", "%s/documents/%s:batchUpdate" % (G_DOCS, fid),
+               body={"requests": [{"insertText": {"location": {"index": 1}, "text": str(p["text"])[:400000]}}]})
+        _g_place(f, fid, p.get("folder_id"))
+        return _g_file(_g_meta(f, fid))
+    if action == "append_text":
+        fid = _g_id(p["file_id"])
+        _g(f, "POST", "%s/documents/%s:batchUpdate" % (G_DOCS, fid),
+           body={"requests": [{"insertText": {"endOfSegmentLocation": {}, "text": "\n" + str(p["text"])[:400000]}}]})
+        return {"ok": True, "added_characters": len(str(p["text"])[:400000]), "file": _g_file(_g_meta(f, fid))}
+    if action == "create_sheet":
+        rows = _g_rows(p["rows"]) if p.get("rows") else None
+        d = _g(f, "POST", G_SHEETS + "/spreadsheets", body={"properties": {"title": str(p["title"])[:200]}})
+        fid = d.get("spreadsheetId")
+        if rows:
+            tab = ((d.get("sheets") or [{}])[0].get("properties") or {}).get("title") or "Sheet1"
+            _g(f, "PUT", "%s/spreadsheets/%s/values/%s" % (G_SHEETS, fid, urllib.parse.quote(_g_range(tab, "A1"), safe="")),
+               params={"valueInputOption": "USER_ENTERED"}, body={"values": rows})
+        _g_place(f, fid, p.get("folder_id"))
+        return _g_file(_g_meta(f, fid))
+    if action == "append_rows":
+        fid = _g_id(p["file_id"]); rows = _g_rows(p["rows"]); tab = _g_tab(f, fid, p.get("tab"))
+        j = _g(f, "POST", "%s/spreadsheets/%s/values/%s:append" % (G_SHEETS, fid, urllib.parse.quote(_g_range(tab), safe="")),
+               params={"valueInputOption": "USER_ENTERED", "insertDataOption": "INSERT_ROWS"}, body={"values": rows})
+        return {"ok": True, "tab": tab, "added_rows": len(rows), "where": (j.get("updates") or {}).get("updatedRange")}
+    # ---- changes the owner approves first ----
+    if action == "update_cells":
+        fid = _g_id(p["file_id"]); rows = _g_rows(p["rows"]); tab = _g_tab(f, fid, p.get("tab"))
+        start = str(p["start_cell"]).strip()
+        if not re.match(r"^[A-Za-z]{1,3}\d{1,7}$", start):
+            raise ValueError("start_cell is one cell, like A2: the rows are written from there, over what is in those cells.")
+        j = _g(f, "PUT", "%s/spreadsheets/%s/values/%s" % (G_SHEETS, fid, urllib.parse.quote(_g_range(tab, start), safe="")),
+               params={"valueInputOption": "USER_ENTERED"}, body={"values": rows})
+        return {"ok": True, "changed": j.get("updatedRange"), "cells": j.get("updatedCells")}
+    if action == "replace_text":
+        fid = _g_id(p["file_id"])
+        j = _g(f, "POST", "%s/documents/%s:batchUpdate" % (G_DOCS, fid),
+               body={"requests": [{"replaceAllText": {"containsText": {"text": str(p["find"]), "matchCase": True},
+                                                      "replaceText": str(p["replace"])}}]})
+        n = ((j.get("replies") or [{}])[0].get("replaceAllText") or {}).get("occurrencesChanged") or 0
+        return {"ok": True, "replaced": n}
+    if action == "rename_file":
+        fid = _g_id(p["file_id"])
+        return _g_file(_g(f, "PATCH", "%s/files/%s" % (G_DRIVE, fid), params={"fields": G_FIELDS, "supportsAllDrives": "true"},
+                          body={"name": str(p["name"])[:200]}))
+    if action == "move_file":
+        fid = _g_id(p["file_id"]); m = _g_meta(f, fid)
+        return _g_file(_g(f, "PATCH", "%s/files/%s" % (G_DRIVE, fid),
+                          params={"addParents": _g_id(p["folder_id"], "folder_id"), "removeParents": ",".join(m.get("parents") or []),
+                                  "fields": G_FIELDS, "supportsAllDrives": "true"}))
+    if action == "trash_file":
+        fid = _g_id(p["file_id"])
+        _g(f, "PATCH", "%s/files/%s" % (G_DRIVE, fid), params={"fields": "id", "supportsAllDrives": "true"}, body={"trashed": True})
+        return {"ok": True, "trashed": fid}
+    if action == "share_file":
+        fid = _g_id(p["file_id"]); role = _g_role(p.get("role"))
+        _g(f, "POST", "%s/files/%s/permissions" % (G_DRIVE, fid), params={"sendNotificationEmail": "true", "supportsAllDrives": "true"},
+           body={"type": "user", "role": role, "emailAddress": _g_email(p["email"])})
+        return {"ok": True, "shared_with": p["email"], "as": role}
+    raise ValueError("Google Workspace has no action %r." % action)
+
+
+def _g_role(v):
+    role = {"view": "reader", "viewer": "reader", "reader": "reader", "comment": "commenter", "commenter": "commenter",
+            "edit": "writer", "editor": "writer", "writer": "writer"}.get(str(v or "viewer").strip().lower())
+    if not role:
+        raise ValueError("role is viewer, commenter or editor.")
+    return role
+
+
+def _g_email(v):
+    v = str(v or "").strip()
+    if not re.match(r"^[^@\s,;<>]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$", v):
+        raise ValueError("email must be one email address.")
+    return v
+
+
+def _google_describe(f, action, p):
+    """For the owner's card: the real file's name, and in plain words exactly what would change."""
+    fid = _g_id(p.get("file_id"))
+    m = _g_meta(f, fid)
+    if m.get("trashed"):
+        raise ValueError("%r is already in the trash." % m.get("name"))
+    kind = G_KIND.get(G_NAMES.get(m.get("mimeType") or "", ""), "file")
+    target = "%s (%s)" % (m.get("name") or "a file", kind)
+    if action == "update_cells":
+        rows = _g_rows(p.get("rows")); tab = _g_tab(f, fid, p.get("tab"))
+        if not re.match(r"^[A-Za-z]{1,3}\d{1,7}$", str(p.get("start_cell") or "").strip()):
+            raise ValueError("start_cell is one cell, like A2.")
+        detail = "Write %d row%s over the cells starting at %s on the tab \"%s\". What is in those cells now is replaced. First row: %s" % (
+            len(rows), "" if len(rows) == 1 else "s", str(p["start_cell"]).strip().upper(), tab,
+            " | ".join(str(c) for c in rows[0])[:160])
+    elif action == "replace_text":
+        if kind != "Google Doc":
+            raise ValueError("replace_text works on a Google Doc; %r is a %s." % (m.get("name"), kind))
+        if not str(p.get("find") or ""):
+            raise ValueError("replace_text needs find.")
+        detail = "Replace every \"%s\" with \"%s\" in the document." % (str(p["find"])[:120], str(p.get("replace") or "")[:120])
+    elif action == "rename_file":
+        if not str(p.get("name") or "").strip():
+            raise ValueError("rename_file needs name.")
+        detail = "Rename it to \"%s\"." % str(p["name"])[:160]
+    elif action == "move_file":
+        dest = _g_meta(f, _g_id(p.get("folder_id"), "folder_id"))
+        if dest.get("mimeType") != G_TYPES["folder"]:
+            raise ValueError("%r is not a folder." % dest.get("name"))
+        detail = "Move it into the folder \"%s\"." % (dest.get("name") or "")[:160]
+    elif action == "trash_file":
+        detail = "Move it to the Drive trash. Google keeps it there for 30 days, and it can be restored until then."
+    elif action == "share_file":
+        role = _g_role(p.get("role"))
+        detail = "Share it with %s as %s. Google emails them a link." % (
+            _g_email(p.get("email")), {"reader": "a viewer", "commenter": "a commenter", "writer": "an editor"}[role])
+    else:
+        detail = CATALOG["google"]["actions"][action]["desc"]
+    if action != "share_file" and not (m.get("capabilities") or {}).get("canEdit", True):
+        raise ValueError("This Google account can only view %r, so it cannot be changed." % m.get("name"))
+    return {"target": target, "detail": detail, "state": {"modified": m.get("modifiedTime")}}
+
+
 CATALOG = {
+    "google": {
+        "label": "Google Workspace", "category": "Docs & knowledge",
+        "about": "Google Drive, Docs and Sheets: find and read files, create documents and spreadsheets, add rows.",
+        "oauth": "google", "extra_secrets": ["refresh_token"], "n8n": None,
+        "fields": [{"key": "client_id", "label": "Client ID", "placeholder": "...apps.googleusercontent.com"},
+                   {"key": "client_secret", "label": "Client secret", "secret": True, "placeholder": "GOCSPX-..."}],
+        "steps": ["In Google Cloud Console (console.cloud.google.com) pick or create a project. Under APIs & Services > Library switch on Google Drive API, Google Docs API and Google Sheets API.",
+                  "Under Google Auth Platform (OAuth consent screen), set the app up as External, add the Google account whose Drive this is under Audience > Test users, then press Publish app so the sign-in does not lapse after a week.",
+                  "Under Clients (Credentials), create an OAuth client ID of type Web application. Add the redirect address shown below under Authorized redirect URIs. Copy its Client ID and Client secret here.",
+                  "Press Sign in with Google and choose the account whose Drive the agents should use. Google warns that the app is unverified because it is your own: choose Advanced, then continue. Leave every permission ticked."],
+        "base": lambda f: "https://www.googleapis.com",
+        "headers": lambda f: _bearer(_google_access(f)),
+        "test": ("GET", "/drive/v3/about?fields=user(emailAddress)", lambda j: (j.get("user") or {}).get("emailAddress")),
+        "actions": {
+            "find_files": A("GET", "", "Find files in Drive by words in the name or the text, newest first. With nothing given, the most recently changed files.",
+                            {"query?": "Words to look for", "type?": "doc, sheet, slides, folder or pdf", "folder_id?": "Only inside this folder",
+                             "limit?": "How many, up to 100 (25 if left out)"}),
+            "file_info": A("GET", "", "A file's name, type, link, owner and when it last changed.", {"file_id": "File id or link"}),
+            "read_file": A("GET", "", "The text of a Google Doc, Google Slides deck or plain text file.", {"file_id": "File id or link"}),
+            "sheet_info": A("GET", "", "A spreadsheet's tabs and how big each is. Call before read_sheet.", {"file_id": "Spreadsheet id or link"}),
+            "read_sheet": A("GET", "", "The cell values of one tab of a spreadsheet.",
+                            {"file_id": "Spreadsheet id or link", "tab?": "Tab name (the first tab if left out)", "cells?": "A range like A1:F50"}),
+            "create_doc": A("POST", "", "Create a new Google Doc, optionally with text and in a folder. Returns its link.",
+                            {"title": "Document title", "text?": "Plain text to put in it", "folder_id?": "Folder to create it in"}, write=True),
+            "create_sheet": A("POST", "", "Create a new Google Sheet, optionally with rows and in a folder. Returns its link.",
+                              {"title": "Spreadsheet title", "rows?": "List of rows, each a list of cell values; the first is usually the headings",
+                               "folder_id?": "Folder to create it in"}, write=True),
+            "create_folder": A("POST", "", "Create a new folder in Drive.", {"name": "Folder name", "parent_id?": "Folder to create it in"}, write=True),
+            "append_rows": A("POST", "", "Add rows after the last row of a spreadsheet tab. Nothing existing is changed.",
+                             {"file_id": "Spreadsheet id or link", "rows": "List of rows, each a list of cell values", "tab?": "Tab name (the first tab if left out)"}, write=True),
+            "append_text": A("POST", "", "Add text to the end of a Google Doc. Nothing existing is changed.",
+                             {"file_id": "Document id or link", "text": "Plain text to add"}, write=True),
+            "update_cells": A("PUT", "", "Write rows over existing cells of a spreadsheet, starting at one cell.",
+                              {"file_id": "Spreadsheet id or link", "start_cell": "Top-left cell, like A2", "rows": "List of rows, each a list of cell values",
+                               "tab?": "Tab name (the first tab if left out)"}, approval=True),
+            "replace_text": A("POST", "", "Replace every occurrence of some text in a Google Doc.",
+                              {"file_id": "Document id or link", "find": "Exact text to find (case matters)", "replace": "Text to put in its place"}, approval=True),
+            "rename_file": A("PATCH", "", "Rename a file or folder.", {"file_id": "File id or link", "name": "New name"}, approval=True),
+            "move_file": A("PATCH", "", "Move a file into another folder.", {"file_id": "File id or link", "folder_id": "Destination folder id or link"}, approval=True),
+            "trash_file": A("PATCH", "", "Move a file to the Drive trash (restorable for 30 days).", {"file_id": "File id or link"}, approval=True),
+            "share_file": A("POST", "", "Share a file with one person by email. Google emails them a link.",
+                            {"file_id": "File id or link", "email": "Their email address", "role?": "viewer (default), commenter or editor"}, approval=True),
+        },
+    },
     "notion": {
         "label": "Notion", "category": "Docs & knowledge",
         "about": "Pages, wikis and databases.",
@@ -624,9 +1040,6 @@ CATALOG = {
 # page that returns to this box. Shown on the page so owners know what is coming and
 # what they can use today instead.
 COMING = [
-    {"id": "google", "label": "Google Workspace", "category": "Email & calendar",
-     "about": "Gmail, Calendar, Drive and Sheets with one-click sign-in.",
-     "today": "Gmail works today on the Mailboxes page and Google Calendar on Bookings."},
     {"id": "microsoft", "label": "Microsoft 365", "category": "Email & calendar",
      "about": "Outlook, Calendar, OneDrive, SharePoint and Teams with one-click sign-in.",
      "today": "Outlook mail works today on the Mailboxes page and the calendar on Bookings."},
@@ -655,7 +1068,7 @@ def public_catalog():
     out = []
     for aid, a in CATALOG.items():
         out.append({"id": aid, "label": a["label"], "category": a["category"], "about": a["about"],
-                    "home": a.get("home") or "",
+                    "home": a.get("home") or "", "oauth": a.get("oauth") or "", "in_n8n_possible": bool(a.get("n8n")),
                     "fields": a["fields"], "steps": a["steps"], "read_only": bool(a.get("read_only")),
                     "has_writes": any(x["write"] for x in a["actions"].values()),
                     "actions": [{"name": n, "desc": x["desc"], "write": x["write"], "approval": bool(x.get("approval"))}
@@ -679,7 +1092,9 @@ def clean_fields(app_id, raw):
 
 
 def secrets_of(app_id, fields):
-    return [fields[f["key"]] for f in CATALOG[app_id]["fields"] if f.get("secret") and fields.get(f["key"])]
+    a = CATALOG[app_id]
+    return ([fields[f["key"]] for f in a["fields"] if f.get("secret") and fields.get(f["key"])] +
+            [fields[k] for k in a.get("extra_secrets") or [] if fields.get(k)])
 
 
 def _scrub(text, secrets):
@@ -699,6 +1114,8 @@ def prepare(app_id, fields):
 def _send(app_id, fields, method, path, query=None, body=None, url=None):
     a = CATALOG[app_id]
     url = url or (a["base"](fields) + path)
+    if a.get("oauth") == "google":      # one road to Google: it renews the sign-in and explains Google's refusals
+        return _g(fields, method, url, params=query, body=body if method != "GET" else None)
     verify = a["verify"](fields) if a.get("verify") else True
     with httpx.Client(timeout=TIMEOUT, follow_redirects=False, verify=verify) as c:
         r = c.request(method, url, headers=dict(a["headers"](fields), **{"Accept": "application/json",
@@ -747,6 +1164,8 @@ def describe(app_id, fields, action, params):
     """Before the owner is asked: check the target is real and say exactly what would happen.
     Returns {"target", "detail", "state"}; raises ValueError when the action makes no sense now."""
     spec = CATALOG[app_id]["actions"][action]
+    if app_id == "google":
+        return _google_describe(fields, action, params or {})
     if app_id != "unifi":
         return {"target": CATALOG[app_id]["label"], "detail": spec["desc"], "state": {}}
     for k in ("site_id", "device_id"):
@@ -829,6 +1248,8 @@ def run(app_id, fields, action, params, allow_write, approved=False):
                             v.replace("/", "%2F").replace(" ", "%20"))
     p.update(spec["fixed"])
     # App-specific shapes
+    if app_id == "google":
+        return _google_run(fields, action, p)
     if app_id == "unifi" and action == "update_firmware":
         # The official API has no firmware action yet; the controller's own command does it.
         dev = _unifi_dev(fields, params)
@@ -874,7 +1295,9 @@ def run(app_id, fields, action, params, allow_write, approved=False):
 
 
 def n8n_credential(app_id, fields):
-    """(n8n credential type, data) for the same login."""
+    """(n8n credential type, data) for the same login; (None, None) for an app n8n signs in to by itself."""
+    if not CATALOG[app_id].get("n8n"):
+        return None, None
     t, fn = CATALOG[app_id]["n8n"]
     return t, {k: v for k, v in fn(fields).items() if v not in (None, "")}
 

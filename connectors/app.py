@@ -8040,9 +8040,11 @@ def _app_known(app_id):
 
 def _app_n8n_sync(app_id, fields, old_id=None):
     """Save the same login in n8n so workflows can pick it. Returns (credential id, note)."""
+    ctype, data = BA.n8n_credential(app_id, fields)
+    if not ctype:       # n8n runs its own sign-in for this app (Google), so there is nothing to copy across
+        return None, "n8n signs in to %s by itself: add a credential there if a workflow needs it." % BA.CATALOG[app_id]["label"]
     if not _n8n_conn():
         return old_id, "n8n is not connected yet, so the login was not added there."
-    ctype, data = BA.n8n_credential(app_id, fields)
     name = "%s (Agent OS)" % BA.CATALOG[app_id]["label"]
     if old_id:
         try:
@@ -8074,6 +8076,8 @@ def _apps_view():
             continue
         r = rows.get(a["id"])
         a["connected"] = bool(r)
+        if a.get("oauth"):      # the address the provider sends the owner back to, for them to copy into its console
+            a["redirect"] = _google_redirect()
         if r:
             a.update({"access": r[1], "connected_as": r[2], "in_n8n": bool(r[3]), "n8n_note": r[4],
                       "updated_at": r[5], "last_used_at": r[6]})
@@ -8085,12 +8089,103 @@ def _apps_view():
 
 @app.get("/apps")
 def apps_list(_auth=Depends(require_auth)):
-    return _apps_view()
+    v = _apps_view()
+    raw = _kv_get("google_notice")
+    if raw:                 # what happened at the Google sign-in, shown once when the owner lands back here
+        _kv_set("google_notice", "")
+        try:
+            n = json.loads(raw)
+            v["message" if n.get("ok") else "error"] = str(n.get("text") or "")
+        except Exception:
+            pass
+    return v
+
+
+# --- Google Workspace: sign in with Google -------------------------------------------------
+def _google_redirect():
+    host = _gate_url_host(os.environ.get("DASHBOARD_PUBLIC_HOST") or "")
+    return ("https://%s/api/connectors/apps/google/callback" % host) if host else ""
+
+
+@app.post("/apps/google/signin")
+def apps_google_signin(b: AppConnect, _auth=Depends(require_auth)):
+    """Step one: remember the Google Cloud app's keys for ten minutes and send the owner to Google."""
+    redirect = _google_redirect()
+    if not redirect:
+        raise HTTPException(status_code=400, detail="This server has no public dashboard address yet, which Google needs "
+                            "to send you back here after you sign in.")
+    old = (_app_row("google") or {}).get("fields") or {}
+    cid = str((b.fields or {}).get("client_id") or "").strip() or old.get("client_id", "")
+    sec = str((b.fields or {}).get("client_secret") or "").strip() or old.get("client_secret", "")
+    if not re.match(r"^[0-9]{6,}-[a-z0-9]{10,}\.apps\.googleusercontent\.com$", cid):
+        raise HTTPException(status_code=400, detail="That is not a Google Client ID. It is a long value ending in "
+                            ".apps.googleusercontent.com, shown on the OAuth client in Google Cloud Console.")
+    if not re.match(r"^[A-Za-z0-9_-]{12,200}$", sec):
+        raise HTTPException(status_code=400, detail="Fill in the Client secret from the same OAuth client (it usually starts with GOCSPX-).")
+    state = secrets.token_urlsafe(24)
+    pend = {"s": hashlib.sha256(state.encode()).hexdigest(), "at": time.time(), "client_id": cid, "client_secret": sec,
+            "access": "read" if b.access == "read" else "write"}
+    _kv_set("google_pending", fernet.encrypt(json.dumps(pend).encode()).decode())
+    _kv_set("google_notice", "")
+    return {"url": BA.google_auth_url(cid, redirect, state)}
+
+
+@app.get("/apps/google/callback")
+def apps_google_callback(code: str = "", state: str = "", error: str = ""):
+    """Where Google sends the owner back. Trusted by the one-time state made when they pressed
+    Sign in (ten minutes), the same way as the Facebook sign-in. Nothing is saved unless Google
+    hands over a lasting sign-in with Drive access and Drive answers with it."""
+    def back(text, ok=False):
+        _kv_set("google_notice", json.dumps({"ok": ok, "text": _rclip(text, 500)}))
+        return Response(status_code=303, headers={"Location": "/connections", "Cache-Control": "no-store"})
+    try:
+        pend = json.loads(fernet.decrypt((_kv_get("google_pending") or "").encode()).decode())
+    except Exception:
+        pend = {}
+    _kv_set("google_pending", "")
+    if not state or not pend.get("s") or time.time() - float(pend.get("at") or 0) > 600 \
+            or not hmac.compare_digest(pend["s"], hashlib.sha256(state.encode()).hexdigest()):
+        return back("That sign-in was old or not started from this page. Press Sign in with Google again.")
+    if not code:
+        return back("Google did not complete the sign-in: " + (
+            "access was not allowed. If Google said the app is blocked or being tested, add your Google account under "
+            "Audience > Test users in Google Cloud Console." if error == "access_denied" else (_rclip(error, 80) or "it was cancelled.")))
+    try:
+        tok = BA.google_exchange(pend["client_id"], pend["client_secret"], code, _google_redirect())
+    except RuntimeError as e:
+        return back(str(e))
+    if BA.GOOGLE_SCOPES[0] not in str(tok.get("scope") or "").split():
+        return back("Google signed you in, but the permission to see your Drive files was not ticked, so nothing was "
+                    "connected. Press Sign in with Google again and leave every box ticked.")
+    if not tok.get("refresh_token"):
+        return back("Google did not give a lasting sign-in, so nothing was connected. Open myaccount.google.com/connections, "
+                    "remove this app's access, then press Sign in with Google again.")
+    fields = {"client_id": pend["client_id"], "client_secret": pend["client_secret"], "refresh_token": tok["refresh_token"]}
+    try:
+        who = BA.test("google", fields)
+    except Exception as e:
+        return back("Signed in, but Google Drive did not answer, so nothing was connected: " +
+                    BA._scrub(str(e), BA.secrets_of("google", fields))[:300])
+    old = _app_row("google")
+    n8n_id, note = _app_n8n_sync("google", fields, old and old.get("n8n_id"))
+    now = _now().isoformat()
+    with closing(get_db()) as con:
+        con.execute("INSERT INTO business_apps(app, secret, access, connected_as, n8n_id, n8n_note, created_at, updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(app) DO UPDATE SET secret=excluded.secret, access=excluded.access, "
+                    "connected_as=excluded.connected_as, n8n_id=excluded.n8n_id, n8n_note=excluded.n8n_note, "
+                    "updated_at=excluded.updated_at",
+                    ("google", fernet.encrypt(json.dumps(fields).encode()), pend.get("access") or "write", who, n8n_id, note, now, now))
+        con.commit()
+    _app_log("google", "sign in", False, "the owner", True, who)
+    return back("Google Workspace is connected (%s). Every agent and Chat can now use Google Drive, Docs and Sheets%s." % (
+        who, "" if pend.get("access") != "read" else ", read only"), ok=True)
 
 
 @app.post("/apps/{app_id}/connect")
 def apps_connect(app_id: str, b: AppConnect, _auth=Depends(require_auth)):
     _app_known(app_id)
+    if BA.CATALOG[app_id].get("oauth"):
+        raise HTTPException(status_code=400, detail="%s connects by signing in: use the Sign in button on its card." % BA.CATALOG[app_id]["label"])
     old = _app_row(app_id)
     given = dict(b.fields or {})
     if old:   # a blank secret field on reconnect keeps the stored one
@@ -8221,8 +8316,8 @@ def t_connected_apps(a):
     with closing(get_db()) as con:
         rows = {r[0]: r[1] for r in con.execute("SELECT app, access FROM business_apps").fetchall()}
     if not rows:
-        return ("No business apps are connected yet. The owner connects them on the Connections page (Notion, Slack, "
-                "HubSpot, Airtable, Jira, Shopify and more).")
+        return ("No business apps are connected yet. The owner connects them on the Connections page (Google Drive, Docs "
+                "and Sheets, Notion, Slack, HubSpot, Airtable, Jira, Shopify and more).")
     want = str(a.get("app") or "").strip().lower()
     out = []
     for app_id, access in rows.items():
@@ -17880,8 +17975,9 @@ MCP_TOOLS = {
         "failing now and what has already been fixed (a later run succeeded). Only fix what is still failing.",
         _schema({"limit": {"type": "integer"}})),
     "connected_apps": (t_connected_apps, "all",
-        "The business apps the owner has connected (Notion, Slack, HubSpot, Airtable, Jira, Shopify...) and what "
-        "you can do in each. Call this first when work involves one of them.",
+        "The business apps the owner has connected (Google Drive, Docs and Sheets as app google, Notion, Slack, HubSpot, "
+        "Airtable, Jira, Shopify...) and what you can do in each. Call this first when work involves one of them. This "
+        "is the only way to the owner's Google files: never set up a Google sign-in of your own.",
         _schema({"app": {"type": "string", "description": "Optional: one app id, e.g. notion"}}, ())),
     "app_action": (t_app_action, "all",
         "Run a named action in a connected app, e.g. app notion, action search, params {\"query\": \"pricing\"}. "
@@ -17891,8 +17987,9 @@ MCP_TOOLS = {
                  "params": {"type": "object", "description": "The action's params"},
                  "agent_id": {"type": "string", "description": "Your agent id, if you have one"}}, ("app", "action"))),
     "propose_action": (t_propose_action, "all",
-        "Ask the owner to approve one action that can interrupt the business (restart a network device, power-cycle "
-        "a port, install a firmware update). They get a card with Approve and Decline; on approval Agent OS runs "
+        "Ask the owner to approve one action that can interrupt the business or change what already exists (restart a "
+        "network device, install a firmware update; in Google: overwrite cells, replace text, rename, move, trash or "
+        "share a file). They get a card with Approve and Decline; on approval Agent OS runs "
         "exactly what you proposed, checks it worked and writes the result on the task. Use when 'now' or a time with "
         "its offset for after hours. connected_apps marks which actions need this.",
         _schema({"app": {"type": "string"}, "action": {"type": "string"},

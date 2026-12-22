@@ -104,7 +104,7 @@ MODE["v"] = "bundled"
 
 # ---- 3. a blank secret keeps the saved one ---------------------------------------------------
 BA = A.BA
-app_id, spec = next((k, v) for k, v in BA.CATALOG.items() if any(f.get("secret") and not f.get("optional") for f in v["fields"]))
+app_id, spec = next((k, v) for k, v in BA.CATALOG.items() if not v.get("oauth") and any(f.get("secret") and not f.get("optional") for f in v["fields"]))
 sec = next(f["key"] for f in spec["fields"] if f.get("secret") and not f.get("optional"))
 first = {f["key"]: ("https://example.com" if "url" in f["key"] or "host" in f["key"] or "address" in f["key"] else "value-" + f["key"]) for f in spec["fields"]}
 BA.prepare = lambda a, f: f

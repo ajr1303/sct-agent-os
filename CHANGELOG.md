@@ -2,6 +2,20 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.103.0] — 2026-12-22
+
+Google Drive, Docs and Sheets for every agent
+- Google Workspace is now a business app on the Connections page (it was listed as "coming"). The owner signs in with Google once, through an OAuth app in their own Google Cloud project, and every agent and Chat can use it. The card shows the four setup steps and the exact redirect address to copy.
+- Agents work as the owner's Google account, so new files land in the owner's Drive.
+- Runs straight away: find files, read a Doc, a Slides deck or a text file, read a spreadsheet's tabs and cells; create a Doc, a Sheet or a folder; add rows to the end of a sheet; add text to the end of a Doc.
+- Asks the owner first, as a card that names the real file and says in plain words what changes: writing over existing cells, replacing text, renaming, moving, trashing and sharing a file.
+- "Make read only" stops every change. Each call appears under Recent use.
+- Nothing is saved unless Google hands over a lasting sign-in with Drive access and Drive answers with it. The keys are stored encrypted, never shown again and never given to an agent.
+- When the sign-in lapses or is withdrawn, agents are told where the owner signs in again instead of getting a raw error.
+- Agents are told to use this connection and not the engine's own `google-workspace` skill, which would work for one agent only and outside these controls.
+- Not included yet: reading PDFs, Word and Excel files or images from Drive, uploading a file from Agent OS to Drive, Gmail and Calendar through this sign-in (those stay on Mailboxes and Bookings), and saving the login into n8n (n8n signs in to Google by itself).
+- Build check: a test runs sign-in, reading, adding, each approval and the limits against a stand-in for Google.
+
 ## [0.102.8] — 2026-12-21
 
 "About your business" holds ten times as much

@@ -59,3 +59,6 @@
 .cx-cmd{margin:0;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#e8f1f7;background:#081019;border:1px solid rgba(255,255,255,.14);padding:10px 12px;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
 .cx-secret{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .cx-secret code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#0b1620;background:#ffd27a;padding:6px 10px;word-break:break-all;user-select:all}
+
+.cx-redirect{text-transform:none;letter-spacing:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.cx-redirect code{flex:1;min-width:0;white-space:nowrap;overflow-x:auto;font-size:12px;padding:7px 9px;border:1px solid var(--color-border,rgba(255,255,255,.22));background:rgba(255,255,255,.05);color:inherit;user-select:all}

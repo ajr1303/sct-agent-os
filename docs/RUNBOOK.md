@@ -1501,6 +1501,52 @@ use it (tools `connected_apps`, `app_action`, `app_get`), and n8n has the same l
 `connectors/business_apps.py` (fields, how requests are signed, a test call, the actions, and
 the n8n credential type).
 
+
+## Connecting Google Drive, Docs and Sheets
+
+Google Workspace is on the **Connections** page like the other business apps, but it connects by
+the owner signing in with Google, not by pasting a key. Agents then work as that Google account:
+they see what it sees, and files they create land in its Drive.
+
+**Once, in Google Cloud Console** (console.cloud.google.com), signed in with any Google account
+the owner controls:
+
+1. Pick or create a project. Under **APIs & Services > Library** switch on **Google Drive API**,
+   **Google Docs API** and **Google Sheets API**.
+2. Under **Google Auth Platform** (the OAuth consent screen) set the app up as **External**. Under
+   **Audience** add the Google account whose Drive this is as a **Test user**, then press
+   **Publish app**. While an app is left in Testing, Google ends each sign-in after seven days.
+3. Under **Clients** create an **OAuth client ID** of type **Web application**. Under **Authorized
+   redirect URIs** add the address the Google Workspace card shows (it ends in
+   `/api/connectors/apps/google/callback`).
+
+**Then, on the Connections page:** open the Google Workspace card, paste the Client ID and Client
+secret, choose what agents may do, and press **Sign in with Google**. Choose the account whose
+Drive the agents should use. Google warns that the app is unverified because it is the owner's
+own: choose **Advanced**, then continue, and leave every permission ticked. You land back on
+Connections with "Google Workspace is connected (address)".
+
+**What agents can do**
+
+| Runs straight away | Asks the owner first (a card on Tasks) |
+|---|---|
+| Find files, read a Doc, Slides deck or text file, read a spreadsheet | Write over existing cells |
+| Create a Doc, a Sheet or a folder | Replace text in a Doc |
+| Add rows to the end of a sheet | Rename or move a file |
+| Add text to the end of a Doc | Trash a file (restorable for 30 days) |
+| | Share a file with someone |
+
+**Make read only** on the card stops every change. **Recent use** lists each call. **Disconnect**
+removes the sign-in from this box; the owner can also withdraw it at myaccount.google.com/connections.
+
+**If it stops working.** "The Google sign-in has expired or was withdrawn": press **Sign in
+again** on the card. If that happens every week, the Google Cloud app is still in Testing: publish
+it. "That Google API is not switched on": finish step 1. Agents cannot read PDFs, Word or Excel
+files or images from Drive yet, and cannot upload a file from Agent OS to Drive.
+
+The engine also ships a `google-workspace` skill with its own sign-in. Do not use it here: it
+works for one agent only and skips the read-only switch, the approvals and Recent use.
+
 ## Social
 
 Posting is done by Postiz, which runs under the compose profile `social` (containers

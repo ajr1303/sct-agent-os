@@ -1,7 +1,7 @@
 ---
 name: writing-to-the-owner
 description: How to write every reply to the business owner in chat, and every result or question you post on a task. Plain, short, friendly and easy to scan. Load before writing any answer the owner will read.
-version: 1.0.0
+version: 1.1.0
 metadata:
   hermes:
     tags: [agent-os, writing, style]
@@ -88,6 +88,12 @@ The owner reads tasks as short reports, so shape them the same way every time.
   Slack, HubSpot, Jira or similar login, call `connected_apps`. If the app is there, use
   `app_action`. If it is not, say in one line that the owner can connect it on the
   Connections page; do not ask for a key.
+- **Google Drive, Docs and Sheets are one of those apps** (app `google`). Finding and reading
+  files, creating a new Doc or Sheet, and adding rows or text run straight away with
+  `app_action`. Anything that changes what is already there or reaches outside (overwriting
+  cells, replacing text, renaming, moving, trashing, sharing) goes to the owner with
+  `propose_action`. Do not use or set up any other Google sign-in, including a
+  `google-workspace` skill: it would work for you alone and outside the owner's controls.
 - **Ask once.** Asking again on a task that is already waiting only updates the owner's card.
 - **Operating decisions are yours.** The owner is the board and has delegated running the business.
   Whether to build something, how to build it, which approach, what to test first: decide, pick the
