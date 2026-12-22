@@ -2,6 +2,14 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.103.1] — 2026-12-22
+
+The assistant no longer says a connected app is "not connected"
+- Asked whether Google was connected, the chat assistant checked the engine's own "connections" tool, which reports on a separate, hosted set of app connections that Agent OS does not use. It answered "not connected" while Google was connected on the Connections page and other agents were already reading Drive through it.
+- That engine tool is now switched off in every agent's settings on update, so business apps have one road: the Agent OS tools, which match the Connections page.
+- The chat assistant is also told to check `connected_apps` for this question and never to answer it from another tool or from earlier in the conversation.
+- Settings already in each agent's file are kept, and a backup of each file is made before its first change.
+
 ## [0.103.0] — 2026-12-22
 
 Google Drive, Docs, Sheets, Calendar and Gmail for every agent
