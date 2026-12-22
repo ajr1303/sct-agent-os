@@ -60,6 +60,8 @@ jobs:
         run: python3 tests/test_loop_aware_limit.py
       - name: the engine's own connections tool is off, so business apps have one road
         run: python3 tests/test_engine_connections_off.py
+      - name: Chat reports back when a task is ready
+        run: python3 tests/test_chat_follow_ups.py
       - name: Google Drive, Docs and Sheets connect by sign-in and keep to the owner's limits
         run: python3 tests/test_google_workspace.py
       - name: the business profile saves whole or refuses, never trims

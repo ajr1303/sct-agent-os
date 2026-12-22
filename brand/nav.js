@@ -245,4 +245,55 @@
 
   window.addEventListener("focus", codeCheck);
   setInterval(codeCheck, 5 * 60 * 1000);
+
+  // New in Chat: a task the owner asked for in a chat has reported back. A count sits on
+  // Chat in the menu and in the browser tab's title, and a small notice appears once on
+  // whatever page the owner is on. It clears when the chat is opened.
+  var unread = { n: 0, seen: null, title: null };
+  function chatBadge() {
+    try {
+      var side = document.getElementById("app-sidebar"), a = side && side.querySelector('nav a[href="/chat"], nav a[href$="/chat"]');
+      if (a) {
+        var b = a.querySelector(".sct-unread");
+        if (unread.n && !b) { b = document.createElement("span"); b.className = "sct-unread"; a.appendChild(b); }
+        if (b) { if (unread.n) { b.textContent = unread.n > 9 ? "9+" : String(unread.n); b.title = unread.n + " new in Chat"; } else b.remove(); }
+      }
+      var t = document.title.replace(/^\(\d+\+?\)\s+/, "");
+      var want = unread.n ? "(" + (unread.n > 9 ? "9+" : unread.n) + ") " + t : t;
+      if (document.title !== want) document.title = want;
+    } catch (e) {}
+  }
+  function chatNotice(u) {
+    try {
+      if (/^\/chat(\/|$)/.test(location.pathname)) return;      // Chat shows it itself
+      var old = document.getElementById("sct-chat-notice"); if (old) old.remove();
+      var box = document.createElement("div"); box.id = "sct-chat-notice"; box.setAttribute("role", "status");
+      var open = document.createElement("a"); open.href = "/chat";
+      var hd = document.createElement("strong"); hd.textContent = u.headline || "New in Chat";
+      var tx = document.createElement("span"); tx.textContent = u.title || "";
+      var go = document.createElement("em"); go.textContent = "Open Chat";
+      open.appendChild(hd); open.appendChild(tx); open.appendChild(go);
+      open.addEventListener("click", function () { try { sessionStorage.setItem("sct-chat-open", u.session_id || ""); } catch (e) {} });
+      var x = document.createElement("button"); x.type = "button"; x.setAttribute("aria-label", "Dismiss"); x.textContent = "\u00d7";
+      x.addEventListener("click", function () { box.remove(); });
+      box.appendChild(open); box.appendChild(x); document.body.appendChild(box);
+      setTimeout(function () { try { box.remove(); } catch (e) {} }, 20000);
+    } catch (e) {}
+  }
+  function chatCheck() {
+    if (document.hidden) return;
+    fetch("/api/connectors/chat/updates", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j || !Array.isArray(j.updates)) return;
+        var fresh = j.updates.filter(function (u) { return !u.read; }), top = fresh.length ? fresh[fresh.length - 1] : null;
+        var last = 0; try { last = parseInt(localStorage.getItem("sct-chat-noticed") || "0", 10) || 0; } catch (e) {}
+        unread.n = j.unread || 0; chatBadge();
+        if (top && top.id > last) { try { localStorage.setItem("sct-chat-noticed", String(top.id)); } catch (e) {} chatNotice(top); }
+      }).catch(function () {});
+  }
+  window.addEventListener("sct-chat-unread", function (e) { unread.n = e.detail || 0; chatBadge(); });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) chatCheck(); });
+  setTimeout(chatCheck, 1500);
+  setInterval(chatCheck, 20000);
+  setInterval(chatBadge, 2000);       // the menu and the title are redrawn by the app when pages change
 })();

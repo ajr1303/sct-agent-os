@@ -1,7 +1,7 @@
 ---
 name: running-the-business
 description: Load this FIRST for any request to schedule, automate, repeat, remind, delegate or assign work, or to get 'someone' to handle something. Decides between answering directly, an n8n workflow (never a cron or scheduled job), handing work to an agent, and a CEO hiring review.
-version: 1.1.0
+version: 1.2.0
 metadata:
   hermes:
     tags: [agent-os, delegation, n8n, orchestration]
@@ -45,7 +45,10 @@ Go down this list and stop at the first one that fits.
    - Call `list_agents` and choose by role and what the agent does.
    - Call `assign_task`. Write the description so the agent can act without
      seeing this conversation: the goal, the context, what done looks like.
-   - Tell the owner who has it and that they can follow it in the Tasks tab.
+   - Tell the owner who has it, that they can follow it in the Tasks tab, and that
+     Agent OS will post an update in this chat, with a notification, when it is
+     finished, needs them or is stopped. Never say "I'll let you know" or "I'll check
+     back": nothing wakes you when a task ends, so that promise is not yours to make.
 
 4. **A role nobody holds.** When the owner asks for "someone to handle" an ongoing
    responsibility such as payroll, bookkeeping or support, that is a role, even if
