@@ -295,6 +295,23 @@ Operations:
 - Turn the tools off: blank `CHAT_TOOLS_TOKEN=` in `.env`, remove `agent_os` from
   `data/hermes/config.yaml`, update.
 
+### Hearing back in Chat when a task is ready
+
+When the assistant hands work to an agent from a chat, Agent OS ties the task to that chat and
+reports back there itself. The assistant is not relied on to remember: nothing wakes it when a
+task ends.
+
+- An update is written into the chat when the task is finished (with the agent's summary), when
+  it needs the owner's answer, and when Agent OS stops it. A part of a split task reports under
+  the task the owner asked for.
+- New updates are counted on Chat in the menu and in the browser tab's title, the chat is marked
+  in the list, and a small notice appears once on other pages. Opening the chat clears the count.
+- A task is tied to a chat only while the owner's question in that chat is still being answered,
+  and only if they wrote within the last 15 minutes. Tasks agents hand to each other are not.
+- Updates are kept for 60 days in the connectors database (`chat_followups`, `chat_updates`).
+  Nothing is written to the engine's own store.
+- There is no notification when no dashboard page is open.
+
 ## 11. Logins, password resets and team access
 
 ### The three logins

@@ -15,6 +15,17 @@ Your own Chrome, linked to Agent OS
 - Agents get two tools, `owner_browser` and `browser_pages`. Page text reaches them with a warning that it is information and not instructions, and key-shaped text is removed. What an agent types is not kept in the record.
 - The extension asks Chrome for access only to your Agent OS address and to each site at the moment you share it. It does not ask for all sites, your history or your cookies.
 - Not included: agents do not get a picture of a tab in "Agents use it" mode, only its text and controls, because Chrome allows a picture only after your own click. Send this page does send a picture. The extension is loaded by hand (Developer mode, Load unpacked); it is not in the Chrome Web Store. Chrome and Edge on a computer only, not phones.
+## [0.103.2] — 2026-12-22
+
+"I'll tell you when it's ready" is now true
+- When the chat assistant handed work to an agent it often promised to say when the work was ready, and never did. Nothing wakes the assistant when a task ends, so the promise could not be kept.
+- Agent OS now keeps it instead. A task handed out while you are asking in a chat is tied to that chat. When the task is finished, needs your answer or is stopped, Agent OS writes an update into that chat: what happened, the agent's own summary, and a link to Tasks (or to Overview, when it needs you).
+- A count appears on Chat in the menu and in the browser tab's title, the chat with the update is marked in the list of chats, and a small notice appears once on whatever page you are on. The count clears when you open that chat.
+- While a task from a chat is still being worked on, the chat says so above the message box.
+- A big task that is split into parts reports under the task you asked for. A task closed by you or by the board, with no word from the agent, is still reported.
+- The assistant is told to say that Agent OS will post the result, and not to promise to check back itself.
+- Tasks agents hand to each other, and tasks created when you are not asking for anything, are not tied to any chat.
+- Not included: a notification on your phone or desktop when the dashboard is closed. The count and the notice show while a dashboard page is open.
 
 ## [0.103.1] — 2026-12-22
 
