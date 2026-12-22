@@ -296,7 +296,31 @@
             });
           });
       }
-      function pickRail(tab) { setRailTab(tab); try { localStorage.setItem("scc-rail", tab); } catch (e) {} }
+      // Updates from the team: a task asked for in a chat reports back in that chat when it is
+      // finished, needs the owner or is stopped. Agent OS writes these; the assistant does not.
+      var up0 = useState({ unread: 0, updates: [], waiting: [] }), ups = up0[0], setUps = up0[1];
+      function takeUps(j) { if (j && Array.isArray(j.updates)) { setUps({ unread: j.unread || 0, updates: j.updates, waiting: arr(j.waiting) }); try { window.dispatchEvent(new CustomEvent("sct-chat-unread", { detail: j.unread || 0 })); } catch (e) {} } }
+      function loadUps() {
+        return fetch("/api/connectors/chat/updates", { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(takeUps).catch(function () {});
+      }
+      useEffect(function () {
+        var t = null, alive = true;
+        function go() { loadUps().then(function () { if (alive) t = setTimeout(go, document.hidden ? 30000 : 8000); }); }
+        go();
+        function vis() { if (!document.hidden) { clearTimeout(t); go(); } }
+        document.addEventListener("visibilitychange", vis);
+        return function () { alive = false; clearTimeout(t); document.removeEventListener("visibilitychange", vis); };
+      }, []);
+      // Arriving from the "New in Chat" notice on another page: open the chat it is about.
+      useEffect(function () {
+        var want = ""; try { want = sessionStorage.getItem("sct-chat-open") || ""; } catch (e) {}
+        if (!want) return;
+        var hit = (sessions || []).filter(function (x) { return x.id === want; })[0];
+        if (!hit) return;
+        try { sessionStorage.removeItem("sct-chat-open"); } catch (e) {}
+        pickRail("mine"); openSession(hit);
+      }, [sessions]);
+            function pickRail(tab) { setRailTab(tab); try { localStorage.setItem("scc-rail", tab); } catch (e) {} }
       // On a phone there is room for the list of chats or the conversation, not both.
       var sm0 = useState("chat"), phoneView = sm0[0], setPhoneView = sm0[1];
       var a0 = useState(null), activeSid = a0[0], setActiveSid = a0[1];
@@ -847,7 +871,26 @@
       var lastDone = !!(lastMsg && lastMsg.role === "assistant" && textOf(lastMsg).trim() && !callsTools(lastMsg));
       var waiting = unsent || !!(lastMsg && !lastDone && msgFresh(lastMsg));
       var rows = [];
+      function msOf(t) { if (t == null || t === "") return 0; return typeof t === "number" ? (t < 1e12 ? t * 1000 : t) : (new Date(t).getTime() || 0); }
+      var myUps = (ups.updates || []).filter(function (u) { return activeSid && u.session_id === activeSid; });
+      var myWait = (ups.waiting || []).filter(function (w) { return activeSid && w.session_id === activeSid; });
+      var upAt = 0;
+      function updRow(u) {
+        return h("div", { className: "scc-upd scc-upd-" + u.kind + (u.read ? "" : " scc-upd-new"), key: "u" + u.id, role: "status" },
+          h("div", { className: "scc-upd-h" },
+            h("span", { className: "scc-upd-tag" }, u.kind === "done" ? "Finished" : u.kind === "needs_you" ? "Needs you" : "Stopped"),
+            h("span", { className: "scc-upd-key" }, u.task), u.title ? h("span", { className: "scc-upd-title" }, u.title) : null,
+            u.read ? null : h("span", { className: "scc-upd-dot", title: "New" }, "New")),
+          u.text ? h("div", { className: "scc-upd-t" }, u.text) : null,
+          h("div", { className: "scc-upd-f" },
+            h("span", null, (u.agent ? u.agent + " · " : "") + (when(u.at) || "")),
+            h("a", { href: u.kind === "needs_you" ? "/" : "/tasks" }, u.kind === "needs_you" ? "Answer on Overview" : "Open Tasks")));
+      }
+      function flushUps(before) {
+        while (upAt < myUps.length && (before == null || (myUps[upAt].at_ms || 0) < before)) rows.push(updRow(myUps[upAt++]));
+      }
       turns.forEach(function (t, ti) {
+        if (t.user) { var tm = msOf(t.user.timestamp); if (tm) flushUps(tm); }
         if (t.user) { var ut = textOf(t.user); if (ut.trim()) rows.push(msgRow("m" + t.ui, "user", ut, when(t.user.timestamp), false)); }
         var open = ti === turns.length - 1 && waiting && !unsent;
         if (open || !t.said.length) return;
@@ -860,6 +903,7 @@
           onClick: function () { setShownSteps(function (o) { var n = Object.assign({}, o); n[fin.i] = !n[fin.i]; return n; }); } },
           shownSteps[fin.i] ? "Hide working" : "Show working (" + rest.length + ")"));
       });
+      flushUps(null);
       (pending || []).forEach(function (t, i) { if (serverUser.indexOf(t.trim()) !== -1) return; rows.push(msgRow("p" + i, "user", t, "", true)); });
       var lastTurn = turns.length ? turns[turns.length - 1] : null;
       var finLast = lastTurn && lastTurn.said.length ? lastTurn.said[lastTurn.said.length - 1] : null;
@@ -878,6 +922,19 @@
         return function () { clearTimeout(t); };
       }, [conv, waiting, saying]);
       waitingRef.current = !!waiting;
+      var unreadBy = {};
+      (ups.updates || []).forEach(function (u) { if (!u.read) unreadBy[u.session_id] = (unreadBy[u.session_id] || 0) + 1; });
+      var myNew = activeSid ? (unreadBy[activeSid] || 0) : 0;
+      // Seen: the chat is open, on screen, and the tab is in front. A short pause so the "New" mark is noticed first.
+      useEffect(function () {
+        if (!myNew || !activeSid || (phoneView !== "chat" && window.matchMedia && window.matchMedia("(max-width: 760px)").matches)) return;
+        var sid = activeSid, t = setTimeout(function () {
+          if (document.hidden || activeRef.current !== sid) return;
+          fetch("/api/connectors/chat/updates/read", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session_id: sid }) })
+            .then(function (r) { return r.ok ? r.json() : null; }).then(takeUps).catch(function () {});
+        }, 2500);
+        return function () { clearTimeout(t); };
+      }, [activeSid, myNew, phoneView]);
       if (waiting && !sinceRef.current) sinceRef.current = Date.now();
       if (!waiting) sinceRef.current = 0;
       var secs = waiting ? Math.max(0, Math.round((Date.now() - sinceRef.current) / 1000)) : 0;
@@ -910,10 +967,10 @@
               h("button", { className: "scc-mini scc-mini-danger", onClick: function () { doDelete(s.id); } }, "Delete"),
               h("button", { className: "scc-mini", onClick: function () { setConfirmId(null); } }, "Cancel")));
         }
-        return h("div", { key: s.id, className: "scc-sess" + (s.id === activeSid ? " scc-sess-active" : "") },
+        return h("div", { key: s.id, className: "scc-sess" + (s.id === activeSid ? " scc-sess-active" : "") + (unreadBy[s.id] ? " scc-sess-new" : "") },
           h("button", { className: "scc-sess-open", onClick: function () { openSession(s); } },
-            h("div", { className: "scc-sess-t" }, sessTitle(s)),
-            h("div", { className: "scc-sess-m" }, (s.message_count || 0) + " msgs · " + (when(s.last_activity_at) || ""))),
+            h("div", { className: "scc-sess-t" }, unreadBy[s.id] ? h("span", { className: "scc-badge", title: unreadBy[s.id] + " new from your team" }, unreadBy[s.id]) : null, sessTitle(s)),
+            h("div", { className: "scc-sess-m" }, unreadBy[s.id] ? "New update from your team" : (s.message_count || 0) + " msgs · " + (when(s.last_activity_at) || ""))),
           h("div", { className: "scc-sess-actions" },
             h("button", { title: "Rename", className: "scc-ic", onClick: function () { setEditTitle(sessTitle(s)); setEditingId(s.id); } }, "✎"),
             h("button", { title: "Delete", className: "scc-ic", onClick: function () { setConfirmId(s.id); } }, "✕")));
@@ -924,7 +981,7 @@
           h("button", { className: "scc-newbtn", onClick: newChat }, "+  New chat"),
           listErr ? h("div", { style: { fontSize: 12, color: "#f2c66d", padding: "6px 10px" } }, listErr) : null,
           h("div", { className: "scc-railtabs", role: "tablist", "aria-label": "Which conversations to show" },
-            h("button", { type: "button", role: "tab", "aria-selected": railTab === "mine", className: "scc-railtab" + (railTab === "mine" ? " scc-railtab-on" : ""), onClick: function () { pickRail("mine"); } }, "My chats"),
+            h("button", { type: "button", role: "tab", "aria-selected": railTab === "mine", className: "scc-railtab" + (railTab === "mine" ? " scc-railtab-on" : ""), onClick: function () { pickRail("mine"); } }, ups.unread ? h("span", { className: "scc-badge" }, ups.unread) : null, "My chats"),
             h("button", { type: "button", role: "tab", "aria-selected": railTab === "team", className: "scc-railtab" + (railTab === "team" ? " scc-railtab-on" : ""), onClick: function () { pickRail("team"); },
               title: "Working conversations your agents opened while doing their tasks" }, "Team's work" + (team.total ? " (" + team.total + ")" : ""))),
           h("div", { className: "scc-sesslist" }, railItems.length ? railItems
@@ -964,6 +1021,10 @@
                       h("div", { className: "scc-empty-s" }, "Ask a question or pick a past conversation on the left."))
                   : rows)),
             atBottom ? null : h("button", { className: "scc-jump", onClick: toBottom }, "↓ Latest")),
+          myWait.length && !viewOnly ? h("div", { className: "scc-waitbar", role: "status" },
+            h("span", { className: "scc-waitdot" }),
+            h("span", { className: "scc-wait-t" }, (myWait.length === 1 ? ("Working on " + myWait[0].task + (myWait[0].title ? " · " + myWait[0].title : "") + (myWait[0].agent ? " (" + myWait[0].agent + ")" : ""))
+              : "Working on " + myWait.length + " tasks from this chat: " + myWait.map(function (w) { return w.task; }).join(", ")) + ". You get an update here, and a notification, when " + (myWait.length === 1 ? "it is" : "each is") + " ready.")) : null,
           viewOnly ? h("div", { className: "scc-inputbar" },
             h("div", { className: "scc-micbar" },
               h("span", null, "This is a working conversation one of your agents opened for a task. You can read it here. To ask about it, start a chat of your own."),
