@@ -150,6 +150,9 @@
       s = useState(null);  var loadErr = s[0], setLoadErr = s[1];
       s = useState(null);  var summary = s[0], setSummary = s[1];
       s = useState("imap"); var provider = s[0], setProvider = s[1];
+      s = useState(null);  var gm = s[0], setGm = s[1];             // the Gmail of the Google sign-in, if there is one
+      s = useState(true);  var gmAgents = s[0], setGmAgents = s[1];
+      s = useState(false); var gmBusy = s[0], setGmBusy = s[1];
       s = useState("");    var emailv = s[0], setEmail = s[1];
       s = useState("");    var host = s[0], setHost = s[1];
       s = useState(993);   var port = s[0], setPort = s[1];
@@ -165,6 +168,7 @@
       s = useState([]);    var activity = s[0], setActivity = s[1];
 
       function refresh() {
+        api("/mailboxes/google").then(setGm).catch(function () { setGm(null); });      // optional: the page works without it
         api("/mailboxes").then(function (b) { setLoadErr(null); setBoxes(b); }).catch(function (e) { setLoadErr(String(e.message || e)); });
         api("/summary").then(setSummary).catch(function () {});
         api("/mailboxes/agent-activity").then(function (a) { setActivity(Array.isArray(a) ? a : []); }).catch(function () {});
@@ -187,6 +191,12 @@
         return function () { clearInterval(t); };
       }, []);
 
+      function addGoogle() {
+        setErr(null); setOk(null); setGmBusy(true);
+        api("/mailboxes/google", { method: "POST", body: JSON.stringify({ agent_access: gmAgents }) })
+          .then(function (x) { setGmBusy(false); setOk((x.email || "The mailbox") + " is connected with your Google sign-in."); refresh(); })
+          .catch(function (e2) { setGmBusy(false); setErr(String(e2.message || e2)); });
+      }
       function submit(e) {
         if (e) e.preventDefault();
         setErr(null); setOk(null);
@@ -294,6 +304,15 @@
             h("button", { className: "sm-btn sm-primary", onClick: function () { setShowForm(!showForm); setErr(null); setOk(null); } },
               showForm ? "Close" : "+ Connect a mailbox"))),
         ok ? h("div", { className: "sm-msg sm-ok" }, ok) : null,
+        !showForm && err ? h("div", { className: "sm-msg sm-err" }, err) : null,
+        gm && gm.connected && gm.granted && !gm.added ? h("div", { className: "sm-google" },
+          h("div", null,
+            h("div", { className: "sm-google-t" }, "Add " + gm.email + " with your Google sign-in"),
+            h("div", { className: "sm-hint" }, "No app password needed: it uses the sign-in on the Google Workspace card (Connections). Withdrawing that sign-in also closes this mailbox."),
+            h("label", { className: "sm-check" },
+              h("input", { type: "checkbox", checked: gmAgents, onChange: function (e) { setGmAgents(e.target.checked); } }),
+              h("span", null, "Let my agents read this mailbox and write email for me to approve. Nothing is sent until I approve it."))),
+          h("button", { type: "button", className: "sm-btn sm-primary", disabled: gmBusy, onClick: addGoogle }, gmBusy ? "Checking…" : "Add mailbox")) : null,
         form,
         h(Outbox, { onChange: refresh }),
         boxes === null ? (loadErr ? couldNot("your mailboxes", loadErr, refresh) : h("div", { className: "sm-box-empty" }, "Loading…")) : null,

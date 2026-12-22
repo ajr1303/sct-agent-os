@@ -232,7 +232,7 @@
                 : " Read and make changes (" + a.actions.filter(function (x) { return x.write; }).map(function (x) { return x.name.replace(/_/g, " "); }).join(", ") + ")"),
             h("label", null, h("input", { type: "radio", name: "acc-" + a.id, checked: access === "read", onChange: function () { setAccess("read"); } }),
               " Read only")) : h("div", { className: "cx-dim" }, "Agents can only read from " + a.label + "."),
-          a.oauth ? h("div", { className: "cx-dim" }, "Creating a new file and adding rows or text happen straight away. Overwriting, renaming, moving, trashing and sharing each come to you for approval first. " +
+          a.oauth ? h("div", { className: "cx-dim" }, "Creating a new file, uploading one, adding rows or text, and adding a calendar event with no guests happen straight away. Overwriting, renaming, moving, trashing, sharing, inviting guests, and changing or deleting an event each come to you for approval first. Email is never sent from here: a Gmail mailbox is added on the Mailboxes page, where every email waits for your approval. " +
               "The sign-in is checked with " + a.label + " before it is saved and is stored encrypted on this box. You can withdraw it at any time here, or at myaccount.google.com/connections.")
             : h("div", { className: "cx-dim" }, "The login is checked with " + a.label + " before it is saved, stored encrypted on this box, and never shown again. " +
             (d.n8n_connected ? "It is also saved in n8n so workflows can use it." : "Connect n8n on the Automations page to have it saved there too.")),
@@ -257,6 +257,9 @@
           a.connected ? h("div", { className: "cx-dim" }, "As " + (a.connected_as || "?") + " · last used " + when(a.last_used_at) +
             (a.in_n8n ? " · in n8n" : "")) : null,
           a.connected && a.n8n_note && !a.in_n8n ? h("div", { className: "cx-dim" }, a.n8n_note) : null,
+          a.connected && a.granted ? h("div", { className: "cx-dim" },
+            (a.granted.calendar ? "Calendar: on. Add it on the Bookings page to see it there too. " : "Calendar: left unticked at sign-in. ") +
+            (a.granted.mail ? "Gmail: allowed. Add the mailbox on the Mailboxes page to use it." : "Gmail: left unticked at sign-in.")) : null,
           isOpen ? form(a) : h("div", { className: "cx-acts cx-left" },
             a.connected ? [
               h("button", { key: "t", type: "button", className: "cx-btn", disabled: busy === "test:" + a.id,

@@ -118,8 +118,25 @@ def _unifi_verify(f):
 # in the owner's Drive (a service account cannot: it has no storage of its own).
 GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
+G_SCOPE_MAIL = "https://mail.google.com/"
+G_SCOPE_CAL = "https://www.googleapis.com/auth/calendar"
+# Drive is what the connection is for and must be granted. Gmail and Calendar ride on the same
+# sign-in when the owner leaves them ticked; without them those parts simply stay off.
 GOOGLE_SCOPES = ["https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/documents",
-                 "https://www.googleapis.com/auth/spreadsheets"]
+                 "https://www.googleapis.com/auth/spreadsheets", G_SCOPE_MAIL, G_SCOPE_CAL]
+G_CAL = "https://www.googleapis.com/calendar/v3"
+G_UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
+G_FILE_MAX = 25 * 1024 * 1024
+G_IMAGE_MAX = 4 * 1024 * 1024
+G_OFFICE = {"application/pdf": "pdf",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx"}
+G_IMAGES = ("image/png", "image/jpeg", "image/gif", "image/webp")
+# Set by the server at start-up: how to pull text out of a PDF or Office file, and how to
+# fetch a file kept in Agent OS (a project file or one an agent saved on a task).
+EXTRACT = None
+FILE_SOURCE = None
 G_DRIVE = "https://www.googleapis.com/drive/v3"
 G_DOCS = "https://docs.googleapis.com/v1"
 G_SHEETS = "https://sheets.googleapis.com/v4"
@@ -141,12 +158,13 @@ def google_auth_url(client_id, redirect, state):
         "access_type": "offline", "prompt": "consent", "state": state})
 
 
-def _g_http(method, url, headers=None, params=None, json_body=None, data=None):
-    """The one place Google is called from (tests stand in for Google here). Returns (status, headers, text)."""
-    with httpx.Client(timeout=TIMEOUT, follow_redirects=True) as c:
+def _g_http(method, url, headers=None, params=None, json_body=None, data=None, content=None, raw=False):
+    """The one place Google is called from (tests stand in for Google here). Returns (status, headers, text),
+    or the body as bytes in place of text when raw=True. content sends a ready-made body (a file upload)."""
+    with httpx.Client(timeout=120.0 if (raw or content is not None) else TIMEOUT, follow_redirects=True) as c:
         r = c.request(method, url, headers=dict(headers or {}, **{"User-Agent": "SuburbanCyber-AgentOS/1"}),
-                      params=params or None, json=json_body, data=data)
-    return r.status_code, dict(r.headers), r.text
+                      params=params or None, json=json_body, data=data, content=content)
+    return r.status_code, dict(r.headers), (r.content if raw and r.status_code < 400 else r.text)
 
 
 def google_exchange(client_id, client_secret, code, redirect):
@@ -190,32 +208,39 @@ def _google_access(f):
     return j["access_token"]
 
 
-def _g(f, method, url, params=None, body=None, text=False):
-    """One signed call to a Google API. JSON back, or the raw text when text=True."""
-    st, hd, raw = _g_http(method, url, headers=dict(_bearer(_google_access(f)), Accept="application/json"),
-                          params=params, json_body=body)
+def _g(f, method, url, params=None, body=None, text=False, binary=False, content=None, ctype=None):
+    """One signed call to a Google API. JSON back; the raw text when text=True; the bytes when binary=True."""
+    def send():
+        hd = dict(_bearer(_google_access(f)), Accept="application/json")
+        if ctype:
+            hd["Content-Type"] = ctype
+        return _g_http(method, url, headers=hd, params=params, json_body=body, content=content, raw=binary)
+    st, hd, raw = send()
     if st == 401:       # the token was withdrawn early: make a new one once
         _G_TOKENS.clear()
-        st, hd, raw = _g_http(method, url, headers=dict(_bearer(_google_access(f)), Accept="application/json"),
-                              params=params, json_body=body)
+        st, hd, raw = send()
     if st >= 400:
         try:
             e = (json.loads(raw).get("error") or {})
             msg, status = (e.get("message"), e.get("status")) if isinstance(e, dict) else (str(e), "")
         except Exception:
             msg, status = raw[:200], ""
-        if st == 404:
+        if st == 404 and "/calendar/" not in url:
             raise ValueError("Google has no file with that id that this account can open. Use find_files to get the id.")
         if st == 403 and ("has not been used in project" in str(msg) or "is disabled" in str(msg)):
             raise RuntimeError("That Google API is not switched on in the owner's Google Cloud project. The owner enables "
                                "Google Drive API, Google Docs API and Google Sheets API under APIs & Services > Library.")
+        if st == 403 and "calendar" in url and ("insufficient" in str(msg).lower() or status == "PERMISSION_DENIED"):
+            raise PermissionError(G_NO_CAL)
+        if st == 404 and "/calendar/" in url:
+            raise ValueError("There is no calendar event with that id. Use list_events to get the id.")
         if st == 403 and ("insufficient" in str(msg).lower() or status == "PERMISSION_DENIED"):
             raise PermissionError("Google refused: this account may only view that file, or a permission was not ticked "
                                   "at sign-in (%s)." % str(msg)[:160])
         if st == 429 or status == "RESOURCE_EXHAUSTED":
             raise RuntimeError("Google is limiting requests right now. Wait a minute and try once more.")
         raise RuntimeError("Google answered %s: %s" % (st, str(msg)[:300]))
-    if text:
+    if text or binary:
         return raw
     try:
         return json.loads(raw) if raw.strip() else {}
@@ -327,9 +352,27 @@ def _google_run(f, action, p):
             if int(m.get("size") or 0) > 2000000:
                 raise ValueError("%r is too large to read here (%s bytes)." % (m.get("name"), m.get("size")))
             body = _g(f, "GET", "%s/files/%s" % (G_DRIVE, fid), params={"alt": "media", "supportsAllDrives": "true"}, text=True)
+        elif mt in G_IMAGES:
+            if int(m.get("size") or 0) > G_IMAGE_MAX:
+                raise ValueError("%r is a picture too large to show here (%s MB; the most is %d MB)." % (
+                    m.get("name"), round(int(m.get("size") or 0) / 1048576.0, 1), G_IMAGE_MAX // 1048576))
+            pic = _g(f, "GET", "%s/files/%s" % (G_DRIVE, fid), params={"alt": "media", "supportsAllDrives": "true"}, binary=True)
+            return {"name": m.get("name"), "link": m.get("webViewLink"), "_image": (mt, base64.b64encode(pic).decode()),
+                    "note": "This is a picture: it is attached to this answer for you to look at. If you cannot see pictures, "
+                            "say so plainly instead of guessing what it shows."}
+        elif mt in G_OFFICE:
+            if int(m.get("size") or 0) > G_FILE_MAX:
+                raise ValueError("%r is too large to read here (%s MB; the most is %d MB)." % (
+                    m.get("name"), round(int(m.get("size") or 0) / 1048576.0, 1), G_FILE_MAX // 1048576))
+            blob = _g(f, "GET", "%s/files/%s" % (G_DRIVE, fid), params={"alt": "media", "supportsAllDrives": "true"}, binary=True)
+            ext = G_OFFICE[mt]
+            body = _xlsx_text(blob) if ext == "xlsx" else (EXTRACT("file." + ext, blob) if EXTRACT else None)
+            if not body:
+                raise ValueError("%r has no text that can be read%s." % (m.get("name"), (
+                    ": it looks like a scan, which is pictures of pages" if ext == "pdf" else "")))
         else:
-            raise ValueError("%r is a %s, which cannot be read as text here. Google Docs, Slides and plain text files can." % (
-                m.get("name"), G_NAMES.get(mt, mt or "file")))
+            raise ValueError("%r is a %s, which cannot be read here. Google Docs, Slides, PDFs, Word, Excel and PowerPoint "
+                             "files, pictures and plain text files can." % (m.get("name"), G_NAMES.get(mt, mt or "file")))
         body = body.lstrip("\ufeff")
         cut = len(body) > 24000
         return {"name": m.get("name"), "link": m.get("webViewLink"), "text": body[:24000],
@@ -385,7 +428,52 @@ def _google_run(f, action, p):
         j = _g(f, "POST", "%s/spreadsheets/%s/values/%s:append" % (G_SHEETS, fid, urllib.parse.quote(_g_range(tab), safe="")),
                params={"valueInputOption": "USER_ENTERED", "insertDataOption": "INSERT_ROWS"}, body={"values": rows})
         return {"ok": True, "tab": tab, "added_rows": len(rows), "where": (j.get("updates") or {}).get("updatedRange")}
+    if action == "upload_file":
+        if not FILE_SOURCE:
+            raise RuntimeError("Uploading is not available on this install.")
+        name, mime, blob = FILE_SOURCE(p)
+        if len(blob) > G_FILE_MAX:
+            raise ValueError("%r is too large to upload from here (%s MB; the most is %d MB)." % (
+                name, round(len(blob) / 1048576.0, 1), G_FILE_MAX // 1048576))
+        meta = {"name": (str(p.get("name") or "").strip() or name)[:200]}
+        if p.get("folder_id"):
+            meta["parents"] = [_g_id(p["folder_id"], "folder_id")]
+        mark = "agentos-" + hashlib.sha256(blob[:4096] + str(time.time()).encode()).hexdigest()[:24]
+        body = (("--%s\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n%s\r\n--%s\r\nContent-Type: %s\r\n\r\n" % (
+            mark, json.dumps(meta), mark, mime or "application/octet-stream")).encode() + blob + ("\r\n--%s--\r\n" % mark).encode())
+        return _g_file(_g(f, "POST", G_UPLOAD, params={"uploadType": "multipart", "fields": G_FIELDS, "supportsAllDrives": "true"},
+                          content=body, ctype="multipart/related; boundary=" + mark))
+    if action == "list_events":
+        _g_need(f, G_SCOPE_CAL)
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        params = {"singleEvents": "true", "orderBy": "startTime", "maxResults": max(1, min(int(p.get("limit") or 25), 100)),
+                  "timeMin": _g_time(p.get("from"), "from") if p.get("from") else now}
+        if p.get("to"):
+            params["timeMax"] = _g_time(p["to"], "to")
+        if p.get("query"):
+            params["q"] = str(p["query"])[:200]
+        j = _g(f, "GET", "%s/calendars/primary/events" % G_CAL, params=params)
+        got = [_g_event(e) for e in j.get("items") or [] if e.get("status") != "cancelled"]
+        return {"events": got, "count": len(got), "timezone": j.get("timeZone"), "note": "" if got else "Nothing on the calendar in that time."}
+    if action in ("create_event", "create_event_with_guests"):
+        _g_need(f, G_SCOPE_CAL)
+        body = _g_event_body(p, new=True)
+        params = {}
+        if action == "create_event_with_guests":
+            body["attendees"] = [{"email": x} for x in _g_guests(p.get("guests"))]
+            params["sendUpdates"] = "all"
+        return _g_event(_g(f, "POST", "%s/calendars/primary/events" % G_CAL, params=params, body=body))
     # ---- changes the owner approves first ----
+    if action == "change_event":
+        _g_need(f, G_SCOPE_CAL)
+        eid = _g_eid(p["event_id"]); body = _g_event_body(p, new=False)
+        if not body:
+            raise ValueError("change_event needs at least one of title, start and end, description, location.")
+        return _g_event(_g(f, "PATCH", "%s/calendars/primary/events/%s" % (G_CAL, eid), params={"sendUpdates": "all"}, body=body))
+    if action == "delete_event":
+        _g_need(f, G_SCOPE_CAL)
+        _g(f, "DELETE", "%s/calendars/primary/events/%s" % (G_CAL, _g_eid(p["event_id"])), params={"sendUpdates": "all"})
+        return {"ok": True, "deleted": p["event_id"]}
     if action == "update_cells":
         fid = _g_id(p["file_id"]); rows = _g_rows(p["rows"]); tab = _g_tab(f, fid, p.get("tab"))
         start = str(p["start_cell"]).strip()
@@ -422,6 +510,132 @@ def _google_run(f, action, p):
     raise ValueError("Google Workspace has no action %r." % action)
 
 
+G_NO_CAL = ("Google Calendar was not ticked when the owner signed in, so agents cannot use it. The owner presses Sign in "
+            "again on the Google Workspace card (Connections page) and leaves Calendar ticked.")
+
+
+def _g_need(f, scope):
+    if scope not in (f.get("scopes") or []):
+        raise PermissionError(G_NO_CAL)
+
+
+def _g_eid(v):
+    v = str(v or "").strip()
+    if not re.match(r"^[A-Za-z0-9_-]{5,200}$", v):
+        raise ValueError("event_id must be an id from list_events.")
+    return v
+
+
+def _g_time(v, what):
+    v = str(v or "").strip()
+    if not re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})$", v):
+        raise ValueError("%s must be a full time with its offset, e.g. 2026-01-15T14:00:00-05:00." % what)
+    return v
+
+
+def _g_when(v, what):
+    """A calendar start or end: a full time with offset, or a plain date for an all-day event."""
+    v = str(v or "").strip()
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", v):
+        return {"date": v}
+    return {"dateTime": _g_time(v, what)}
+
+
+def _g_event_body(p, new):
+    body = {}
+    if new or p.get("title") is not None:
+        t = str(p.get("title") or "").strip()
+        if not t:
+            raise ValueError("The event needs a title.")
+        body["summary"] = t[:300]
+    if new or p.get("start") or p.get("end"):
+        if not (p.get("start") and p.get("end")):
+            raise ValueError("Give both start and end (a full time with its offset, or a date for an all-day event).")
+        body["start"], body["end"] = _g_when(p["start"], "start"), _g_when(p["end"], "end")
+        if ("date" in body["start"]) != ("date" in body["end"]):
+            raise ValueError("start and end must both be times or both be dates.")
+        if (body["start"].get("dateTime") or body["start"].get("date")) > (body["end"].get("dateTime") or body["end"].get("date")) \
+                and body["start"].get("dateTime", "Z")[-6:] == body["end"].get("dateTime", "Z")[-6:]:
+            raise ValueError("The event ends before it starts.")
+    for k, to in (("description", "description"), ("location", "location")):
+        if p.get(k) is not None and (new and p.get(k) or not new):
+            body[to] = str(p[k])[:8000]
+    return body
+
+
+def _g_guests(v):
+    if isinstance(v, str):
+        v = [x for x in re.split(r"[,;\s]+", v) if x]
+    if not isinstance(v, list) or not v or len(v) > 50:
+        raise ValueError("guests is a list of 1 to 50 email addresses.")
+    return [_g_email(x) for x in v]
+
+
+def _g_event(e):
+    s, en = e.get("start") or {}, e.get("end") or {}
+    out = {"id": e.get("id"), "title": e.get("summary") or "(no title)", "start": s.get("dateTime") or s.get("date"),
+           "end": en.get("dateTime") or en.get("date"), "link": e.get("htmlLink")}
+    if e.get("location"):
+        out["location"] = e["location"]
+    if e.get("description"):
+        out["description"] = str(e["description"])[:1500]
+    if e.get("attendees"):
+        out["guests"] = [a.get("email") for a in e["attendees"] if a.get("email")][:50]
+    return out
+
+
+def _xlsx_text(data):
+    """The cells of an Excel file as text: one block per tab, one line per row, tabs between cells."""
+    import io
+    import zipfile
+    import html as _html
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+        names = z.namelist()
+
+        def read(n):
+            if n not in names or z.getinfo(n).file_size > 60 * 1024 * 1024:
+                return ""
+            return z.read(n).decode("utf-8", "replace")
+        shared = ["".join(_html.unescape(t) for t in re.findall(r"<t[^>]*>([^<]*)</t>", si))
+                  for si in re.findall(r"<si>(.*?)</si>", read("xl/sharedStrings.xml"), re.S)]
+        titles = [_html.unescape(t) for t in re.findall(r"<sheet\b[^>]*\bname=\"([^\"]*)\"", read("xl/workbook.xml"))]
+        sheets = sorted((n for n in names if re.match(r"xl/worksheets/sheet\d+\.xml$", n)),
+                        key=lambda n: int(re.search(r"(\d+)\.xml$", n).group(1)))
+        out, total = [], 0
+        for i, n in enumerate(sheets[:20]):
+            lines = []
+            for row in re.findall(r"<row\b[^>]*>(.*?)</row>", read(n), re.S)[:2000]:
+                cells = {}
+                for attrs, inner in re.findall(r"<c\b([^>]*?)(?:/>|>(.*?)</c>)", row, re.S):
+                    ref = re.search(r"\br=\"([A-Z]+)\d+\"", attrs)
+                    if not ref:
+                        continue
+                    col = 0
+                    for ch in ref.group(1):
+                        col = col * 26 + ord(ch) - 64
+                    kind = (re.search(r"\bt=\"(\w+)\"", attrs) or [None, ""])[1]
+                    v = re.search(r"<v>([^<]*)</v>", inner or "")
+                    if kind == "s" and v:
+                        val = shared[int(v.group(1))] if v.group(1).isdigit() and int(v.group(1)) < len(shared) else ""
+                    elif kind == "inlineStr":
+                        val = "".join(_html.unescape(t) for t in re.findall(r"<t[^>]*>([^<]*)</t>", inner or ""))
+                    else:
+                        val = _html.unescape(v.group(1)) if v else ""
+                    if col <= 200:
+                        cells[col] = val.replace("\t", " ").replace("\n", " ")
+                if cells:
+                    lines.append("\t".join(cells.get(c, "") for c in range(1, max(cells) + 1)).rstrip())
+            if lines:
+                block = "## %s\n%s" % (titles[i] if i < len(titles) else "Sheet %d" % (i + 1), "\n".join(lines))
+                out.append(block); total += len(block)
+            if total > 200000:
+                break
+        return "\n\n".join(out) or None
+    except Exception:
+        return None
+
+
 def _g_role(v):
     role = {"view": "reader", "viewer": "reader", "reader": "reader", "comment": "commenter", "commenter": "commenter",
             "edit": "writer", "editor": "writer", "writer": "writer"}.get(str(v or "viewer").strip().lower())
@@ -438,7 +652,35 @@ def _g_email(v):
 
 
 def _google_describe(f, action, p):
-    """For the owner's card: the real file's name, and in plain words exactly what would change."""
+    """For the owner's card: the real file's or event's name, and in plain words exactly what would change."""
+    if action in ("create_event_with_guests", "change_event", "delete_event"):
+        _g_need(f, G_SCOPE_CAL)
+        if action == "create_event_with_guests":
+            body = _g_event_body(p, new=True); guests = _g_guests(p.get("guests"))
+            return {"target": "%s (new calendar event)" % body["summary"][:120],
+                    "detail": "Put it on the calendar from %s to %s and invite %s. Google emails each of them an invitation." % (
+                        body["start"].get("dateTime") or body["start"].get("date"), body["end"].get("dateTime") or body["end"].get("date"),
+                        ", ".join(guests)[:200]), "state": {}}
+        ev = _g_event(_g(f, "GET", "%s/calendars/primary/events/%s" % (G_CAL, _g_eid(p.get("event_id")))))
+        target = "%s (calendar event, %s)" % (ev["title"][:120], ev.get("start") or "")
+        told = (" Google tells the %d guest%s." % (len(ev["guests"]), "" if len(ev["guests"]) == 1 else "s")) if ev.get("guests") else ""
+        if action == "delete_event":
+            return {"target": target, "detail": "Remove it from the calendar." + told, "state": {}}
+        body = _g_event_body(p, new=False)
+        if not body:
+            raise ValueError("change_event needs at least one of title, start and end, description, location.")
+        bits = []
+        if "summary" in body:
+            bits.append("rename it to \"%s\"" % body["summary"][:100])
+        if "start" in body:
+            bits.append("move it to %s until %s" % (body["start"].get("dateTime") or body["start"].get("date"),
+                                                     body["end"].get("dateTime") or body["end"].get("date")))
+        if "location" in body:
+            bits.append("set the place to \"%s\"" % body["location"][:100])
+        if "description" in body:
+            bits.append("replace its description")
+        detail = "; ".join(bits)
+        return {"target": target, "detail": detail[0].upper() + detail[1:] + "." + told, "state": {}}
     fid = _g_id(p.get("file_id"))
     m = _g_meta(f, fid)
     if m.get("trashed"):
@@ -483,14 +725,14 @@ def _google_describe(f, action, p):
 CATALOG = {
     "google": {
         "label": "Google Workspace", "category": "Docs & knowledge",
-        "about": "Google Drive, Docs and Sheets: find and read files, create documents and spreadsheets, add rows.",
+        "about": "Google Drive, Docs, Sheets and Calendar: find and read files, create documents and spreadsheets, add rows, see and add events. The same sign-in can power a Gmail mailbox.",
         "oauth": "google", "extra_secrets": ["refresh_token"], "n8n": None,
         "fields": [{"key": "client_id", "label": "Client ID", "placeholder": "...apps.googleusercontent.com"},
                    {"key": "client_secret", "label": "Client secret", "secret": True, "placeholder": "GOCSPX-..."}],
-        "steps": ["In Google Cloud Console (console.cloud.google.com) pick or create a project. Under APIs & Services > Library switch on Google Drive API, Google Docs API and Google Sheets API.",
+        "steps": ["In Google Cloud Console (console.cloud.google.com) pick or create a project. Under APIs & Services > Library switch on Google Drive API, Google Docs API, Google Sheets API and Google Calendar API.",
                   "Under Google Auth Platform (OAuth consent screen), set the app up as External, add the Google account whose Drive this is under Audience > Test users, then press Publish app so the sign-in does not lapse after a week.",
                   "Under Clients (Credentials), create an OAuth client ID of type Web application. Add the redirect address shown below under Authorized redirect URIs. Copy its Client ID and Client secret here.",
-                  "Press Sign in with Google and choose the account whose Drive the agents should use. Google warns that the app is unverified because it is your own: choose Advanced, then continue. Leave every permission ticked."],
+                  "Press Sign in with Google and choose the account whose Drive the agents should use. Google warns that the app is unverified because it is your own: choose Advanced, then continue. Leave Drive, Docs and Sheets ticked. Gmail and Calendar are optional: untick them to keep agents out of those."],
         "base": lambda f: "https://www.googleapis.com",
         "headers": lambda f: _bearer(_google_access(f)),
         "test": ("GET", "/drive/v3/about?fields=user(emailAddress)", lambda j: (j.get("user") or {}).get("emailAddress")),
@@ -499,7 +741,10 @@ CATALOG = {
                             {"query?": "Words to look for", "type?": "doc, sheet, slides, folder or pdf", "folder_id?": "Only inside this folder",
                              "limit?": "How many, up to 100 (25 if left out)"}),
             "file_info": A("GET", "", "A file's name, type, link, owner and when it last changed.", {"file_id": "File id or link"}),
-            "read_file": A("GET", "", "The text of a Google Doc, Google Slides deck or plain text file.", {"file_id": "File id or link"}),
+            "read_file": A("GET", "", "The contents of a file: the text of a Google Doc, Slides deck, PDF, Word, Excel, PowerPoint or plain text file, or the picture itself for an image.", {"file_id": "File id or link"}),
+            "list_events": A("GET", "", "What is on the owner's Google Calendar, soonest first. From now on if no time is given.",
+                             {"from?": "Start, a full time with its offset like 2026-01-15T00:00:00-05:00", "to?": "End, in the same form",
+                              "query?": "Words to look for", "limit?": "How many, up to 100 (25 if left out)"}),
             "sheet_info": A("GET", "", "A spreadsheet's tabs and how big each is. Call before read_sheet.", {"file_id": "Spreadsheet id or link"}),
             "read_sheet": A("GET", "", "The cell values of one tab of a spreadsheet.",
                             {"file_id": "Spreadsheet id or link", "tab?": "Tab name (the first tab if left out)", "cells?": "A range like A1:F50"}),
@@ -513,6 +758,19 @@ CATALOG = {
                              {"file_id": "Spreadsheet id or link", "rows": "List of rows, each a list of cell values", "tab?": "Tab name (the first tab if left out)"}, write=True),
             "append_text": A("POST", "", "Add text to the end of a Google Doc. Nothing existing is changed.",
                              {"file_id": "Document id or link", "text": "Plain text to add"}, write=True),
+            "upload_file": A("POST", "", "Copy a file kept in Agent OS (a project file, or one an agent saved on a task) into Drive. Returns its link.",
+                             {"file": "The file's name", "project?": "The project it is in (name or number)", "task?": "Or the task it was saved on, like ABC-12",
+                              "name?": "Name to give it in Drive", "folder_id?": "Folder to put it in"}, write=True),
+            "create_event": A("POST", "", "Add an event to the owner's Google Calendar with no guests. Nobody is emailed.",
+                              {"title": "Event title", "start": "A full time with its offset like 2026-01-15T14:00:00-05:00, or a date for all day",
+                               "end": "In the same form as start", "description?": "Notes", "location?": "Place or call link"}, write=True),
+            "create_event_with_guests": A("POST", "", "Add an event and invite people. Google emails each guest an invitation.",
+                                          {"title": "Event title", "start": "A full time with its offset, or a date for all day", "end": "In the same form as start",
+                                           "guests": "List of email addresses", "description?": "Notes", "location?": "Place or call link"}, approval=True),
+            "change_event": A("PATCH", "", "Change an existing calendar event's title, time, place or notes. Guests are told.",
+                              {"event_id": "Event id from list_events", "title?": "New title", "start?": "New start (give end too)", "end?": "New end",
+                               "description?": "New notes", "location?": "New place"}, approval=True),
+            "delete_event": A("DELETE", "", "Remove an event from the calendar. Guests are told.", {"event_id": "Event id from list_events"}, approval=True),
             "update_cells": A("PUT", "", "Write rows over existing cells of a spreadsheet, starting at one cell.",
                               {"file_id": "Spreadsheet id or link", "start_cell": "Top-left cell, like A2", "rows": "List of rows, each a list of cell values",
                                "tab?": "Tab name (the first tab if left out)"}, approval=True),
@@ -1039,6 +1297,26 @@ CATALOG = {
 # One-click sign-in apps: they need an app registered with each provider and a sign-in
 # page that returns to this box. Shown on the page so owners know what is coming and
 # what they can use today instead.
+for _n in ("list_events", "create_event", "create_event_with_guests", "change_event", "delete_event"):
+    CATALOG["google"]["actions"][_n]["scope"] = G_SCOPE_CAL
+
+
+def google_events(fields, limit=200, days=45):
+    """Upcoming events for the Bookings page, as {title, start, who}."""
+    _g_need(fields, G_SCOPE_CAL)
+    j = _g(fields, "GET", "%s/calendars/primary/events" % G_CAL, params={
+        "singleEvents": "true", "orderBy": "startTime", "maxResults": max(1, min(int(limit), 250)),
+        "timeMin": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "timeMax": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + days * 86400))})
+    out = []
+    for e in j.get("items") or []:
+        if e.get("status") == "cancelled":
+            continue
+        ev = _g_event(e)
+        out.append({"title": ev["title"], "start": ev["start"], "who": ", ".join(ev.get("guests") or [])[:120]})
+    return out
+
+
 COMING = [
     {"id": "microsoft", "label": "Microsoft 365", "category": "Email & calendar",
      "about": "Outlook, Calendar, OneDrive, SharePoint and Teams with one-click sign-in.",

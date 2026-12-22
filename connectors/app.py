@@ -545,14 +545,57 @@ async def require_auth(request: Request):
 
 
 # --- IMAP helpers -----------------------------------------------------------
-def imap_connect(host: str, port: int, use_ssl: bool, user: str, password: str):
+# A mailbox added "with the Google sign-in" stores this in place of a password. Mail is then read
+# and sent with a short-lived token from the Google Workspace connection, so there is no app
+# password to make, and withdrawing the Google sign-in also closes the mailbox.
+GOOGLE_MAIL_SECRET = "@google-sign-in"
+GOOGLE_NO_MAIL = ("Gmail was not ticked when you signed in with Google. On the Connections page, press Sign in again on the "
+                  "Google Workspace card and leave Gmail ticked.")
+
+
+def _google_fields(scope=None, missing=None):
+    """The saved Google sign-in, checked for a permission. Raises ValueError with a plain reason."""
+    row = _app_row("google")
+    if not row:
+        raise ValueError("Google is not connected. Sign in on the Google Workspace card on the Connections page first.")
+    if scope and scope not in (row["fields"].get("scopes") or []):
+        raise ValueError(missing or "That Google permission was not granted at sign-in.")
+    return row["fields"]
+
+
+def _google_mail_auth(user):
+    """The sign-in string Gmail's mail servers accept in place of a password."""
+    tok = BA._google_access(_google_fields(BA.G_SCOPE_MAIL, GOOGLE_NO_MAIL))
+    return ("user=%s\x01auth=Bearer %s\x01\x01" % (user, tok)).encode()
+
+
+def _imap_open(host, port, use_ssl):
     if use_ssl:
-        ctx = ssl.create_default_context()
-        M = imaplib.IMAP4_SSL(host, port, ssl_context=ctx, timeout=20)
-    else:
-        M = imaplib.IMAP4(host, port, timeout=20)
+        return imaplib.IMAP4_SSL(host, port, ssl_context=ssl.create_default_context(), timeout=20)
+    return imaplib.IMAP4(host, port, timeout=20)
+
+
+def imap_connect(host: str, port: int, use_ssl: bool, user: str, password: str):
+    if password == GOOGLE_MAIL_SECRET:
+        auth = _google_mail_auth(user)
+        M = _imap_open(host, port, use_ssl)
+        M.authenticate("XOAUTH2", lambda _challenge: auth)
+        return M
+    M = _imap_open(host, port, use_ssl)
     M.login(user, password)
     return M
+
+
+def _smtp_login(srv, user, password):
+    if password != GOOGLE_MAIL_SECRET:
+        return srv.login(user, password)
+    import smtplib
+    code, resp = srv.docmd("AUTH", "XOAUTH2 " + base64.b64encode(_google_mail_auth(user)).decode())
+    if code == 334:             # the server is explaining a refusal: finish the exchange to get its answer
+        code, resp = srv.docmd("")
+    if code != 235:
+        raise smtplib.SMTPAuthenticationError(code, resp)
+    return code, resp
 
 
 def imap_error_message(e):
@@ -669,6 +712,56 @@ def add_mailbox(m: MailboxIn, _auth=Depends(require_auth)):
     return {"ok": True, "id": new_id}
 
 
+class GoogleMailboxIn(BaseModel):
+    agent_access: bool = False
+
+
+def _google_mail_state():
+    row = _app_row("google")
+    email = ((row or {}).get("fields") or {}).get("email") or (row or {}).get("connected_as") or ""
+    granted = bool(row) and BA.G_SCOPE_MAIL in (row["fields"].get("scopes") or [])
+    with closing(get_db()) as con:
+        added = bool(email) and any(fernet.decrypt(r[0]).decode() == GOOGLE_MAIL_SECRET for r in con.execute(
+            "SELECT secret FROM mailboxes WHERE lower(email)=?", (email.lower(),)).fetchall())
+    return {"connected": bool(row), "granted": granted, "email": email, "added": added}
+
+
+@app.get("/mailboxes/google")
+def google_mailbox_state(_auth=Depends(require_auth)):
+    """Can the Gmail of the Google sign-in be added as a mailbox, and has it been?"""
+    return _google_mail_state()
+
+
+@app.post("/mailboxes/google")
+def google_mailbox_add(b: GoogleMailboxIn, _auth=Depends(require_auth)):
+    """Add the Gmail of the Google sign-in as a mailbox. No password: it uses that sign-in."""
+    st = _google_mail_state()
+    if not st["connected"]:
+        raise HTTPException(status_code=400, detail="Sign in with Google on the Connections page first (the Google Workspace card).")
+    if not st["granted"]:
+        raise HTTPException(status_code=400, detail=GOOGLE_NO_MAIL)
+    if st["added"]:
+        raise HTTPException(status_code=400, detail="%s is already connected with your Google sign-in." % st["email"])
+    try:
+        M = imap_connect("imap.gmail.com", 993, True, st["email"], GOOGLE_MAIL_SECRET)
+        try:
+            M.logout()
+        except Exception:
+            pass
+    except imaplib.IMAP4.error as e:
+        raise HTTPException(status_code=400, detail="Gmail did not accept the Google sign-in: " + imap_error_message(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail="Could not reach Gmail: " + BA._scrub(str(e), BA.secrets_of("google", _app_row("google")["fields"]))[:200])
+    with closing(get_db()) as con:
+        con.execute("INSERT INTO mailboxes (label, email, provider, imap_host, imap_port, use_ssl, username, secret, created_at, agent_access) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (st["email"], st["email"], "gmail", "imap.gmail.com", 993, 1, st["email"], fernet.encrypt(GOOGLE_MAIL_SECRET.encode()),
+                     datetime.datetime.utcnow().isoformat() + "Z", 1 if b.agent_access else 0))
+        con.commit()
+        new_id = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+    return {"ok": True, "id": new_id, "email": st["email"]}
+
+
 @app.put("/mailboxes/{mid}/agent-access")
 def mailbox_agent_access(mid: int, b: MailboxAccess, _auth=Depends(require_auth)):
     """Owner's switch: may agents read this mailbox and write email for the owner to approve?"""
@@ -772,6 +865,11 @@ BOOKING_PROVIDERS = {
         "label": "Setmore",
         "fields": [{"key": "refresh_token", "label": "Refresh token", "type": "password"}],
         "hint": "Setmore › Settings › Integrations › API/Developer → generate a Refresh Token.",
+    },
+    "google": {
+        "label": "Google Calendar (your Google sign-in)",
+        "fields": [],
+        "hint": "Uses the Google sign-in on the Connections page (Google Workspace card), with Calendar ticked. Nothing to paste here.",
     },
     "ical": {
         "label": "Google / Microsoft / iCal URL",
@@ -983,7 +1081,21 @@ def fetch_ical(secret, now, limit):
     return _upcoming(out, now, limit)
 
 
+def fetch_google_calendar(secret, now, limit):
+    try:
+        f = _google_fields(BA.G_SCOPE_CAL, BA.G_NO_CAL.replace("so agents cannot use it. The owner presses", "so it cannot be read. Press"))
+    except ValueError as e:
+        raise PermissionError(str(e))
+    try:
+        return _upcoming(BA.google_events(f, limit=200), now, limit)
+    except PermissionError:
+        raise
+    except Exception as e:
+        raise ValueError(BA._scrub(str(e), BA.secrets_of("google", f))[:200])
+
+
 BOOKING_FETCH = {
+    "google": fetch_google_calendar,
     "cal_com": fetch_cal_com, "calendly": fetch_calendly, "acuity": fetch_acuity,
     "setmore": fetch_setmore, "ical": fetch_ical,
 }
@@ -8078,6 +8190,8 @@ def _apps_view():
         a["connected"] = bool(r)
         if a.get("oauth"):      # the address the provider sends the owner back to, for them to copy into its console
             a["redirect"] = _google_redirect()
+            sc = ((_app_row(a["id"]) or {}).get("fields") or {}).get("scopes") or []
+            a["granted"] = {"mail": BA.G_SCOPE_MAIL in sc, "calendar": BA.G_SCOPE_CAL in sc}
         if r:
             a.update({"access": r[1], "connected_as": r[2], "in_n8n": bool(r[3]), "n8n_note": r[4],
                       "updated_at": r[5], "last_used_at": r[6]})
@@ -8160,9 +8274,12 @@ def apps_google_callback(code: str = "", state: str = "", error: str = ""):
     if not tok.get("refresh_token"):
         return back("Google did not give a lasting sign-in, so nothing was connected. Open myaccount.google.com/connections, "
                     "remove this app's access, then press Sign in with Google again.")
-    fields = {"client_id": pend["client_id"], "client_secret": pend["client_secret"], "refresh_token": tok["refresh_token"]}
+    granted = [x for x in BA.GOOGLE_SCOPES if x in str(tok.get("scope") or "").split()]
+    fields = {"client_id": pend["client_id"], "client_secret": pend["client_secret"], "refresh_token": tok["refresh_token"],
+              "scopes": granted}
     try:
         who = BA.test("google", fields)
+        fields["email"] = who
     except Exception as e:
         return back("Signed in, but Google Drive did not answer, so nothing was connected: " +
                     BA._scrub(str(e), BA.secrets_of("google", fields))[:300])
@@ -8177,8 +8294,12 @@ def apps_google_callback(code: str = "", state: str = "", error: str = ""):
                     ("google", fernet.encrypt(json.dumps(fields).encode()), pend.get("access") or "write", who, n8n_id, note, now, now))
         con.commit()
     _app_log("google", "sign in", False, "the owner", True, who)
-    return back("Google Workspace is connected (%s). Every agent and Chat can now use Google Drive, Docs and Sheets%s." % (
-        who, "" if pend.get("access") != "read" else ", read only"), ok=True)
+    mail, cal = BA.G_SCOPE_MAIL in granted, BA.G_SCOPE_CAL in granted
+    return back("Google Workspace is connected (%s). Every agent and Chat can now use Google Drive, Docs and Sheets%s%s. %s%s" % (
+        who, " and Calendar" if cal else "", "" if pend.get("access") != "read" else ", read only",
+        "To let agents read this Gmail and write email for you to approve, add it on the Mailboxes page with one press. " if mail
+        else "Gmail was left unticked, so no mailbox can use this sign-in. ",
+        "" if cal else "Calendar was left unticked, so agents cannot see or add events."), ok=True)
 
 
 @app.post("/apps/{app_id}/connect")
@@ -8325,8 +8446,11 @@ def t_connected_apps(a):
             continue
         c = BA.CATALOG[app_id]
         out.append("%s (app: %s) - %s" % (c["label"], app_id, "read and write" if access == "write" else "read only"))
+        have = ((_app_row(app_id) or {}).get("fields") or {}).get("scopes") or [] if c.get("oauth") else None
         for n, x in c["actions"].items():
             if x["write"] and access != "write":
+                continue
+            if x.get("scope") and have is not None and x["scope"] not in have:      # a permission the owner left unticked
                 continue
             ps = ", ".join(k.rstrip("?") + (" (optional)" if k.endswith("?") else "") + ": " + v for k, v in x["params"].items())
             out.append("  - %s%s: %s%s" % (n, " [needs the owner's approval: use propose_action]" if x.get("approval")
@@ -8360,7 +8484,52 @@ def t_app_action(a):
         _app_log(app_id, action, bool(spec and spec["write"]), who, False, msg)
         raise ToolError(msg[:500])
     _app_log(app_id, action, spec["write"], who, True)
+    pic = data.pop("_image", None) if isinstance(data, dict) else None
+    if pic:                     # a picture from the app: hand it to the agent to look at, not as text
+        out = Shown(BA.trim(data))
+        out.images = ((pic[0], pic[1]),)
+        return out
     return BA.trim(data)
+
+
+def _drive_source(p):
+    """A file kept in Agent OS, for upload_file: (name, mime, bytes). From a project, or from a task's saved files."""
+    want = str(p.get("file") or "").strip()
+    if p.get("project"):
+        pid, _pname = _proj_pick({"project": p["project"]})
+        fid, name, _kind, _size, _text = _proj_pick_file(pid, {"file": want})
+        with closing(_proj_db()) as con:
+            b = con.execute("SELECT data FROM project_blobs WHERE file_id=?", (fid,)).fetchone()
+            m = con.execute("SELECT mime FROM project_files WHERE id=?", (fid,)).fetchone()
+        if not b:
+            raise ValueError("That file is no longer in the project.")
+        return name, (m[0] if m and m[0] else "") or _mime_of(name), bytes(b[0])
+    key = str(p.get("task") or "").strip()
+    if not re.match(r"^[A-Za-z0-9-]{1,80}$", key):
+        raise ValueError("Say where the file is: project (its name or number) or task (the key it was saved on, like ABC-12).")
+    with closing(_files_db()) as con:
+        rows = con.execute("SELECT id, name, mime FROM team_files WHERE task_key=?", (key,)).fetchall()
+        hit = [r for r in rows if r[1].lower() == want.lower()] or [r for r in rows if want and want.lower() in r[1].lower()]
+        if len(hit) != 1:
+            raise ValueError(("No file on %s matches '%s'." if not hit else "More than one file on %s matches '%s'.") % (key, want)
+                             + " Files: " + (", ".join(r[1] for r in rows[:40]) or "none"))
+        b = con.execute("SELECT data FROM team_blobs WHERE file_id=?", (hit[0][0],)).fetchone()
+    if not b:
+        raise ValueError("That file's contents are no longer stored.")
+    return hit[0][1], hit[0][2] or _mime_of(hit[0][1]), bytes(b[0])
+
+
+def _mime_of(name):
+    import mimetypes
+    return mimetypes.guess_type(name)[0] or "application/octet-stream"
+
+
+def _drive_extract(name, data):
+    return _proj_extract(name, data)
+
+
+BA.EXTRACT = _drive_extract
+BA.FILE_SOURCE = _drive_source
 
 
 ACTION_PENDING_DAYS = 3
@@ -13560,7 +13729,7 @@ def _mail_send(o):
                 srv.starttls(context=ctx)
                 srv.ehlo()
             try:
-                srv.login(box["username"], pw)
+                _smtp_login(srv, box["username"], pw)
                 srv.send_message(d)
             finally:
                 try:
@@ -17975,7 +18144,7 @@ MCP_TOOLS = {
         "failing now and what has already been fixed (a later run succeeded). Only fix what is still failing.",
         _schema({"limit": {"type": "integer"}})),
     "connected_apps": (t_connected_apps, "all",
-        "The business apps the owner has connected (Google Drive, Docs and Sheets as app google, Notion, Slack, HubSpot, "
+        "The business apps the owner has connected (Google Drive, Docs, Sheets and Calendar as app google, Notion, Slack, HubSpot, "
         "Airtable, Jira, Shopify...) and what you can do in each. Call this first when work involves one of them. This "
         "is the only way to the owner's Google files: never set up a Google sign-in of your own.",
         _schema({"app": {"type": "string", "description": "Optional: one app id, e.g. notion"}}, ())),
@@ -17989,7 +18158,7 @@ MCP_TOOLS = {
     "propose_action": (t_propose_action, "all",
         "Ask the owner to approve one action that can interrupt the business or change what already exists (restart a "
         "network device, install a firmware update; in Google: overwrite cells, replace text, rename, move, trash or "
-        "share a file). They get a card with Approve and Decline; on approval Agent OS runs "
+        "share a file, invite guests to an event, change or delete an event). They get a card with Approve and Decline; on approval Agent OS runs "
         "exactly what you proposed, checks it worked and writes the result on the task. Use when 'now' or a time with "
         "its offset for after hours. connected_apps marks which actions need this.",
         _schema({"app": {"type": "string"}, "action": {"type": "string"},
