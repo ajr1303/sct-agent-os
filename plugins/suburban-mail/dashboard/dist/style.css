@@ -78,3 +78,7 @@
 .sm-smtp-row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
 .sm-smtp-row .sm-input{flex:1;min-width:200px}
 .sm-smtp-row .sm-smtp-port{flex:none;width:120px;min-width:0}
+
+.sm-google{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:0 0 16px;padding:14px 16px;border:1px solid var(--color-primary,#25c9ee);background:rgba(37,201,238,.06)}
+.sm-google>div{flex:1;min-width:260px;display:flex;flex-direction:column;gap:6px}
+.sm-google-t{font-size:14px;font-weight:600}

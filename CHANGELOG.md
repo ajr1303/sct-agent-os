@@ -2,6 +2,24 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.103.0] — 2026-12-22
+
+Google Drive, Docs, Sheets, Calendar and Gmail for every agent
+- Google Workspace is now a business app on the Connections page (it was listed as "coming"). The owner signs in with Google once, through an OAuth app in their own Google Cloud project, and every agent and Chat can use it. The card shows the four setup steps and the exact redirect address to copy.
+- Agents work as the owner's Google account, so new files land in the owner's Drive.
+- Drive, Docs and Sheets, straight away: find files; read a Google Doc, Slides deck, PDF, Word, Excel, PowerPoint or text file; look at a picture; read a spreadsheet's tabs and cells; create a Doc, a Sheet or a folder; upload a file from a project or a task; add rows to the end of a sheet; add text to the end of a Doc.
+- Calendar, straight away: see what is on the calendar and add an event with no guests.
+- Asks the owner first, as a card that names the real file or event and says in plain words what changes: writing over existing cells, replacing text, renaming, moving, trashing and sharing a file; adding an event with guests; changing or deleting an event.
+- Gmail: with Gmail left ticked at sign-in, the Mailboxes page offers to add that address with one press and no app password. It is then an ordinary mailbox: agents read it only if allowed for that mailbox, and every email they write waits for the owner's approval.
+- Bookings has a new provider, "Google Calendar (your Google sign-in)", with nothing to paste.
+- Gmail and Calendar are optional at sign-in. Left unticked, Drive still connects, the calendar actions are hidden from agents and the mailbox cannot be added.
+- "Make read only" stops every change. Each call appears under Recent use.
+- Nothing is saved unless Google hands over a lasting sign-in with Drive access and Drive answers with it. The keys are stored encrypted, never shown again and never given to an agent. The Gmail mailbox stores no password.
+- When the sign-in lapses or is withdrawn, agents are told where the owner signs in again instead of getting a raw error.
+- Agents are told to use this connection and not the engine's own `google-workspace` skill, which would work for one agent only and outside these controls.
+- Limits: 25 MB for a file read or uploaded, 4 MB for a picture; scanned PDFs and old-format .doc and .xls files are not read. The login is not copied into n8n (n8n signs in to Google by itself).
+- Build check: a test runs sign-in, reading, files, uploads, calendar, the Gmail mailbox, each approval and the limits against a stand-in for Google.
+
 ## [0.102.8] — 2026-12-21
 
 "About your business" holds ten times as much

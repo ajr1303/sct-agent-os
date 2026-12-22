@@ -1501,6 +1501,64 @@ use it (tools `connected_apps`, `app_action`, `app_get`), and n8n has the same l
 `connectors/business_apps.py` (fields, how requests are signed, a test call, the actions, and
 the n8n credential type).
 
+
+## Connecting Google Drive, Docs, Sheets, Calendar and Gmail
+
+Google Workspace is on the **Connections** page like the other business apps, but it connects by
+the owner signing in with Google, not by pasting a key. Agents then work as that Google account:
+they see what it sees, and files they create land in its Drive.
+
+**Once, in Google Cloud Console** (console.cloud.google.com), signed in with any Google account
+the owner controls:
+
+1. Pick or create a project. Under **APIs & Services > Library** switch on **Google Drive API**,
+   **Google Docs API**, **Google Sheets API** and **Google Calendar API**. (Gmail needs no API
+   switched on: mail is read and sent through Gmail's own mail servers.)
+2. Under **Google Auth Platform** (the OAuth consent screen) set the app up as **External**. Under
+   **Audience** add the Google account whose Drive this is as a **Test user**, then press
+   **Publish app**. While an app is left in Testing, Google ends each sign-in after seven days.
+3. Under **Clients** create an **OAuth client ID** of type **Web application**. Under **Authorized
+   redirect URIs** add the address the Google Workspace card shows (it ends in
+   `/api/connectors/apps/google/callback`).
+
+**Then, on the Connections page:** open the Google Workspace card, paste the Client ID and Client
+secret, choose what agents may do, and press **Sign in with Google**. Choose the account whose
+Drive the agents should use. Google warns that the app is unverified because it is the owner's
+own: choose **Advanced**, then continue. Leave Drive, Docs and Sheets ticked. **Gmail and
+Calendar are optional**: untick either to keep Agent OS out of it. You land back on Connections
+with "Google Workspace is connected (address)" and a line saying which of the two were granted.
+
+**Gmail.** Granting it does nothing by itself. On the **Mailboxes** page a strip offers "Add
+(address) with your Google sign-in": one press, no app password. From then on it is an ordinary
+mailbox: agents read it only if you allow that for the mailbox, and every email they write waits
+in the outbox for your approval. **Calendar.** Agents can use it straight away (below). To see
+it on the **Bookings** page as well, connect the provider "Google Calendar (your Google sign-in)".
+
+**What agents can do**
+
+| Runs straight away | Asks the owner first (a card on Tasks) |
+|---|---|
+| Find files; read a Doc, Slides deck, PDF, Word, Excel, PowerPoint or text file; look at a picture | Write over existing cells |
+| Read a spreadsheet's tabs and cells | Replace text in a Doc |
+| Create a Doc, a Sheet or a folder | Rename or move a file |
+| Upload a file from a project or a task to Drive | Trash a file (restorable for 30 days) |
+| Add rows to the end of a sheet; add text to the end of a Doc | Share a file with someone |
+| See the calendar; add an event with no guests | Add an event with guests (Google emails them) |
+| | Change or delete a calendar event |
+
+**Make read only** on the card stops every change. **Recent use** lists each call. **Disconnect**
+removes the sign-in from this box; the owner can also withdraw it at myaccount.google.com/connections.
+
+**If it stops working.** "The Google sign-in has expired or was withdrawn": press **Sign in
+again** on the card. If that happens every week, the Google Cloud app is still in Testing: publish
+it. "That Google API is not switched on": finish step 1. "Calendar (or Gmail) was not ticked":
+sign in again and leave it ticked. Limits: a file read or uploaded can be up to 25 MB and a
+picture up to 4 MB; a scanned PDF has no text to read; old-format .doc and .xls files are not
+read (save them as .docx or .xlsx, or open them in Google Docs or Sheets).
+
+The engine also ships a `google-workspace` skill with its own sign-in. Do not use it here: it
+works for one agent only and skips the read-only switch, the approvals and Recent use.
+
 ## Social
 
 Posting is done by Postiz, which runs under the compose profile `social` (containers

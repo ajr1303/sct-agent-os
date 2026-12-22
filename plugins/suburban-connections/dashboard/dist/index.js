@@ -170,7 +170,8 @@
       s = useState("all"); var cat = s[0], setCat = s[1];
       s = useState("");    var q = s[0], setQ = s[1];
 
-      function load() { return api("/apps").then(function (x) { setD(x); setErr(null); }).catch(function (e) { setErr(String(e.message || e)); }); }
+      // Coming back from a sign-in, the server says once how it went.
+      function load() { return api("/apps").then(function (x) { setD(x); setErr(x.error || null); if (x.message) setMsg(x.message); }).catch(function (e) { setErr(String(e.message || e)); }); }
       useEffect(function () { load(); }, []);
 
       function call(name, path, opts) {
@@ -182,6 +183,14 @@
         setOpen(a.id); setF({}); setErr(null); setMsg(null);
         setAccess(a.read_only || !a.has_writes ? "read" : (a.access || "write"));
       }
+      function signIn(a) {
+        // Leaves this page for the provider's own sign-in; it sends the owner back here afterwards.
+        setBusy("connect:" + a.id); setErr(null); setMsg(null);
+        api("/apps/" + a.id + "/signin", { method: "POST", body: JSON.stringify({ fields: f, access: access }) })
+          .then(function (x) { if (x && x.url) window.location.href = x.url; else setBusy(""); })
+          .catch(function (e) { setBusy(""); setErr(String(e.message || e)); });
+      }
+      function copyText(t) { try { navigator.clipboard.writeText(t).then(function () { setMsg("Copied the redirect address."); }); } catch (e) {} }
       function submit(a) {
         call("connect:" + a.id, "/apps/" + a.id + "/connect", { method: "POST", body: JSON.stringify({ fields: f, access: access }) })
           .then(function (x) { if (x) { setOpen(null); setF({}); } });
@@ -202,6 +211,12 @@
       function form(a) {
         return h("div", { className: "cx-form" },
           h("ol", { className: "cx-steps" }, a.steps.map(function (t, i) { return h("li", { key: i }, t); })),
+          a.oauth ? (a.redirect ? h("div", { className: "cx-field" },
+            h("span", null, "Redirect address to add in Google Cloud Console"),
+            h("div", { className: "cx-redirect" },
+              h("code", null, a.redirect),
+              h("button", { type: "button", className: "cx-btn", onClick: function () { copyText(a.redirect); } }, "Copy")))
+            : h("div", { className: "cx-msg cx-bad" }, "This server has no public dashboard address yet, which " + a.label + " needs to send you back here after you sign in.")) : null,
           a.fields.map(function (fl) {
             return h("label", { key: fl.key, className: "cx-field" },
               h("span", null, fl.label + (fl.optional ? " (optional)" : "")),
@@ -213,14 +228,19 @@
           a.has_writes && !a.read_only ? h("fieldset", { className: "cx-access" },
             h("legend", null, "What agents may do"),
             h("label", null, h("input", { type: "radio", name: "acc-" + a.id, checked: access === "write", onChange: function () { setAccess("write"); } }),
-              " Read and make changes (" + a.actions.filter(function (x) { return x.write; }).map(function (x) { return x.name.replace(/_/g, " "); }).join(", ") + ")"),
+              a.oauth ? " Read, create and add; other changes ask you first"
+                : " Read and make changes (" + a.actions.filter(function (x) { return x.write; }).map(function (x) { return x.name.replace(/_/g, " "); }).join(", ") + ")"),
             h("label", null, h("input", { type: "radio", name: "acc-" + a.id, checked: access === "read", onChange: function () { setAccess("read"); } }),
               " Read only")) : h("div", { className: "cx-dim" }, "Agents can only read from " + a.label + "."),
-          h("div", { className: "cx-dim" }, "The login is checked with " + a.label + " before it is saved, stored encrypted on this box, and never shown again. " +
+          a.oauth ? h("div", { className: "cx-dim" }, "Creating a new file, uploading one, adding rows or text, and adding a calendar event with no guests happen straight away. Overwriting, renaming, moving, trashing, sharing, inviting guests, and changing or deleting an event each come to you for approval first. Email is never sent from here: a Gmail mailbox is added on the Mailboxes page, where every email waits for your approval. " +
+              "The sign-in is checked with " + a.label + " before it is saved and is stored encrypted on this box. You can withdraw it at any time here, or at myaccount.google.com/connections.")
+            : h("div", { className: "cx-dim" }, "The login is checked with " + a.label + " before it is saved, stored encrypted on this box, and never shown again. " +
             (d.n8n_connected ? "It is also saved in n8n so workflows can use it." : "Connect n8n on the Automations page to have it saved there too.")),
           h("div", { className: "cx-acts" },
             h("button", { type: "button", className: "cx-btn", onClick: function () { setOpen(null); setF({}); } }, "Cancel"),
-            h("button", { type: "button", className: "cx-btn cx-primary", disabled: busy === "connect:" + a.id,
+            a.oauth ? h("button", { type: "button", className: "cx-btn cx-primary", disabled: busy === "connect:" + a.id || !a.redirect,
+              onClick: function () { signIn(a); } }, busy === "connect:" + a.id ? "Opening Google…" : "Sign in with Google")
+            : h("button", { type: "button", className: "cx-btn cx-primary", disabled: busy === "connect:" + a.id,
               onClick: function () { submit(a); } }, busy === "connect:" + a.id ? "Checking…" : (a.connected ? "Save" : "Connect"))));
       }
 
@@ -237,6 +257,9 @@
           a.connected ? h("div", { className: "cx-dim" }, "As " + (a.connected_as || "?") + " · last used " + when(a.last_used_at) +
             (a.in_n8n ? " · in n8n" : "")) : null,
           a.connected && a.n8n_note && !a.in_n8n ? h("div", { className: "cx-dim" }, a.n8n_note) : null,
+          a.connected && a.granted ? h("div", { className: "cx-dim" },
+            (a.granted.calendar ? "Calendar: on. Add it on the Bookings page to see it there too. " : "Calendar: left unticked at sign-in. ") +
+            (a.granted.mail ? "Gmail: allowed. Add the mailbox on the Mailboxes page to use it." : "Gmail: left unticked at sign-in.")) : null,
           isOpen ? form(a) : h("div", { className: "cx-acts cx-left" },
             a.connected ? [
               h("button", { key: "t", type: "button", className: "cx-btn", disabled: busy === "test:" + a.id,
@@ -244,7 +267,7 @@
               a.has_writes && !a.read_only ? h("button", { key: "a", type: "button", className: "cx-btn", disabled: busy === "acc:" + a.id,
                 onClick: function () { call("acc:" + a.id, "/apps/" + a.id + "/access", { method: "POST", body: JSON.stringify({ access: a.access === "read" ? "write" : "read" }) }); } },
                 a.access === "read" ? "Allow changes" : "Make read only") : null,
-              h("button", { key: "e", type: "button", className: "cx-btn", onClick: function () { startConnect(a); } }, "Change login"),
+              h("button", { key: "e", type: "button", className: "cx-btn", onClick: function () { startConnect(a); } }, a.oauth ? "Sign in again" : "Change login"),
               h("button", { key: "x", type: "button", className: "cx-btn", disabled: busy === "rm:" + a.id,
                 onClick: function () { if (window.confirm("Disconnect " + a.label + "? Agents and n8n lose access. Nothing changes in " + a.label + ".")) call("rm:" + a.id, "/apps/" + a.id, { method: "DELETE" }); } }, "Disconnect")
             ] : h("button", { type: "button", className: "cx-btn cx-primary", onClick: function () { startConnect(a); } }, "Connect")));
