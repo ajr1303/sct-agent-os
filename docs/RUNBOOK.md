@@ -1502,6 +1502,53 @@ use it (tools `connected_apps`, `app_action`, `app_get`), and n8n has the same l
 the n8n credential type).
 
 
+## The owner's browser (the Agent OS extension)
+
+For websites with no app in the catalog and no login the owner wants in the vault. The owner
+links their own Chrome; agents then work with it in one of two ways.
+
+**Install and link.** Connections, **Your browser**, **Link a browser** shows a one-time code
+(10 minutes, one browser, void after 8 wrong tries) and the steps: download
+`/api/connectors/browser/extension.zip` (the files in `connectors/browser-extension/`), unzip,
+`chrome://extensions`, Developer mode, Load unpacked. In the extension's popup the owner types
+the dashboard address and the code. The extension gets its own token; only a hash is stored
+(`browser_links`). The extension calls `/api/connectors/browser/ext/…`, which nginx lets
+through without a dashboard session because the token is the check. On a box behind
+Cloudflare Access the owner must be signed in to the dashboard in that Chrome (the extension
+sends the browser's cookies for that address).
+
+**Send this page** (the default). Agents cannot use the browser. The owner opens a page,
+presses the extension, picks the waiting task and presses Send this page: the page's text
+(40,000 characters at most) and a picture of what is on screen are stored in `browser_pages`.
+"That's all. Tell the agent" posts one comment on the task, sets it back to to-do, closes the
+question card and starts the agent. The agent reads the pages with `browser_pages`. A page
+sent with no task can be read by the agents ticked for that browser. Pages are kept 30 days.
+
+**Agents use it.** Chosen per browser on the Connections page, with the agents who may. In the
+extension the owner shares each site while on it: look, or look and click for an hour or
+until midnight. Chrome's own per-site permission is requested at that moment, so the
+extension cannot reach a site that was not shared. Agents call `owner_browser` (status, open,
+tabs, read, click, type, scroll, close). They get a window of their own (6 tabs at most) and
+cannot address the owner's tabs. Each step is queued in `browser_cmds`, picked up by the
+extension's check-in (held up to 20 s) and answered within 40 s, or the agent is told the
+browser did not answer. `BROWSER_CMDS_PER_HOUR` (default 240) caps use per browser.
+
+**Always closed.** Sites not shared; the dashboard, team and automations addresses (checked
+by the server and by the extension); password, one-time-code and card fields (not read, not
+typed into); file pickers; anything that is not http or https. There is no picture of a tab in
+this mode: Chrome allows `captureVisibleTab` only after the owner's own click.
+
+**Stopping.** Pause in the extension (agents refused, their window closed), switch the
+browser back to Send this page, or Remove it (token dead at once, sent pages deleted).
+
+**When it does not work.** "Offline" on the card: Chrome is closed, the computer is asleep, or
+the extension is off; it checks in every 30 seconds. "Sign in to your Agent OS dashboard in
+this browser": the box is behind Cloudflare Access and the session there ran out. An agent
+told a site is not shared: the owner opens that exact site (the host must match; `app.x.com`
+and `x.com` are different) and shares it. After an Agent OS update that changes the
+extension, download it again and press the reload arrow on `chrome://extensions`; the card
+shows the version each browser runs.
+
 ## Connecting Google Drive, Docs, Sheets, Calendar and Gmail
 
 Google Workspace is on the **Connections** page like the other business apps, but it connects by

@@ -62,3 +62,13 @@
 
 .cx-redirect{text-transform:none;letter-spacing:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .cx-redirect code{flex:1;min-width:0;white-space:nowrap;overflow-x:auto;font-size:12px;padding:7px 9px;border:1px solid var(--color-border,rgba(255,255,255,.22));background:rgba(255,255,255,.05);color:inherit;user-select:all}
+
+/* Your browser */
+.cx-browsers .cx-ticks{display:flex;flex-wrap:wrap;gap:6px 18px}
+.cx-browsers .cx-tick{max-width:none}
+.cx-grid-wide{grid-template-columns:repeat(auto-fill,minmax(360px,1fr))}
+.cx-link{color:var(--color-primary,#25c9ee);text-decoration:underline}
+.cx-code{font:600 15px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.08em;padding:3px 8px;border:1px solid var(--color-primary,#25c9ee);color:#fff;background:#081019}
+.cx-danger{border-color:rgba(255,122,115,.6);color:#ffb3ae}
+.cx-mini{padding:3px 9px;font-size:12px;margin-left:auto}
+@media (max-width:640px){.cx-grid-wide{grid-template-columns:1fr}}

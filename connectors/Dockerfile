@@ -9,6 +9,8 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh
 COPY app.py designs.py business_apps.py mcp_config.py store_agent_models.py backup_tool.py agent_templates.json ./
 # Scripts a computer downloads to report its resources and backups to My devices.
 COPY reporter ./reporter
+# The Chrome extension the owner downloads from the Connections page to link their browser.
+COPY browser-extension ./browser-extension
 ENV CONNECTORS_DB=/data/connectors.db
 EXPOSE 8000
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
