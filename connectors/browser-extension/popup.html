@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Agent OS</title><link rel="stylesheet" href="popup.css"></head>
+<body>
+<header><img src="icon-48.png" alt="" width="28" height="28"><div><h1>Agent OS</h1><div id="who" class="dim"></div></div></header>
+<div id="msg" role="status" hidden></div>
+
+<section id="pair" hidden>
+  <p>Link this Chrome to your Agent OS. On the dashboard open <b>Connections</b>, press <b>Link a browser</b>, and type the code it shows.</p>
+  <label>Your Agent OS address<input id="base" type="url" placeholder="https://agent-os.example.com" autocomplete="off" spellcheck="false"></label>
+  <label>Code<input id="code" type="text" placeholder="ABCD-EFGH" autocomplete="off" spellcheck="false" maxlength="12"></label>
+  <label>Name for this browser<input id="pname" type="text" placeholder="Office desktop" maxlength="60"></label>
+  <button id="link" class="primary">Link this browser</button>
+  <p class="dim">Chrome will ask to let this extension reach that one address. Nothing is shared with agents until you choose it here.</p>
+</section>
+
+<section id="main" hidden>
+  <div id="modebox" class="box"></div>
+  <div id="pausebox" hidden><button id="pause"></button></div>
+
+  <h2>Send this page</h2>
+  <p class="dim" id="sendhint">Sends this page's text and a picture of what is on screen to your agents. Nothing else in this browser is sent.</p>
+  <label>For which task<select id="task"><option value="">No task. Keep it for my agents to read.</option></select></label>
+  <button id="send" class="primary">Send this page</button>
+  <div id="sent" hidden><span id="sentline"></span> <button id="done">That's all. Tell the agent</button></div>
+
+  <div id="drive" hidden>
+    <h2>This site</h2>
+    <div id="site" class="box"></div>
+    <div id="sitebtns"></div>
+    <h2>Sites you share with agents</h2>
+    <div id="sites"></div>
+  </div>
+
+  <footer><a id="open" href="#">Open Connections</a><button id="unlink" class="quiet">Unlink this browser</button></footer>
+</section>
+<script src="shared.js"></script><script src="popup.js"></script>
+</body></html>

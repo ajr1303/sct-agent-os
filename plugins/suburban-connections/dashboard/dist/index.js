@@ -158,6 +158,96 @@
         })) : null);
     }
 
+    // ---- Your browser: a Chrome linked through the Agent OS extension. Each one is either
+    // "Send this page" (agents cannot touch it; the owner sends pages) or "Agents use it"
+    // (named agents work in their own window, on sites the owner shares in the extension).
+    function Browsers() {
+      var s;
+      s = useState(null); var d = s[0], setD = s[1];
+      s = useState("");   var err = s[0], setErr = s[1];
+      s = useState("");   var msg = s[0], setMsg = s[1];
+      s = useState(null); var code = s[0], setCode = s[1];
+      s = useState(false); var how = s[0], setHow = s[1];
+      function load() { api("/browser").then(setD).catch(function (e) { setErr(String(e.message || e)); }); }
+      useEffect(function () { load(); var t = setInterval(load, 10000); return function () { clearInterval(t); }; }, []);
+      function act(path, opts, good) {
+        setErr(""); setMsg("");
+        return api(path, opts).then(function (x) { if (x && x.links) setD(x); setMsg(good || ""); return x; }).catch(function (e) { setErr(String(e.message || e)); });
+      }
+      if (!d) return h("div", { className: "cx-vault" }, h("div", { className: "cx-h2" }, "Your browser"), err ? h("div", { className: "cx-msg cx-bad", role: "alert" }, err) : h("div", { className: "cx-dim" }, "Loading…"));
+      function link() { act("/browser/pair", { method: "POST" }).then(function (x) { if (x && x.code) { setCode(x.code); setHow(true); } }); }
+      function setMode(l, mode) {
+        if (mode === l.mode) return;
+        if (mode === "drive" && !window.confirm("Let agents use \"" + l.name + "\"?\n\nThe agents you tick below will be able to open the sites you share in the extension, signed in as you, in a window of their own. " +
+          "They can read those sites. They can click and type only where you allow it in the extension, for the time you choose. They never get your passwords, and Agent OS's own pages stay closed to them.")) return;
+        act("/browser/" + l.id, { method: "POST", body: JSON.stringify({ mode: mode }) }, mode === "drive" ? "Agents may now use " + l.name + ". Tick who, then share sites in the extension." : l.name + " is back on Send this page. Agents cannot use it.");
+      }
+      function toggle(l, id) {
+        var has = l.agents.indexOf(id) !== -1, next = has ? l.agents.filter(function (x) { return x !== id; }) : l.agents.concat([id]);
+        act("/browser/" + l.id, { method: "POST", body: JSON.stringify({ agents: next }) });
+      }
+      var people = [{ id: "chat", name: "The chat assistant" }].concat(d.agents || []);
+      var steps = h("ol", { className: "cx-steps" },
+        h("li", null, h("a", { href: "/api/connectors/browser/extension.zip", className: "cx-link" }, "Download the extension"), " and unzip it. Keep the folder; Chrome runs it from there."),
+        h("li", null, "In Chrome open ", h("b", null, "chrome://extensions"), ", turn on ", h("b", null, "Developer mode"), " (top right), press ", h("b", null, "Load unpacked"), " and choose the unzipped ", h("b", null, "agent-os-browser"), " folder."),
+        h("li", null, "Press the Agent OS icon in Chrome's toolbar (under the puzzle piece if it is hidden). Type this address: ", h("b", null, window.location.origin),
+          code ? [" and this code: ", h("b", { key: "c", className: "cx-code" }, code), " (good for 10 minutes, for one browser)."] : ". Then press Link a browser here for a code."),
+        h("li", null, "The browser starts on Send this page. Nothing is shared with agents until you choose it."));
+      return h("div", { className: "cx-vault cx-browsers" },
+        h("div", { className: "cx-h2" }, "Your browser"),
+        h("div", { className: "cx-sub" }, "For websites with no app to connect and no login you want to hand over. Link your own Chrome with the Agent OS extension. " +
+          "Then either send a page to a task yourself, or let the agents you choose use the sites you share, signed in as you."),
+        msg ? h("div", { className: "cx-msg cx-good", role: "status" }, msg) : null,
+        err ? h("div", { className: "cx-msg cx-bad", role: "alert" }, err) : null,
+        h("div", { className: "cx-acts cx-left" },
+          h("button", { type: "button", className: "cx-btn cx-primary", onClick: link }, d.links.length ? "Link another browser" : "Link a browser"),
+          h("button", { type: "button", className: "cx-btn", "aria-expanded": how, onClick: function () { setHow(!how); } }, how ? "Hide the steps" : "How to install the extension")),
+        how ? h("div", { className: "cx-card" }, steps) : null,
+        d.links.length ? h("div", { className: "cx-grid cx-grid-wide" }, d.links.map(function (l) {
+          var drive = l.mode === "drive";
+          return h("div", { key: l.id, className: "cx-card" + (l.online ? " cx-on" : "") },
+            h("div", { className: "cx-top" },
+              h("div", { className: "cx-logo", "aria-hidden": "true" }, "CH"),
+              h("div", { className: "cx-meta" }, h("div", { className: "cx-name" }, l.name),
+                h("div", { className: "cx-cat" }, (l.online ? "Online now" : "Offline. Last seen " + when(l.last_seen)) + (l.version ? " · extension " + l.version : "")),
+                l.version && d.extension_version && l.version !== d.extension_version ? h("div", { className: "cx-hint" }, "A newer extension (" + d.extension_version + ") came with this Agent OS. Download it again and reload it in Chrome.") : null),
+              h("span", { className: "cx-badge" + (l.online ? "" : " cx-badge-soon") }, l.online ? (l.paused ? "Paused" : "Online") : "Offline")),
+            h("div", { className: "cx-chips", role: "group", "aria-label": "How " + l.name + " is used" },
+              h("button", { type: "button", className: "cx-chip" + (!drive ? " cx-chip-on" : ""), "aria-pressed": !drive, onClick: function () { setMode(l, "send"); } }, "Send this page"),
+              h("button", { type: "button", className: "cx-chip" + (drive ? " cx-chip-on" : ""), "aria-pressed": drive, onClick: function () { setMode(l, "drive"); } }, "Agents use it")),
+            h("div", { className: "cx-about" }, drive
+              ? "Agents you tick can open the sites you share in the extension, in a window of their own, and read them. They click and type only where you allow it there, for as long as you choose."
+              : "Agents cannot use this browser. When one needs a page, open it and press Send this page in the extension. They get the page's text and a picture of it."),
+            h("div", { className: "cx-hint" }, drive ? "Who may use it" : "Who may read pages you send without picking a task"),
+            h("div", { className: "cx-ticks" }, people.map(function (a) {
+              return h("label", { key: a.id, className: "cx-tick" },
+                h("input", { type: "checkbox", checked: l.agents.indexOf(a.id) !== -1, onChange: function () { toggle(l, a.id); } }), h("span", null, a.name));
+            })),
+            drive ? h("div", { className: "cx-hint" }, "Sites shared in the extension") : null,
+            drive ? (l.sites.length ? h("div", { className: "cx-log" }, l.sites.map(function (x) {
+              return h("div", { key: x.host, className: "cx-row" }, h("span", null, x.host), h("span", { className: "cx-why" }, x.now === "act" ? "look, click and type until " + new Date(x.until).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "look only"));
+            })) : h("div", { className: "cx-dim" }, "None yet. Open a site in that Chrome, press the Agent OS icon and choose what agents may do there.")) : null,
+            h("div", { className: "cx-acts" },
+              h("button", { type: "button", className: "cx-btn cx-danger", onClick: function () {
+                if (window.confirm("Remove " + l.name + "? The extension stops working at once and pages it sent are deleted. You can link it again later.")) act("/browser/" + l.id, { method: "DELETE" }, "Removed.");
+              } }, "Remove")));
+        })) : null,
+        (d.pages || []).length ? h("div", { className: "cx-hint" }, "Pages you sent (kept 30 days)") : null,
+        (d.pages || []).length ? h("div", { className: "cx-log" }, d.pages.slice(0, 15).map(function (x) {
+          return h("div", { key: x.id, className: "cx-row" },
+            h("span", { className: "cx-when" }, when(x.at)),
+            h("span", null, x.title + " · " + x.host + (x.task ? " · for " + x.task : "")),
+            h("button", { type: "button", className: "cx-btn cx-mini", onClick: function () { act("/browser/pages/" + x.id, { method: "DELETE" }, "Deleted."); } }, "Delete"));
+        })) : null,
+        (d.activity || []).length ? h("div", { className: "cx-hint" }, "What agents did in your browser") : null,
+        (d.activity || []).length ? h("div", { className: "cx-log" }, d.activity.slice(0, 20).map(function (x, i) {
+          return h("div", { key: i, className: "cx-row" + (x.ok ? "" : " cx-row-bad") },
+            h("span", { className: "cx-when" }, when(x.at)),
+            h("span", null, (x.who || "agent") + " · " + x.action + (x.host ? " · " + x.host : "") + " · " + x.browser),
+            x.ok ? null : h("span", { className: "cx-why" }, x.note || (x.state === "expired" ? "no answer" : "refused")));
+        })) : null);
+    }
+
     function Connections() {
       var s;
       s = useState(null);  var d = s[0], setD = s[1];
@@ -280,6 +370,7 @@
         msg ? h("div", { className: "cx-msg cx-good", role: "status" }, msg) : null,
         err ? h("div", { className: "cx-msg cx-bad", role: "alert" }, err) : null,
         h(Vault),
+        h(Browsers),
         h("div", { className: "cx-h2" }, "Business apps"),
         h("div", { className: "cx-bar" },
           h("input", { className: "cx-in cx-search", type: "search", placeholder: "Search apps", "aria-label": "Search apps", value: q,

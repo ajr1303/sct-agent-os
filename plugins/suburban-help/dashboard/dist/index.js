@@ -25,7 +25,7 @@
       ["/usage", "Usage", "How much AI each provider and agent has used, and what it cost."],
       ["/ai-models", "AI models", "Choose the AI model, connect providers, and see advice on cheaper or stronger models."],
       ["/devices", "My devices", "Your computers, network and monitoring, and the backups running on each machine."],
-      ["/connections", "Connections", "Connect the business apps, mailboxes and booking tools your agents may use."],
+      ["/connections", "Connections", "Connect the business apps, mailboxes and booking tools your agents may use, and link your own Chrome so you can send a page to a task or let agents use sites you share."],
       ["/backups", "Backups", "Nightly copies of everything, and how to keep one off this server."],
       ["/security", "Account", "Your name and password, two-step sign-in, and a few switches for how the team behaves."]
     ];

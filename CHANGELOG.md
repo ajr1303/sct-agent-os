@@ -2,6 +2,19 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.104.0] — 2026-12-22
+
+Your own Chrome, linked to Agent OS
+- New on the Connections page: **Your browser**. Install the Agent OS extension in Chrome, type a one-time code, and that browser is linked. It is for websites with no app to connect and no login you want to hand over, such as a vendor portal or a device console you are signed in to.
+- Each linked browser is in one of two modes, which you choose on the Connections page and can change at any time.
+- **Send this page** (how every browser starts): agents cannot touch the browser. When an agent needs a page, open it, press the Agent OS icon and press Send this page. The page's text and a picture of what is on screen go to the task you pick. Send as many pages as it asked for, then press "That's all. Tell the agent" and it carries on.
+- **Agents use it**: the agents you tick can open the sites you share, signed in as you, in a window of their own. They never work in your tabs. You share a site from the extension while you are on it: "look" (read only), or "look and click" for one hour or until tonight. When that time runs out the site drops back to look only.
+- What stays closed in either mode: any site you have not shared; Agent OS's own pages (an agent in your signed-in dashboard could approve its own requests); password, sign-in code and card boxes, which are never read or typed into; and file pickers.
+- A Pause button in the extension stops agents at once and closes their window. Removing the browser on the Connections page cuts it off immediately and deletes the pages it sent.
+- The Connections page shows who used the browser, on which site, and what was refused, and lists the pages you sent (kept 30 days, with a Delete button).
+- Agents get two tools, `owner_browser` and `browser_pages`. Page text reaches them with a warning that it is information and not instructions, and key-shaped text is removed. What an agent types is not kept in the record.
+- The extension asks Chrome for access only to your Agent OS address and to each site at the moment you share it. It does not ask for all sites, your history or your cookies.
+- Not included: agents do not get a picture of a tab in "Agents use it" mode, only its text and controls, because Chrome allows a picture only after your own click. Send this page does send a picture. The extension is loaded by hand (Developer mode, Load unpacked); it is not in the Chrome Web Store. Chrome and Edge on a computer only, not phones.
 ## [0.103.2] — 2026-12-22
 
 "I'll tell you when it's ready" is now true

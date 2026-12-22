@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Agent OS Browser",
+  "version": "1.0.0",
+  "description": "Links this Chrome to your Agent OS. Send a page to a task, or let the agents you choose use the sites you share.",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "scripting", "alarms", "activeTab"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "background": { "service_worker": "sw.js" },
+  "action": { "default_popup": "popup.html", "default_title": "Agent OS" },
+  "icons": { "16": "icon-16.png", "48": "icon-48.png", "128": "icon-128.png" }
+}
