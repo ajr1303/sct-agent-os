@@ -17,7 +17,10 @@ const AOS = {
     }
     return best;
   },
-  origins(host) { return ["*://" + host + "/*"]; },
+  // One pattern per scheme. Chrome only grants a pattern that fits inside a single entry of the
+  // manifest's optional_host_permissions ("https://*/*", "http://*/*"); "*://host/*" fits neither
+  // and is refused outright, before any prompt.
+  origins(host) { return ["https://" + host + "/*", "http://" + host + "/*"]; },
   async call(path, body, c, signal) {
     c = c || await AOS.cfg();
     let r;
