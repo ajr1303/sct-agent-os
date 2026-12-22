@@ -6,7 +6,14 @@ the default profile's config.yaml (all tools) and, for automation agents, in
 their profile config (n8n tools only). Leaves every other key alone, keeps the
 file's owner and mode, backs the file up once before the first change, and does
 nothing when the entry is already correct.
+
+It also switches off the engine's own "connections" tool in every profile. That
+tool reports on a separate, hosted set of app connections that Agent OS does not
+use, so an assistant asked "is Google connected?" could check there, see "not
+connected", and tell the owner so while the app was connected and working on the
+Connections page. Business apps have one road: the Agent OS tools.
 """
+import ast
 import os
 import shutil
 import sys
@@ -19,7 +26,25 @@ BASE = os.environ.get("CHAT_TOOLS_URL", "http://connectors:8000/mcp").rstrip("/"
 EXTRA = [p.strip().lower() for p in os.environ.get("N8N_TOOLS_PROFILES", "").split(",") if p.strip()]
 
 
-def apply(path, url):
+OFF = ("connections",)       # engine tool groups Agent OS replaces with its own
+
+
+def _names(v):
+    """A config list that may have been stored as a list, a JSON-style string, or one name."""
+    if isinstance(v, (list, tuple)):
+        return [str(x) for x in v if str(x).strip()]
+    if isinstance(v, str) and v.strip():
+        if v.strip().startswith("["):
+            try:
+                return [str(x) for x in ast.literal_eval(v.strip())]
+            except (ValueError, SyntaxError):
+                return [v.strip()]
+        return [x.strip() for x in v.split(",") if x.strip()]
+    return []
+
+
+def apply(path, url=None):
+    """url=None: only switch the engine's connections tool off (a profile with no Agent OS tools entry)."""
     if not os.path.isfile(path):
         return "missing"
     with open(path, encoding="utf-8") as f:
@@ -30,15 +55,26 @@ def apply(path, url):
         return "skipped (could not parse: %s)" % str(e)[:80]
     if not isinstance(cfg, dict):
         return "skipped (unexpected format)"
-    servers = cfg.get("mcp_servers")
-    if not isinstance(servers, dict):
-        servers = {}
-    want = {"url": url, "headers": {"Authorization": "Bearer " + TOKEN},
-            "timeout": 60, "connect_timeout": 15}
-    if servers.get("agent_os") == want:
+    changed = False
+    if url:
+        servers = cfg.get("mcp_servers")
+        if not isinstance(servers, dict):
+            servers = {}
+        want = {"url": url, "headers": {"Authorization": "Bearer " + TOKEN},
+                "timeout": 60, "connect_timeout": 15}
+        if servers.get("agent_os") != want:
+            servers["agent_os"] = want
+            cfg["mcp_servers"] = servers
+            changed = True
+    agent = cfg.get("agent") if isinstance(cfg.get("agent"), dict) else {}
+    off = _names(agent.get("disabled_toolsets"))
+    add = [n for n in OFF if n not in off]
+    if add or not isinstance(agent.get("disabled_toolsets"), list):
+        agent["disabled_toolsets"] = off + add
+        cfg["agent"] = agent
+        changed = True
+    if not changed:
         return "ok (unchanged)"
-    servers["agent_os"] = want
-    cfg["mcp_servers"] = servers
     st = os.stat(path)
     bak = path + ".pre-agent-os-tools"
     if not os.path.exists(bak):
@@ -70,8 +106,11 @@ def main():
     if os.path.isdir(pdir):
         for name in sorted(os.listdir(pdir)):
             low = name.lower()
+            cfg_path = os.path.join(pdir, name, "config.yaml")
             if "automation" in low or "n8n" in low or low in EXTRA:
-                print("agent profile %s: %s" % (name, apply(os.path.join(pdir, name, "config.yaml"), BASE + "/agent")))
+                print("agent profile %s: %s" % (name, apply(cfg_path, BASE + "/agent")))
+            elif os.path.isfile(cfg_path):
+                print("agent profile %s: %s" % (name, apply(cfg_path)))
     return 0
 
 
