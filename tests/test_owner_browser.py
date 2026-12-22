@@ -15,7 +15,7 @@ Two modes per linked browser: "Send this page" (agents cannot touch it) and "Age
   7 the extension asks Chrome for nothing broad: no all-sites access, no history, no debugger.
 
 Run:  python3 tests/test_owner_browser.py     (needs connectors/requirements.txt installed)"""
-import os, sys, json, tempfile, threading, time
+import os, re, sys, json, tempfile, threading, time
 from cryptography.fernet import Fernet
 d = tempfile.mkdtemp()
 os.environ.update(DASHBOARD_TOKEN='tok', CONNECTORS_KEY=Fernet.generate_key().decode(), CHAT_FILES_DIR=d, CONNECTORS_DB=os.path.join(d, 'c.db'),
@@ -172,6 +172,12 @@ assert 'host_permissions' not in m and 'content_scripts' not in m and '<all_urls
 src = ''.join(open(os.path.join(ext_dir, f), encoding='utf-8').read() for f in ('sw.js', 'popup.js', 'shared.js'))
 for banned in ('chrome.debugger', 'chrome.cookies', 'chrome.history', 'chrome.webRequest', 'eval(', 'document.cookie'):
     assert banned not in src, banned
+# Every pattern the extension asks Chrome for must fit inside one optional_host_permissions entry,
+# or Chrome refuses it before showing any prompt ("Only permissions specified in the manifest...").
+assert sorted(m['optional_host_permissions']) == ['http://*/*', 'https://*/*']
+assert '"*://"' not in src and "'*://'" not in src, 'a *:// pattern fits neither https://*/* nor http://*/*'
+fn = re.search(r'origins\(host\) \{ return \[(.*?)\]; \}', src).group(1)
+assert fn.count('"https://" + host + "/*"') == 1 and fn.count('"http://" + host + "/*"') == 1, fn
 z = c.get('/browser/extension.zip')
 assert z.status_code == 200 and z.content[:2] == b'PK'
 import io, zipfile

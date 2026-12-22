@@ -2,6 +2,14 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.104.1] — 2026-12-22
+
+Sharing a site from the browser extension now works
+- Pressing "Let agents look" (or either "Look and click" button) in the extension always answered "Chrome did not give permission", without Chrome ever asking. The extension asked Chrome for the site in a form Chrome refuses outright. It now asks in the form Chrome accepts, and Chrome shows its own prompt.
+- If Chrome does refuse, the extension now shows Chrome's reason.
+- Send this page was not affected.
+- To get the fix: update Agent OS, download the extension again from Connections, replace the files in your agent-os-browser folder, and press the reload arrow on chrome://extensions. Your link is kept. The card on Connections shows extension 1.0.1 when it is in.
+
 ## [0.104.0] — 2026-12-22
 
 Your own Chrome, linked to Agent OS

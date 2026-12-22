@@ -56,9 +56,9 @@ function drawSites() {
 
 async function share(host, level, until) {
   say("");
-  let ok = false;
-  try { ok = await chrome.permissions.request({ origins: AOS.origins(host) }); } catch (e) { ok = false; }
-  if (!ok) { say("Chrome did not give permission for " + host + ", so it is not shared.", true); return; }
+  let ok = false, why = "";
+  try { ok = await chrome.permissions.request({ origins: AOS.origins(host) }); } catch (e) { ok = false; why = String((e && e.message) || e); }
+  if (!ok) { say(why ? "Chrome refused to share " + host + " (" + why + "). It is not shared." : "You did not allow " + host + " in Chrome's prompt, so it is not shared.", true); return; }
   const sites = (cfg.sites || []).filter((s) => s.host !== host).concat([{ host, level, until }]).sort((a, b) => a.host.localeCompare(b.host));
   await chrome.storage.local.set({ sites });
   await changed(); await refresh();
