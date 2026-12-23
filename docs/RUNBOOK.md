@@ -1519,6 +1519,51 @@ use it (tools `connected_apps`, `app_action`, `app_get`), and n8n has the same l
 the n8n credential type).
 
 
+## Connecting Microsoft 365 (OneDrive, SharePoint, Excel, Outlook)
+
+Built like the Google connection: the owner signs in through an app registered in their own
+Microsoft Entra directory, and Agent OS keeps that app's ids, its secret and a refresh token,
+encrypted, in `business_apps` (app `microsoft`).
+
+**Register the app** (entra.microsoft.com, App registrations, New registration):
+1. Supported account types: this organization only, or any organization and personal accounts.
+2. Redirect URI, platform **Web**: `https://<dashboard address>/api/connectors/apps/microsoft/callback`
+   (shown on the card with a Copy button).
+3. Certificates & secrets: a new client secret. Copy its **Value**, not its Secret ID. It
+   expires (24 months at most); the sign-in stops then until a new secret is entered.
+4. API permissions, Microsoft Graph, Delegated: `offline_access`, `User.Read`,
+   `Files.ReadWrite.All`, `Calendars.ReadWrite`, and for mail `Mail.Send` and
+   `IMAP.AccessAsUser.All`. Grant admin consent if the organization requires it.
+5. On the card: Application (client) ID, Directory (tenant) ID only for a single-organization
+   app, the secret's Value, then Sign in with Microsoft.
+
+**What is used for what.** Files, Excel and the calendar go through Microsoft Graph
+(`/me/drive`, `/drives/{id}/items/{id}`, `/search/query` for a work account, the workbook API,
+`/me/calendarView`, `/me/events`). Mail is read over IMAP at `outlook.office365.com` with
+XOAUTH2 and a token asked for under `https://outlook.office.com/IMAP.AccessAsUser.All`; it is
+sent with Graph `sendMail` (the finished message, as MIME), so SMTP sign-in does not need to be
+enabled in the organization. File ids given to agents are `driveId:itemId`.
+
+**The refresh token is replaced on every use.** Microsoft returns a new one each time and the
+old one expires after about 90 days. `_ms_refresh_saved` writes each new one back to the
+database. If a box is restored from an old backup, the saved token may have run out: sign in
+again.
+
+**When it does not work.**
+- "the redirect address ... does not match": the address in Entra must equal the card's, with
+  platform Web (not Single-page application).
+- "the client secret is not right or has run out": the Secret ID was pasted, or it expired.
+- "an administrator ... has to approve": user consent is off in the organization; an admin
+  presses Grant admin consent on the app's API permissions.
+- "only allows accounts from its own directory": fill in the Directory (tenant) ID.
+- The sign-in is refused over the mail permissions: untick Include Outlook mail and sign in
+  again. Files and the calendar work without it.
+- The mailbox cannot be added although the sign-in worked: IMAP is switched off for that
+  mailbox (Microsoft 365 admin center, the user, Mail, Manage email apps).
+- A workbook action says the file is locked: someone has it open in desktop Excel.
+
+**Not covered.** Teams. Editing an existing Word document. SharePoint for personal accounts.
+
 ## The owner's browser (the Agent OS extension)
 
 For websites with no app in the catalog and no login the owner wants in the vault. The owner

@@ -1,7 +1,7 @@
 ---
 name: writing-to-the-owner
 description: How to write every reply to the business owner in chat, and every result or question you post on a task. Plain, short, friendly and easy to scan. Load before writing any answer the owner will read.
-version: 1.2.0
+version: 1.3.0
 metadata:
   hermes:
     tags: [agent-os, writing, style]
@@ -97,6 +97,14 @@ The owner reads tasks as short reports, so shape them the same way every time.
   `propose_action`. Gmail is a mailbox like any other: use the mail tools, and every email
   waits for the owner's approval. Do not use or set up any other Google sign-in, including a
   `google-workspace` skill: it would work for you alone and outside the owner's controls.
+- **Microsoft 365 works the same way** (app `microsoft`): OneDrive and SharePoint files, Excel
+  workbooks and the Outlook calendar. Finding and reading files (Word, Excel, PowerPoint,
+  PDF, pictures), creating a Word document or a workbook, uploading a file, adding rows to a
+  workbook and adding a calendar event with no guests run straight away with `app_action`.
+  Overwriting cells, renaming, moving, the recycle bin, sharing, inviting guests, and
+  changing or deleting an event go to the owner with `propose_action`. An existing Word
+  document cannot be edited from here: create a new one, or say so. Outlook mail is a mailbox
+  like any other, and every email waits for the owner's approval.
 - **A website with no connected app and no vault login** (a vendor portal, a device
   console the owner signs in to): the owner's own Chrome may be linked. Call
   `owner_browser` with action `status`. It tells you which of three cases you are in.

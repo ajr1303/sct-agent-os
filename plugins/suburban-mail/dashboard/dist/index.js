@@ -151,6 +151,7 @@
       s = useState(null);  var summary = s[0], setSummary = s[1];
       s = useState("imap"); var provider = s[0], setProvider = s[1];
       s = useState(null);  var gm = s[0], setGm = s[1];             // the Gmail of the Google sign-in, if there is one
+      s = useState(null);  var ms = s[0], setMs = s[1];             // the Outlook mailbox of the Microsoft sign-in, if there is one
       s = useState(true);  var gmAgents = s[0], setGmAgents = s[1];
       s = useState(false); var gmBusy = s[0], setGmBusy = s[1];
       s = useState("");    var emailv = s[0], setEmail = s[1];
@@ -169,6 +170,7 @@
 
       function refresh() {
         api("/mailboxes/google").then(setGm).catch(function () { setGm(null); });      // optional: the page works without it
+        api("/mailboxes/microsoft").then(setMs).catch(function () { setMs(null); });
         api("/mailboxes").then(function (b) { setLoadErr(null); setBoxes(b); }).catch(function (e) { setLoadErr(String(e.message || e)); });
         api("/summary").then(setSummary).catch(function () {});
         api("/mailboxes/agent-activity").then(function (a) { setActivity(Array.isArray(a) ? a : []); }).catch(function () {});
@@ -191,10 +193,11 @@
         return function () { clearInterval(t); };
       }, []);
 
-      function addGoogle() {
+      function addGoogle(which) {
+        var ms365 = which === "microsoft";
         setErr(null); setOk(null); setGmBusy(true);
-        api("/mailboxes/google", { method: "POST", body: JSON.stringify({ agent_access: gmAgents }) })
-          .then(function (x) { setGmBusy(false); setOk((x.email || "The mailbox") + " is connected with your Google sign-in."); refresh(); })
+        api(ms365 ? "/mailboxes/microsoft" : "/mailboxes/google", { method: "POST", body: JSON.stringify({ agent_access: gmAgents }) })
+          .then(function (x) { setGmBusy(false); setOk((x.email || "The mailbox") + " is connected with your " + (ms365 ? "Microsoft" : "Google") + " sign-in."); refresh(); })
           .catch(function (e2) { setGmBusy(false); setErr(String(e2.message || e2)); });
       }
       function submit(e) {
@@ -312,7 +315,15 @@
             h("label", { className: "sm-check" },
               h("input", { type: "checkbox", checked: gmAgents, onChange: function (e) { setGmAgents(e.target.checked); } }),
               h("span", null, "Let my agents read this mailbox and write email for me to approve. Nothing is sent until I approve it."))),
-          h("button", { type: "button", className: "sm-btn sm-primary", disabled: gmBusy, onClick: addGoogle }, gmBusy ? "Checking…" : "Add mailbox")) : null,
+          h("button", { type: "button", className: "sm-btn sm-primary", disabled: gmBusy, onClick: function () { addGoogle("google"); } }, gmBusy ? "Checking…" : "Add mailbox")) : null,
+        ms && ms.connected && ms.granted && !ms.added ? h("div", { className: "sm-google" },
+          h("div", null,
+            h("div", { className: "sm-google-t" }, "Add " + ms.email + " with your Microsoft sign-in"),
+            h("div", { className: "sm-hint" }, "No app password needed: it uses the sign-in on the Microsoft 365 card (Connections). Withdrawing that sign-in also closes this mailbox."),
+            h("label", { className: "sm-check" },
+              h("input", { type: "checkbox", checked: gmAgents, onChange: function (e) { setGmAgents(e.target.checked); } }),
+              h("span", null, "Let my agents read this mailbox and write email for me to approve. Nothing is sent until I approve it."))),
+          h("button", { type: "button", className: "sm-btn sm-primary", disabled: gmBusy, onClick: function () { addGoogle("microsoft"); } }, gmBusy ? "Checking…" : "Add mailbox")) : null,
         form,
         h(Outbox, { onChange: refresh }),
         boxes === null ? (loadErr ? couldNot("your mailboxes", loadErr, refresh) : h("div", { className: "sm-box-empty" }, "Loading…")) : null,

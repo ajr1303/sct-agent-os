@@ -570,6 +570,50 @@ def _google_mail_auth(user):
     return ("user=%s\x01auth=Bearer %s\x01\x01" % (user, tok)).encode()
 
 
+# The same idea for Microsoft 365: a mailbox added "with the Microsoft sign-in" stores this marker.
+# Mail is read over IMAP with a token from that sign-in, and sent through Microsoft Graph (many
+# organizations switch off password-style sending, which Graph does not need).
+MS_MAIL_SECRET = "@microsoft-sign-in"
+MS_NO_MAIL = ("Outlook mail was not included when you signed in with Microsoft. On the Connections page, press Sign in again on "
+              "the Microsoft 365 card and leave Outlook mail ticked.")
+MAIL_SIGN_INS = (GOOGLE_MAIL_SECRET, MS_MAIL_SECRET)
+
+
+def _ms_fields(need=None, missing=None):
+    """The saved Microsoft sign-in, checked for a permission. Raises ValueError with a plain reason."""
+    row = _app_row("microsoft")
+    if not row:
+        raise ValueError("Microsoft 365 is not connected. Sign in on the Microsoft 365 card on the Connections page first.")
+    f = row["fields"]
+    if need == "mail" and not f.get("mail"):
+        raise ValueError(missing or MS_NO_MAIL)
+    if need and need != "mail" and need not in (f.get("scopes") or []):
+        raise ValueError(missing or "That Microsoft permission was not granted at sign-in.")
+    return f
+
+
+def _ms_mail_auth(user):
+    tok = BA._ms_access(_ms_fields("mail"), "mail")
+    return ("user=%s\x01auth=Bearer %s\x01\x01" % (user, tok)).encode()
+
+
+def _ms_refresh_saved(app_id, token):
+    """Microsoft replaces the refresh token each time it is used: keep the new one, or the sign-in dies in about 90 days."""
+    with closing(get_db()) as con:
+        r = con.execute("SELECT secret FROM business_apps WHERE app=?", (app_id,)).fetchone()
+        if not r:
+            return
+        f = json.loads(fernet.decrypt(r[0]).decode())
+        if f.get("refresh_token") == token:
+            return
+        f["refresh_token"] = token
+        con.execute("UPDATE business_apps SET secret=? WHERE app=?", (fernet.encrypt(json.dumps(f).encode()), app_id))
+        con.commit()
+
+
+BA.ON_REFRESH = _ms_refresh_saved
+
+
 def _imap_open(host, port, use_ssl):
     if use_ssl:
         return imaplib.IMAP4_SSL(host, port, ssl_context=ssl.create_default_context(), timeout=20)
@@ -577,8 +621,8 @@ def _imap_open(host, port, use_ssl):
 
 
 def imap_connect(host: str, port: int, use_ssl: bool, user: str, password: str):
-    if password == GOOGLE_MAIL_SECRET:
-        auth = _google_mail_auth(user)
+    if password in MAIL_SIGN_INS:
+        auth = _google_mail_auth(user) if password == GOOGLE_MAIL_SECRET else _ms_mail_auth(user)
         M = _imap_open(host, port, use_ssl)
         M.authenticate("XOAUTH2", lambda _challenge: auth)
         return M
@@ -588,6 +632,9 @@ def imap_connect(host: str, port: int, use_ssl: bool, user: str, password: str):
 
 
 def _smtp_login(srv, user, password):
+    if password == MS_MAIL_SECRET:      # never reached: mail for this sign-in is sent through Microsoft Graph (_mail_send)
+        import smtplib
+        raise smtplib.SMTPAuthenticationError(535, b"This mailbox sends through its Microsoft sign-in.")
     if password != GOOGLE_MAIL_SECRET:
         return srv.login(user, password)
     import smtplib
@@ -763,6 +810,54 @@ def google_mailbox_add(b: GoogleMailboxIn, _auth=Depends(require_auth)):
     return {"ok": True, "id": new_id, "email": st["email"]}
 
 
+def _ms_mail_state():
+    row = _app_row("microsoft")
+    email = ((row or {}).get("fields") or {}).get("email") or (row or {}).get("connected_as") or ""
+    granted = bool(row) and bool(row["fields"].get("mail"))
+    with closing(get_db()) as con:
+        added = bool(email) and any(fernet.decrypt(r[0]).decode() == MS_MAIL_SECRET for r in con.execute(
+            "SELECT secret FROM mailboxes WHERE lower(email)=?", (email.lower(),)).fetchall())
+    return {"connected": bool(row), "granted": granted, "email": email, "added": added}
+
+
+@app.get("/mailboxes/microsoft")
+def microsoft_mailbox_state(_auth=Depends(require_auth)):
+    """Can the Outlook mailbox of the Microsoft sign-in be added, and has it been?"""
+    return _ms_mail_state()
+
+
+@app.post("/mailboxes/microsoft")
+def microsoft_mailbox_add(b: GoogleMailboxIn, _auth=Depends(require_auth)):
+    """Add the Outlook mailbox of the Microsoft sign-in. No password: it uses that sign-in."""
+    st = _ms_mail_state()
+    if not st["connected"]:
+        raise HTTPException(status_code=400, detail="Sign in with Microsoft on the Connections page first (the Microsoft 365 card).")
+    if not st["granted"]:
+        raise HTTPException(status_code=400, detail=MS_NO_MAIL)
+    if st["added"]:
+        raise HTTPException(status_code=400, detail="%s is already connected with your Microsoft sign-in." % st["email"])
+    try:
+        M = imap_connect("outlook.office365.com", 993, True, st["email"], MS_MAIL_SECRET)
+        try:
+            M.logout()
+        except Exception:
+            pass
+    except imaplib.IMAP4.error as e:
+        raise HTTPException(status_code=400, detail="Outlook did not accept the Microsoft sign-in for reading mail (%s). In a Microsoft 365 "
+                            "organization, an administrator may have switched IMAP off for this mailbox: it is under the user's Mail "
+                            "settings, Manage email apps, in the Microsoft 365 admin center." % imap_error_message(e)[:200])
+    except Exception as e:
+        raise HTTPException(status_code=400, detail="Could not reach Outlook: " + BA._scrub(str(e), BA.secrets_of("microsoft", _app_row("microsoft")["fields"]))[:200])
+    with closing(get_db()) as con:
+        con.execute("INSERT INTO mailboxes (label, email, provider, imap_host, imap_port, use_ssl, username, secret, created_at, agent_access) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (st["email"], st["email"], "outlook", "outlook.office365.com", 993, 1, st["email"], fernet.encrypt(MS_MAIL_SECRET.encode()),
+                     datetime.datetime.utcnow().isoformat() + "Z", 1 if b.agent_access else 0))
+        con.commit()
+        new_id = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+    return {"ok": True, "id": new_id, "email": st["email"]}
+
+
 @app.put("/mailboxes/{mid}/agent-access")
 def mailbox_agent_access(mid: int, b: MailboxAccess, _auth=Depends(require_auth)):
     """Owner's switch: may agents read this mailbox and write email for the owner to approve?"""
@@ -871,6 +966,11 @@ BOOKING_PROVIDERS = {
         "label": "Google Calendar (your Google sign-in)",
         "fields": [],
         "hint": "Uses the Google sign-in on the Connections page (Google Workspace card), with Calendar ticked. Nothing to paste here.",
+    },
+    "microsoft": {
+        "label": "Outlook calendar (your Microsoft sign-in)",
+        "fields": [],
+        "hint": "Uses the Microsoft sign-in on the Connections page (Microsoft 365 card). Nothing to paste here.",
     },
     "ical": {
         "label": "Google / Microsoft / iCal URL",
@@ -1095,8 +1195,21 @@ def fetch_google_calendar(secret, now, limit):
         raise ValueError(BA._scrub(str(e), BA.secrets_of("google", f))[:200])
 
 
+def fetch_microsoft_calendar(secret, now, limit):
+    try:
+        f = _ms_fields(BA.MS_SCOPE_CAL, BA.MS_NO_CAL.replace("so agents cannot use it. The owner presses", "so it cannot be read. Press"))
+    except ValueError as e:
+        raise PermissionError(str(e))
+    try:
+        return _upcoming(BA.microsoft_events(f, limit=200), now, limit)
+    except PermissionError:
+        raise
+    except Exception as e:
+        raise ValueError(BA._scrub(str(e), BA.secrets_of("microsoft", f))[:200])
+
+
 BOOKING_FETCH = {
-    "google": fetch_google_calendar,
+    "google": fetch_google_calendar, "microsoft": fetch_microsoft_calendar,
     "cal_com": fetch_cal_com, "calendly": fetch_calendly, "acuity": fetch_acuity,
     "setmore": fetch_setmore, "ical": fetch_ical,
 }
@@ -8199,9 +8312,14 @@ def _apps_view():
         r = rows.get(a["id"])
         a["connected"] = bool(r)
         if a.get("oauth"):      # the address the provider sends the owner back to, for them to copy into its console
-            a["redirect"] = _google_redirect()
-            sc = ((_app_row(a["id"]) or {}).get("fields") or {}).get("scopes") or []
-            a["granted"] = {"mail": BA.G_SCOPE_MAIL in sc, "calendar": BA.G_SCOPE_CAL in sc}
+            a["redirect"] = _oauth_redirect(a["id"])
+            af = (_app_row(a["id"]) or {}).get("fields") or {}
+            sc = af.get("scopes") or []
+            if a["id"] == "microsoft":
+                a["granted"] = {"mail": bool(af.get("mail")), "calendar": BA.MS_SCOPE_CAL in sc}
+                a["tenant"] = af.get("tenant") or ""
+            else:
+                a["granted"] = {"mail": BA.G_SCOPE_MAIL in sc, "calendar": BA.G_SCOPE_CAL in sc}
         if r:
             a.update({"access": r[1], "connected_as": r[2], "in_n8n": bool(r[3]), "n8n_note": r[4],
                       "updated_at": r[5], "last_used_at": r[6]})
@@ -8226,9 +8344,13 @@ def apps_list(_auth=Depends(require_auth)):
 
 
 # --- Google Workspace: sign in with Google -------------------------------------------------
-def _google_redirect():
+def _oauth_redirect(app_id):
     host = _gate_url_host(os.environ.get("DASHBOARD_PUBLIC_HOST") or "")
-    return ("https://%s/api/connectors/apps/google/callback" % host) if host else ""
+    return ("https://%s/api/connectors/apps/%s/callback" % (host, app_id)) if host else ""
+
+
+def _google_redirect():
+    return _oauth_redirect("google")
 
 
 @app.post("/apps/google/signin")
@@ -8310,6 +8432,125 @@ def apps_google_callback(code: str = "", state: str = "", error: str = ""):
         "To let agents read this Gmail and write email for you to approve, add it on the Mailboxes page with one press. " if mail
         else "Gmail was left unticked, so no mailbox can use this sign-in. ",
         "" if cal else "Calendar was left unticked, so agents cannot see or add events."), ok=True)
+
+
+# --- Microsoft 365: sign in with Microsoft --------------------------------------------------
+def _ms_id_claims(tok):
+    """What Microsoft says about who signed in. Read, not verified: it came straight from Microsoft over TLS."""
+    try:
+        part = str(tok.get("id_token") or "").split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)).decode())
+    except Exception:
+        return {}
+
+
+@app.post("/apps/microsoft/signin")
+def apps_microsoft_signin(b: AppConnect, _auth=Depends(require_auth)):
+    """Step one: remember the Entra app's ids and secret for ten minutes and send the owner to Microsoft."""
+    redirect = _oauth_redirect("microsoft")
+    if not redirect:
+        raise HTTPException(status_code=400, detail="This server has no public dashboard address yet, which Microsoft needs "
+                            "to send you back here after you sign in.")
+    old = (_app_row("microsoft") or {}).get("fields") or {}
+    given = b.fields or {}
+    cid = str(given.get("client_id") or "").strip() or old.get("client_id", "")
+    sec = str(given.get("client_secret") or "").strip() or old.get("client_secret", "")
+    if not BA.MS_GUID.match(cid):
+        raise HTTPException(status_code=400, detail="That is not an Application (client) ID. It looks like "
+                            "1b2c3d4e-0000-0000-0000-000000000000 and is on the app's Overview page in Microsoft Entra.")
+    try:
+        tenant = BA.ms_tenant(given.get("tenant") if "tenant" in given else old.get("tenant"))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if BA.MS_GUID.match(sec):
+        raise HTTPException(status_code=400, detail="That looks like the secret's Secret ID. Paste its Value instead: Microsoft shows "
+                            "the Value once, when the secret is made. If it is gone, make a new client secret.")
+    if not re.match(r"^[A-Za-z0-9._~\-]{16,200}$", sec):
+        raise HTTPException(status_code=400, detail="Fill in the client secret's Value from Certificates & secrets on the same app.")
+    mail = str(given.get("mail") or "yes").strip().lower() not in ("no", "false", "0", "off")
+    state = secrets.token_urlsafe(24)
+    pend = {"s": hashlib.sha256(state.encode()).hexdigest(), "at": time.time(), "client_id": cid, "client_secret": sec,
+            "tenant": tenant, "mail": mail, "access": "read" if b.access == "read" else "write"}
+    _kv_set("microsoft_pending", fernet.encrypt(json.dumps(pend).encode()).decode())
+    _kv_set("google_notice", "")
+    return {"url": BA.ms_auth_url(cid, tenant, redirect, state, mail=mail)}
+
+
+@app.get("/apps/microsoft/callback")
+def apps_microsoft_callback(code: str = "", state: str = "", error: str = "", error_description: str = ""):
+    """Where Microsoft sends the owner back. Trusted by the one-time state made when they pressed
+    Sign in (ten minutes). Nothing is saved unless Microsoft hands over a lasting sign-in with
+    file access and Microsoft Graph answers with it."""
+    def back(text, ok=False):
+        _kv_set("google_notice", json.dumps({"ok": ok, "text": _rclip(text, 600)}))
+        return Response(status_code=303, headers={"Location": "/connections", "Cache-Control": "no-store"})
+    try:
+        pend = json.loads(fernet.decrypt((_kv_get("microsoft_pending") or "").encode()).decode())
+    except Exception:
+        pend = {}
+    _kv_set("microsoft_pending", "")
+    if not state or not pend.get("s") or time.time() - float(pend.get("at") or 0) > 600 \
+            or not hmac.compare_digest(pend["s"], hashlib.sha256(state.encode()).hexdigest()):
+        return back("That sign-in was old or not started from this page. Press Sign in with Microsoft again.")
+    base = {"client_id": pend["client_id"], "client_secret": pend["client_secret"], "tenant": pend.get("tenant") or "common"}
+    if not code:
+        why = BA._ms_why({"error": error, "error_description": error_description}, 400) if (error or error_description) else "it was cancelled"
+        if error == "access_denied" and "AADSTS" not in error_description:
+            why = "the permissions were not accepted"
+        tip = ""
+        if pend.get("mail") and ("AADSTS70011" in error_description or "AADSTS650053" in error_description or "invalid_scope" in error
+                                 or "IMAP" in error_description or "Mail.Send" in error_description):
+            tip = " If it keeps failing, untick Outlook mail on the card and sign in again: files and the calendar do not need it."
+        return back("Microsoft did not complete the sign-in: %s.%s" % (BA._scrub(why, [pend["client_secret"]])[:300], tip))
+    try:
+        tok = BA.ms_exchange(base, code, _oauth_redirect("microsoft"), mail=bool(pend.get("mail")))
+    except (RuntimeError, ValueError) as e:
+        return back(str(e))
+    granted = [x.rsplit("/", 1)[-1] for x in str(tok.get("scope") or "").split()]
+    if BA.MS_SCOPE_FILES not in granted:
+        return back("Microsoft signed you in, but the permission to use your files (Files.ReadWrite.All) was not granted, so nothing "
+                    "was connected. Add it under API permissions on the app in Microsoft Entra, then press Sign in with Microsoft again.")
+    if not tok.get("refresh_token"):
+        return back("Microsoft did not give a lasting sign-in, so nothing was connected. Add the offline_access permission to the "
+                    "app in Microsoft Entra, then press Sign in with Microsoft again.")
+    claims = _ms_id_claims(tok)
+    # Microsoft also lists permissions accepted at an earlier sign-in: keep only what this one asked for.
+    fields = dict(base, refresh_token=tok["refresh_token"],
+                  scopes=[x for x in BA.MS_GRAPH_SCOPES if x in granted and (pend.get("mail") or x != BA.MS_SCOPE_SEND)],
+                  personal=str(claims.get("tid") or "").lower() == BA.MS_PERSONAL_TENANT, mail=False)
+    try:
+        who = BA.test("microsoft", fields) or claims.get("email") or claims.get("preferred_username") or "your Microsoft account"
+        fields["email"] = who
+    except Exception as e:
+        return back("Signed in, but Microsoft did not answer, so nothing was connected: " +
+                    BA._scrub(str(e), BA.secrets_of("microsoft", fields))[:300])
+    mail_note = ""
+    if pend.get("mail") and BA.MS_SCOPE_SEND in granted:
+        try:        # Outlook's mail servers are a separate Microsoft service: prove this sign-in covers it
+            BA._ms_access(fields, "mail")
+            fields["mail"] = True
+        except Exception as e:
+            mail_note = BA._scrub(str(e), BA.secrets_of("microsoft", fields))[:200]
+    old = _app_row("microsoft")
+    n8n_id, note = _app_n8n_sync("microsoft", fields, old and old.get("n8n_id"))
+    now = _now().isoformat()
+    with closing(get_db()) as con:
+        con.execute("INSERT INTO business_apps(app, secret, access, connected_as, n8n_id, n8n_note, created_at, updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(app) DO UPDATE SET secret=excluded.secret, access=excluded.access, "
+                    "connected_as=excluded.connected_as, n8n_id=excluded.n8n_id, n8n_note=excluded.n8n_note, "
+                    "updated_at=excluded.updated_at",
+                    ("microsoft", fernet.encrypt(json.dumps(fields).encode()), pend.get("access") or "write", who, n8n_id, note, now, now))
+        con.commit()
+    _app_log("microsoft", "sign in", False, "the owner", True, who)
+    cal = BA.MS_SCOPE_CAL in fields["scopes"]
+    return back("Microsoft 365 is connected (%s). Every agent and Chat can now use OneDrive%s files and Excel workbooks%s%s. %s%s" % (
+        who, "" if fields["personal"] else " and SharePoint", " and the Outlook calendar" if cal else "",
+        "" if pend.get("access") != "read" else ", read only",
+        "To let agents read this Outlook mailbox and write email for you to approve, add it on the Mailboxes page with one press. " if fields["mail"]
+        else ("Outlook mail was left out, so no mailbox can use this sign-in. " if not pend.get("mail") else
+              "Outlook mail could not be set up with this sign-in (%s), so no mailbox can use it; add the IMAP.AccessAsUser.All and "
+              "Mail.Send permissions to the app and sign in again. " % (mail_note or "the mail permissions were not granted")),
+        "" if cal else "The calendar permission was not granted, so agents cannot see or add events."), ok=True)
 
 
 @app.post("/apps/{app_id}/connect")
@@ -8448,7 +8689,7 @@ def t_connected_apps(a):
         rows = {r[0]: r[1] for r in con.execute("SELECT app, access FROM business_apps").fetchall()}
     if not rows:
         return ("No business apps are connected yet. The owner connects them on the Connections page (Google Drive, Docs "
-                "and Sheets, Notion, Slack, HubSpot, Airtable, Jira, Shopify and more).")
+                "and Sheets, Microsoft 365 with OneDrive and Excel, Notion, Slack, HubSpot, Airtable, Jira, Shopify and more).")
     want = str(a.get("app") or "").strip().lower()
     out = []
     for app_id, access in rows.items():
@@ -14363,6 +14604,14 @@ def _mail_send(o):
         d["In-Reply-To"] = o["in_reply_to"]
         d["References"] = o.get("refs") or o["in_reply_to"]
     d.set_content(o["body"])
+    if pw == MS_MAIL_SECRET:
+        try:
+            BA.microsoft_send_mime(_ms_fields("mail"), d.as_bytes())
+            return None
+        except ValueError as e:
+            return str(e)
+        except Exception as e:
+            return "Microsoft did not send it: %s" % BA._scrub(str(e), BA.secrets_of("microsoft", (_app_row("microsoft") or {}).get("fields") or {}))[:300]
     host, ports = _mail_smtp_target(box)
     ctx, last = ssl.create_default_context(), "no answer"
     for port in ports:
@@ -18980,9 +19229,10 @@ MCP_TOOLS = {
         "failing now and what has already been fixed (a later run succeeded). Only fix what is still failing.",
         _schema({"limit": {"type": "integer"}})),
     "connected_apps": (t_connected_apps, "all",
-        "The business apps the owner has connected (Google Drive, Docs, Sheets and Calendar as app google, Notion, Slack, HubSpot, "
-        "Airtable, Jira, Shopify...) and what you can do in each. Call this first when work involves one of them. This "
-        "is the only way to the owner's Google files: never set up a Google sign-in of your own.",
+        "The business apps the owner has connected (Google Drive, Docs, Sheets and Calendar as app google; OneDrive, SharePoint "
+        "files, Excel and the Outlook calendar as app microsoft; Notion, Slack, HubSpot, Airtable, Jira, Shopify...) and what "
+        "you can do in each. Call this first when work involves one of them. This is the only way to the owner's Google or "
+        "Microsoft files: never set up a sign-in of your own.",
         _schema({"app": {"type": "string", "description": "Optional: one app id, e.g. notion"}}, ())),
     "app_action": (t_app_action, "all",
         "Run a named action in a connected app, e.g. app notion, action search, params {\"query\": \"pricing\"}. "
@@ -19394,7 +19644,7 @@ def _mcp_rpc(msg, scope, agent=None):
                                    "workflows, and read business mail and write email the owner approves in "
                                    "mailboxes the owner has opened to agents. Workflow activation, "
                                    "hiring and sending mail always need the owner. To check whether a business "
-                                   "app is connected (Google Drive, Docs, Sheets and Calendar, Notion, Slack and "
+                                   "app is connected (Google Drive, Docs, Sheets and Calendar, Microsoft 365, Notion, Slack and "
                                    "the rest) or to use one, call connected_apps: it is the only source of truth, "
                                    "and matches the owner's Connections page. Never answer that question from any "
                                    "other connections tool or from earlier in the conversation. When you hand "

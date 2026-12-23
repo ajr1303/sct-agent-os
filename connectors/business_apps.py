@@ -722,6 +722,691 @@ def _google_describe(f, action, p):
     return {"target": target, "detail": detail, "state": {"modified": m.get("modifiedTime")}}
 
 
+# --- Microsoft 365 (OneDrive, SharePoint files, Excel, Outlook calendar and mail) -----------
+# The same shape as Google: the owner signs in once through an app they register in their own
+# Microsoft Entra tenant. What is kept is the app's ids, its secret and a refresh token. Microsoft
+# hands back a NEW refresh token each time one is used and lets the old one run out after about
+# 90 days, so every renewal is saved (ON_REFRESH, set by the server) or the sign-in would die.
+MS_LOGIN = "https://login.microsoftonline.com"
+MS_GRAPH = "https://graph.microsoft.com/v1.0"
+MS_SCOPE_FILES = "Files.ReadWrite.All"
+MS_SCOPE_CAL = "Calendars.ReadWrite"
+MS_SCOPE_SEND = "Mail.Send"
+# Reading mail goes over IMAP. The permission is added to the app under Microsoft Graph and
+# consented to by that name, but the token Outlook's mail servers accept must be asked for
+# under their own address, in a request of its own (Microsoft refuses the two mixed).
+MS_SCOPE_IMAP_CONSENT = "IMAP.AccessAsUser.All"
+MS_SCOPE_IMAP = "https://outlook.office.com/IMAP.AccessAsUser.All"
+MS_GRAPH_SCOPES = ["User.Read", MS_SCOPE_FILES, MS_SCOPE_CAL, MS_SCOPE_SEND]
+MS_PERSONAL_TENANT = "9188040d-6c67-4c5b-b112-36a304b66dad"
+MS_GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+MS_REF = re.compile(r"^[A-Za-z0-9!_.%-]{3,200}:[A-Za-z0-9!_.%-]{3,200}$")
+MS_SIGNED_OUT = ("The Microsoft sign-in has expired or was withdrawn. The owner signs in again on the Connections page, "
+                 "on the Microsoft 365 card.")
+MS_NO_CAL = ("The calendar permission was not granted when the owner signed in with Microsoft, so agents cannot use it. The "
+             "owner presses Sign in again on the Microsoft 365 card (Connections page) and accepts every permission.")
+MS_KINDS = {"docx": "word", "doc": "word", "xlsx": "excel", "xls": "excel", "xlsm": "excel", "pptx": "powerpoint", "ppt": "powerpoint",
+            "pdf": "pdf", "png": "picture", "jpg": "picture", "jpeg": "picture", "gif": "picture", "webp": "picture",
+            "txt": "text", "md": "text", "csv": "text", "json": "text", "xml": "text", "yaml": "text", "yml": "text", "log": "text"}
+MS_KIND_WORDS = {"word": "Word document", "excel": "Excel workbook", "powerpoint": "PowerPoint deck", "pdf": "PDF", "folder": "folder",
+                 "picture": "picture", "text": "text file"}
+MS_PIC_MIME = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
+MS_SELECT = "id,name,size,webUrl,lastModifiedDateTime,parentReference,file,folder,createdBy,deleted"
+ON_REFRESH = None           # set by the server: save a renewed refresh token
+_MS_TOKENS = {}
+
+
+def ms_tenant(v):
+    """The tenant part of Microsoft's sign-in address: a directory id, or 'common' when left blank."""
+    v = str(v or "").strip().lower()
+    if not v or v in ("common", "organizations", "consumers"):
+        return v or "common"
+    if not MS_GUID.match(v):
+        raise ValueError("The Directory (tenant) ID is a value like 1b2c3d4e-0000-0000-0000-000000000000 from the app's "
+                         "Overview page in Microsoft Entra. Leave it empty if the app allows accounts in any organization.")
+    return v
+
+
+def _ms_graph_scopes(mail):
+    return [s for s in MS_GRAPH_SCOPES if mail or s != MS_SCOPE_SEND]
+
+
+def ms_auth_url(client_id, tenant, redirect, state, mail=True):
+    scopes = ["offline_access", "openid", "email"] + _ms_graph_scopes(mail) + ([MS_SCOPE_IMAP_CONSENT] if mail else [])
+    return "%s/%s/oauth2/v2.0/authorize?%s" % (MS_LOGIN, ms_tenant(tenant), urllib.parse.urlencode({
+        "client_id": client_id, "redirect_uri": redirect, "response_type": "code", "response_mode": "query",
+        "scope": " ".join(scopes), "prompt": "select_account", "state": state}))
+
+
+def _ms_why(j, st):
+    """Microsoft's refusal in plain words."""
+    desc = str((j or {}).get("error_description") or (j or {}).get("error") or "status %s" % st)
+    code = (re.search(r"AADSTS\d+", desc) or [""])[0] if isinstance(desc, str) else ""
+    if code in ("AADSTS7000215", "AADSTS7000222") or (j or {}).get("error") == "invalid_client":
+        return ("the client secret is not right or has run out. Copy the secret's Value (not its Secret ID) from Certificates & "
+                "secrets in Microsoft Entra, or make a new one")
+    if code == "AADSTS50011" or "redirect" in desc.lower():
+        return "the redirect address on the app in Microsoft Entra does not match the one on this card"
+    if code in ("AADSTS700016", "AADSTS90002"):
+        return "Microsoft does not know that Application (client) ID in that directory. Check both ids"
+    if code == "AADSTS50194":
+        return "this app only allows accounts from its own directory: fill in the Directory (tenant) ID on the card"
+    if code in ("AADSTS65001", "AADSTS90094"):
+        return "an administrator of the Microsoft 365 organization has to approve the app's permissions first"
+    return desc.split("\r\n")[0][:240]
+
+
+def _ms_token(f, data):
+    st, _h, text = _g_http("POST", "%s/%s/oauth2/v2.0/token" % (MS_LOGIN, ms_tenant(f.get("tenant"))),
+                           data=dict(data, client_id=f["client_id"], client_secret=f["client_secret"]))
+    try:
+        j = json.loads(text)
+    except Exception:
+        j = {}
+    return st, (j if isinstance(j, dict) else {})
+
+
+def ms_exchange(f, code, redirect, mail=True):
+    """Swap the one-time code from the sign-in for a lasting refresh token. Returns the token answer."""
+    st, j = _ms_token(f, {"code": code, "redirect_uri": redirect, "grant_type": "authorization_code",
+                          "scope": " ".join(["offline_access", "openid", "email"] + _ms_graph_scopes(mail) + ([MS_SCOPE_IMAP_CONSENT] if mail else []))})
+    if st >= 400 or not j.get("access_token"):
+        raise RuntimeError("Microsoft did not complete the sign-in: %s." % _scrub(_ms_why(j, st), [f.get("client_secret"), code])[:300])
+    return j
+
+
+def _ms_access(f, what="graph"):
+    """A working access token: for Microsoft Graph, or (what='mail') for Outlook's mail servers.
+    Made from the refresh token and kept in memory until nearly spent. A renewed refresh token is saved."""
+    key = hashlib.sha256((f.get("client_id", "") + "|" + what + "|" + str(f.get("email") or "")).encode()).hexdigest()
+    tok = _MS_TOKENS.get(key)
+    if tok and tok[1] > time.time() + 60 and tok[2] == f.get("client_secret"):
+        return tok[0]
+    if not f.get("refresh_token"):
+        raise RuntimeError(MS_SIGNED_OUT)
+    scope = MS_SCOPE_IMAP if what == "mail" else " ".join("https://graph.microsoft.com/" + s for s in (f.get("scopes") or MS_GRAPH_SCOPES))
+    st, j = _ms_token(f, {"refresh_token": f["refresh_token"], "grant_type": "refresh_token", "scope": scope + " offline_access"})
+    if st >= 400 or not j.get("access_token"):
+        _MS_TOKENS.pop(key, None)
+        if j.get("error") in ("invalid_grant", "interaction_required", "consent_required"):
+            raise RuntimeError(MS_SIGNED_OUT if what != "mail" else
+                               "Microsoft did not give access to this mailbox with the saved sign-in. The owner presses Sign in "
+                               "again on the Microsoft 365 card and leaves Outlook mail ticked.")
+        if j.get("error") in ("invalid_client", "unauthorized_client"):
+            raise RuntimeError("Microsoft refused the app's client secret: it has probably run out. The owner makes a new secret "
+                               "in Microsoft Entra and signs in again on the Microsoft 365 card.")
+        raise RuntimeError("Microsoft could not be reached to renew the sign-in (status %s). Try again shortly." % st)
+    new = j.get("refresh_token")
+    if new and new != f.get("refresh_token"):
+        f["refresh_token"] = new
+        if ON_REFRESH:
+            try:
+                ON_REFRESH("microsoft", new)
+            except Exception:
+                pass
+    _MS_TOKENS[key] = (j["access_token"], time.time() + int(j.get("expires_in") or 3000), f.get("client_secret"))
+    return j["access_token"]
+
+
+def _m(f, method, url, params=None, body=None, text=False, binary=False, content=None, ctype=None, headers=None):
+    """One signed call to Microsoft Graph. JSON back; the raw text when text=True; the bytes when binary=True."""
+    if not url.startswith("https://"):
+        url = MS_GRAPH + url
+
+    def send():
+        hd = dict(_bearer(_ms_access(f)), Accept="application/json", **(headers or {}))
+        if ctype:
+            hd["Content-Type"] = ctype
+        return _g_http(method, url, headers=hd, params=params, json_body=body, content=content, raw=binary)
+    st, hd, raw = send()
+    if st == 401:
+        _MS_TOKENS.clear()
+        st, hd, raw = send()
+    if st >= 400:
+        try:
+            e = json.loads(raw).get("error") or {}
+            code, msg = (str(e.get("code") or ""), str(e.get("message") or "")) if isinstance(e, dict) else ("", str(e))
+        except Exception:
+            code, msg = "", str(raw)[:200]
+        cal = "/events" in url or "/calendar" in url
+        if st == 404 or code in ("itemNotFound", "ErrorItemNotFound"):
+            raise ValueError("There is no calendar event with that id. Use list_events to get the id." if cal else
+                             "Microsoft has no file with that id that this account can open. Use find_files to get the id.")
+        if st == 403 and cal:
+            raise PermissionError(MS_NO_CAL)
+        if st == 403 or code in ("accessDenied", "ErrorAccessDenied"):
+            raise PermissionError("Microsoft refused: this account may only view that, or the organization does not allow it (%s)." % msg[:160])
+        if st in (423, 409) and code in ("resourceLocked", "notAllowed", "nameAlreadyExists", "EditModeCannotAcquireLockTooManyRequests"):
+            raise RuntimeError("Microsoft says that file is locked or the name is taken (%s). If someone has it open, try again "
+                               "when they have closed it." % msg[:160])
+        if st in (429, 503, 504):
+            raise RuntimeError("Microsoft is limiting requests or busy right now. Wait a minute and try once more.")
+        raise RuntimeError("Microsoft answered %s: %s" % (st, (code + " " + msg).strip()[:300]))
+    if text or binary:
+        return raw
+    try:
+        return json.loads(raw) if str(raw).strip() else {}
+    except Exception:
+        return {"text": str(raw)[:4000]}
+
+
+def _m_ref(f, v, what="file_id"):
+    """(drive id, item id) from an id given by find_files, or from a OneDrive or SharePoint link."""
+    v = str(v or "").strip()
+    if re.match(r"^https://[A-Za-z0-9.-]+\.(sharepoint\.com|live\.com|1drv\.ms|onedrive\.com)/", v, re.I) or v.lower().startswith("https://1drv.ms/"):
+        enc = "u!" + base64.urlsafe_b64encode(v.encode()).decode().rstrip("=")
+        x = _m(f, "GET", "/shares/%s/driveItem" % enc, params={"$select": MS_SELECT})
+        return (x.get("parentReference") or {}).get("driveId"), x.get("id")
+    if not MS_REF.match(v):
+        raise ValueError("%s must be an id from find_files, or a OneDrive or SharePoint link to the file." % what)
+    d, i = v.split(":", 1)
+    return d, i
+
+
+def _m_path(ref):
+    return "/drives/%s/items/%s" % (urllib.parse.quote(ref[0], safe="!"), urllib.parse.quote(ref[1], safe="!"))
+
+
+def _m_ext(name):
+    return (str(name or "").rsplit(".", 1)[1].lower() if "." in str(name or "") else "")
+
+
+def _m_kind(x):
+    if x.get("folder") is not None:
+        return "folder"
+    ext = _m_ext(x.get("name"))
+    return MS_KINDS.get(ext, ext or "file")
+
+
+def _m_file(x):
+    pr = x.get("parentReference") or {}
+    out = {"id": "%s:%s" % (pr.get("driveId") or "", x.get("id") or ""), "name": x.get("name"), "type": _m_kind(x),
+           "modified": x.get("lastModifiedDateTime"), "link": x.get("webUrl")}
+    who = ((x.get("createdBy") or {}).get("user") or {}).get("displayName")
+    if who:
+        out["owner"] = who
+    if x.get("size") is not None and x.get("folder") is None:
+        out["bytes"] = int(x["size"])
+    if pr.get("id") and pr.get("driveId"):
+        out["folder_id"] = "%s:%s" % (pr["driveId"], pr["id"])
+    if pr.get("siteId") or "sharepoint" in str(x.get("webUrl") or "") and "-my.sharepoint" not in str(x.get("webUrl") or ""):
+        out["where"] = "SharePoint"
+    return out
+
+
+def _m_meta(f, ref):
+    return _m(f, "GET", _m_path(ref), params={"$select": MS_SELECT})
+
+
+def _m_name(v, what="name"):
+    v = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", str(v or "")).strip().strip(".")[:200]
+    if not v:
+        raise ValueError("%s is needed, and cannot be only symbols." % what)
+    return v
+
+
+def _m_col(n):
+    s = ""
+    while n > 0:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def _m_cell(v):
+    m = re.match(r"^([A-Za-z]{1,3})(\d{1,7})$", str(v or "").strip())
+    if not m:
+        raise ValueError("start_cell is one cell, like A2: the rows are written from there, over what is in those cells.")
+    col = 0
+    for ch in m.group(1).upper():
+        col = col * 26 + ord(ch) - 64
+    return col, int(m.group(2))
+
+
+def _m_square(rows):
+    w = max(len(r) for r in rows)
+    return [list(r) + [""] * (w - len(r)) for r in rows], w
+
+
+def _m_sheet(f, ref, tab):
+    """(tab name, url of that worksheet) for an Excel workbook: the tab named, or the first one."""
+    j = _m(f, "GET", _m_path(ref) + "/workbook/worksheets", params={"$select": "name,position,visibility"})
+    names = [x.get("name") for x in sorted(j.get("value") or [], key=lambda x: x.get("position") or 0)]
+    if tab and tab not in names:
+        raise ValueError("That workbook has no tab named %r. Its tabs: %s." % (tab, ", ".join(names)))
+    if not names:
+        raise ValueError("That workbook has no tabs.")
+    name = tab or names[0]
+    return name, "%s/workbook/worksheets('%s')" % (_m_path(ref), urllib.parse.quote(name.replace("'", "''"), safe=""))
+
+
+def _m_excel(f, ref):
+    m = _m_meta(f, ref)
+    if _m_ext(m.get("name")) not in ("xlsx", "xlsm"):
+        raise ValueError("%r is not an Excel workbook (.xlsx)." % m.get("name"))
+    return m
+
+
+def _xml(s):
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def _clean_xml(s):
+    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(s))
+
+
+def _zip(parts):
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, text in parts:
+            z.writestr(name, text)
+    return buf.getvalue()
+
+
+_OOXML_RELS = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+               '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="%s"/></Relationships>')
+
+
+def _xlsx_make(rows):
+    """A plain Excel workbook with one tab holding these rows."""
+    out = []
+    for r, row in enumerate(rows or [], 1):
+        cells = []
+        for c, v in enumerate(row, 1):
+            ref = "%s%d" % (_m_col(c), r)
+            if isinstance(v, bool):
+                cells.append('<c r="%s" t="b"><v>%d</v></c>' % (ref, 1 if v else 0))
+            elif isinstance(v, (int, float)):
+                cells.append('<c r="%s"><v>%s</v></c>' % (ref, repr(v)))
+            elif v not in (None, ""):
+                cells.append('<c r="%s" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>' % (ref, _xml(_clean_xml(v))[:32000]))
+        out.append('<row r="%d">%s</row>' % (r, "".join(cells)))
+    head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    return _zip([
+        ("[Content_Types].xml", head + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+         '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+         '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'),
+        ("_rels/.rels", _OOXML_RELS % "xl/workbook.xml"),
+        ("xl/workbook.xml", head + '<workbook %s xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+         '<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>' % ns),
+        ("xl/_rels/workbook.xml.rels", head + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+         '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'),
+        ("xl/worksheets/sheet1.xml", head + '<worksheet %s><sheetData>%s</sheetData></worksheet>' % (ns, "".join(out)))])
+
+
+def _docx_make(text):
+    """A plain Word document: one paragraph per line of text."""
+    paras = "".join('<w:p><w:r><w:t xml:space="preserve">%s</w:t></w:r></w:p>' % _xml(_clean_xml(line)) if line else "<w:p/>"
+                    for line in str(text or "").replace("\r\n", "\n").split("\n"))
+    head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    return _zip([
+        ("[Content_Types].xml", head + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+         '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+        ("_rels/.rels", _OOXML_RELS % "word/document.xml"),
+        ("word/document.xml", head + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>%s'
+         '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>' % paras)])
+
+
+def _m_put(f, folder_id, name, blob, mime):
+    """Save bytes as a new file. A name that is taken gets a number added; nothing is overwritten."""
+    if folder_id:
+        d = _m_ref(f, folder_id, "folder_id")
+        base = "%s:/%s:/content" % (_m_path(d), urllib.parse.quote(name, safe=""))
+    else:
+        base = "/me/drive/root:/%s:/content" % urllib.parse.quote(name, safe="")
+    return _m(f, "PUT", base, params={"@microsoft.graph.conflictBehavior": "rename"}, content=blob, ctype=mime or "application/octet-stream")
+
+
+def _m_utc(v, what):
+    """A full time with its offset, as Microsoft wants it: UTC, no offset."""
+    import datetime as _dt
+    v = _g_time(v, what)
+    t = _dt.datetime.fromisoformat(v.replace("Z", "+00:00"))
+    return t.astimezone(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _m_when(start, end):
+    """(isAllDay, start, end) for an event from two times, or two dates for an all-day event."""
+    import datetime as _dt
+    s, e = str(start or "").strip(), str(end or "").strip()
+    day = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+    if bool(day.match(s)) != bool(day.match(e)):
+        raise ValueError("start and end must both be times or both be dates.")
+    if day.match(s):
+        d1, d2 = _dt.date.fromisoformat(s), _dt.date.fromisoformat(e)
+        if d2 < d1:
+            raise ValueError("The event ends before it starts.")
+        d2 = d2 + _dt.timedelta(days=1)             # Microsoft's all-day events end at the next midnight
+        return True, {"dateTime": d1.isoformat() + "T00:00:00", "timeZone": "UTC"}, {"dateTime": d2.isoformat() + "T00:00:00", "timeZone": "UTC"}
+    a, b = _m_utc(s, "start"), _m_utc(e, "end")
+    if b < a:
+        raise ValueError("The event ends before it starts.")
+    return False, {"dateTime": a, "timeZone": "UTC"}, {"dateTime": b, "timeZone": "UTC"}
+
+
+def _m_event_body(p, new):
+    body = {}
+    if new or p.get("title") is not None:
+        t = str(p.get("title") or "").strip()
+        if not t:
+            raise ValueError("The event needs a title.")
+        body["subject"] = t[:300]
+    if new or p.get("start") or p.get("end"):
+        if not (p.get("start") and p.get("end")):
+            raise ValueError("Give both start and end (a full time with its offset, or a date for an all-day event).")
+        body["isAllDay"], body["start"], body["end"] = _m_when(p["start"], p["end"])
+    if p.get("description") is not None and (p.get("description") or not new):
+        body["body"] = {"contentType": "text", "content": str(p["description"])[:8000]}
+    if p.get("location") is not None and (p.get("location") or not new):
+        body["location"] = {"displayName": str(p["location"])[:300]}
+    return body
+
+
+def _m_event(e):
+    import datetime as _dt
+
+    def when(x, end=False):
+        v = str((x or {}).get("dateTime") or "")[:19]
+        if not v:
+            return None
+        if e.get("isAllDay"):
+            d = _dt.date.fromisoformat(v[:10])
+            return (d - _dt.timedelta(days=1) if end and str((e.get("start") or {}).get("dateTime") or "")[:10] != v[:10] else d).isoformat()
+        return v + "Z"
+    out = {"id": e.get("id"), "title": e.get("subject") or "(no title)", "start": when(e.get("start")), "end": when(e.get("end"), True),
+           "link": e.get("webLink")}
+    if (e.get("location") or {}).get("displayName"):
+        out["location"] = e["location"]["displayName"]
+    if e.get("bodyPreview"):
+        out["description"] = str(e["bodyPreview"])[:1500]
+    guests = [((a.get("emailAddress") or {}).get("address")) for a in e.get("attendees") or []]
+    if [g for g in guests if g]:
+        out["guests"] = [g for g in guests if g][:50]
+    return out
+
+
+MS_EVENT_SELECT = "id,subject,start,end,isAllDay,webLink,location,bodyPreview,attendees,isCancelled"
+MS_UTC = {"Prefer": 'outlook.timezone="UTC"'}
+
+
+def _m_eid(v):
+    v = str(v or "").strip()
+    if not re.match(r"^[A-Za-z0-9_=-]{10,600}$", v):
+        raise ValueError("event_id must be an id from list_events.")
+    return v
+
+
+def _m_need(f, scope):
+    if scope not in (f.get("scopes") or []):
+        raise PermissionError(MS_NO_CAL)
+
+
+def _m_events(f, start, end, limit):
+    j = _m(f, "GET", "/me/calendarView", headers=MS_UTC, params={
+        "startDateTime": start, "endDateTime": end, "$orderby": "start/dateTime", "$top": max(1, min(int(limit), 250)),
+        "$select": MS_EVENT_SELECT})
+    return [_m_event(e) for e in j.get("value") or [] if not e.get("isCancelled")]
+
+
+def _microsoft_run(f, action, p):
+    if action == "find_files":
+        limit = max(1, min(int(p.get("limit") or 25), 100))
+        q = str(p.get("query") or "").strip()[:200]
+        note = ""
+        if p.get("folder_id"):
+            d = _m_ref(f, p["folder_id"], "folder_id")
+            if q:
+                j = _m(f, "GET", "%s/search(q='%s')" % (_m_path(d), urllib.parse.quote(q.replace("'", "''"), safe="")), params={"$top": 200, "$select": MS_SELECT})
+            else:
+                j = _m(f, "GET", _m_path(d) + "/children", params={"$top": 200, "$select": MS_SELECT})
+            items = j.get("value") or []
+        elif q and not f.get("personal"):
+            # A work or school account: one search over OneDrive and every SharePoint library the owner can open.
+            j = _m(f, "POST", "/search/query", body={"requests": [{"entityTypes": ["driveItem"], "query": {"queryString": q}, "from": 0, "size": 100}]})
+            items = []
+            for box in ((j.get("value") or [{}])[0].get("hitsContainers") or []):
+                items += [h.get("resource") or {} for h in box.get("hits") or []]
+        elif q:
+            j = _m(f, "GET", "/me/drive/root/search(q='%s')" % urllib.parse.quote(q.replace("'", "''"), safe=""), params={"$top": 200, "$select": MS_SELECT})
+            items = j.get("value") or []
+        else:
+            j = _m(f, "GET", "/me/drive/root/children", params={"$top": 200, "$select": MS_SELECT})
+            items = j.get("value") or []
+            note = "This is the top folder of OneDrive, newest first. Give query to search everything, or folder_id to look inside a folder."
+        got = [_m_file(x) for x in items if x.get("id") and not x.get("deleted")]
+        if p.get("type"):
+            want = str(p["type"]).strip().lower()
+            if want not in MS_KIND_WORDS:
+                raise ValueError("type is one of: %s." % ", ".join(sorted(MS_KIND_WORDS)))
+            got = [x for x in got if x["type"] == want]
+        got.sort(key=lambda x: str(x.get("modified") or ""), reverse=True)
+        got = got[:limit]
+        return {"files": got, "count": len(got), "note": note if got else "Nothing matched. Try fewer or different words."}
+    if action == "file_info":
+        return _m_file(_m_meta(f, _m_ref(f, p["file_id"])))
+    if action == "read_file":
+        ref = _m_ref(f, p["file_id"]); m = _m_meta(f, ref); kind = _m_kind(m); ext = _m_ext(m.get("name")); size = int(m.get("size") or 0)
+        if kind == "folder":
+            raise ValueError("%r is a folder: use find_files with folder_id to list it." % m.get("name"))
+        if kind == "picture":
+            if size > G_IMAGE_MAX:
+                raise ValueError("%r is a picture too large to show here (%s MB; the most is %d MB)." % (
+                    m.get("name"), round(size / 1048576.0, 1), G_IMAGE_MAX // 1048576))
+            pic = _m(f, "GET", _m_path(ref) + "/content", binary=True)
+            return {"name": m.get("name"), "link": m.get("webUrl"), "_image": (MS_PIC_MIME[ext], base64.b64encode(pic).decode()),
+                    "note": "This is a picture: it is attached to this answer for you to look at. If you cannot see pictures, "
+                            "say so plainly instead of guessing what it shows."}
+        if kind == "text":
+            if size > 2000000:
+                raise ValueError("%r is too large to read here (%s bytes)." % (m.get("name"), size))
+            body = _m(f, "GET", _m_path(ref) + "/content", binary=True).decode("utf-8", "replace")
+        elif ext in ("docx", "pptx", "pdf", "xlsx", "xlsm"):
+            if size > G_FILE_MAX:
+                raise ValueError("%r is too large to read here (%s MB; the most is %d MB)." % (
+                    m.get("name"), round(size / 1048576.0, 1), G_FILE_MAX // 1048576))
+            blob = _m(f, "GET", _m_path(ref) + "/content", binary=True)
+            body = _xlsx_text(blob) if ext in ("xlsx", "xlsm") else (EXTRACT("file." + ext, blob) if EXTRACT else None)
+            if not body:
+                raise ValueError("%r has no text that can be read%s." % (m.get("name"), (
+                    ": it looks like a scan, which is pictures of pages" if ext == "pdf" else "")))
+        else:
+            raise ValueError("%r is a %s file, which cannot be read here. Word (.docx), Excel (.xlsx), PowerPoint (.pptx) and PDF files, "
+                             "pictures and plain text files can." % (m.get("name"), ext or "kind of"))
+        body = body.lstrip("\ufeff")
+        cut = len(body) > 24000
+        return {"name": m.get("name"), "link": m.get("webUrl"), "text": body[:24000],
+                "note": ("Cut at 24,000 of %s characters." % format(len(body), ",")) if cut else ""}
+    if action == "sheet_info":
+        ref = _m_ref(f, p["file_id"]); m = _m_excel(f, ref)
+        j = _m(f, "GET", _m_path(ref) + "/workbook/worksheets", params={"$select": "name,position,visibility"})
+        tabs = []
+        for x in sorted(j.get("value") or [], key=lambda x: x.get("position") or 0)[:30]:
+            url = "%s/workbook/worksheets('%s')" % (_m_path(ref), urllib.parse.quote(str(x.get("name")).replace("'", "''"), safe=""))
+            u = _m(f, "GET", url + "/usedRange(valuesOnly=true)", params={"$select": "address,rowCount,columnCount"})
+            tabs.append({"tab": x.get("name"), "rows": u.get("rowCount"), "columns": u.get("columnCount")})
+        return {"name": m.get("name"), "link": m.get("webUrl"), "tabs": tabs}
+    if action == "read_sheet":
+        ref = _m_ref(f, p["file_id"]); _m_excel(f, ref); tab, url = _m_sheet(f, ref, p.get("tab"))
+        cells = str(p.get("cells") or "").strip()
+        if cells and not re.match(r"^[A-Za-z]{1,3}\d{0,7}(:[A-Za-z]{1,3}\d{0,7})?$", cells):
+            raise ValueError("cells looks like A1:F50 or A:C (no tab name: give that in tab).")
+        j = _m(f, "GET", url + ("/range(address='%s')" % cells if cells else "/usedRange(valuesOnly=true)"), params={"$select": "address,values"})
+        rows = j.get("values") or []
+        while rows and all(c in ("", None) for c in rows[-1]):
+            rows.pop()
+        cut = len(rows) > 500
+        return {"tab": tab, "range": j.get("address"), "rows": rows[:500], "row_count": len(rows),
+                "note": "Showing the first 500 rows. Ask for a cells range to see the rest." if cut else ""}
+    if action == "list_events":
+        _m_need(f, MS_SCOPE_CAL)
+        start = _m_utc(p["from"], "from") if p.get("from") else time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+        end = _m_utc(p["to"], "to") if p.get("to") else time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() + 60 * 86400))
+        got = _m_events(f, start, end, 250)
+        if p.get("query"):
+            w = str(p["query"]).lower()
+            got = [e for e in got if w in (e["title"] + " " + e.get("description", "") + " " + e.get("location", "")).lower()]
+        got = got[:max(1, min(int(p.get("limit") or 25), 100))]
+        return {"events": got, "count": len(got), "timezone": "UTC",
+                "note": "" if got else "Nothing on the calendar in that time (the next 60 days if no end was given)."}
+    # ---- additions: nothing that exists is changed ----
+    if action == "create_folder":
+        body = {"name": _m_name(p["name"]), "folder": {}, "@microsoft.graph.conflictBehavior": "rename"}
+        where = (_m_path(_m_ref(f, p["parent_id"], "parent_id")) + "/children") if p.get("parent_id") else "/me/drive/root/children"
+        return _m_file(_m(f, "POST", where, body=body))
+    if action == "create_doc":
+        name = _m_name(p["title"], "title")
+        return _m_file(_m_put(f, p.get("folder_id"), name if name.lower().endswith(".docx") else name + ".docx", _docx_make(str(p.get("text") or "")[:400000]),
+                              "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
+    if action == "create_sheet":
+        name = _m_name(p["title"], "title")
+        rows = _g_rows(p["rows"]) if p.get("rows") else []
+        return _m_file(_m_put(f, p.get("folder_id"), name if name.lower().endswith(".xlsx") else name + ".xlsx", _xlsx_make(rows),
+                              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+    if action == "upload_file":
+        if not FILE_SOURCE:
+            raise RuntimeError("Uploading is not available on this install.")
+        name, mime, blob = FILE_SOURCE(p)
+        if len(blob) > G_FILE_MAX:
+            raise ValueError("%r is too large to upload from here (%s MB; the most is %d MB)." % (
+                name, round(len(blob) / 1048576.0, 1), G_FILE_MAX // 1048576))
+        return _m_file(_m_put(f, p.get("folder_id"), _m_name(p.get("name") or name), blob, mime))
+    if action == "append_rows":
+        ref = _m_ref(f, p["file_id"]); _m_excel(f, ref); rows, width = _m_square(_g_rows(p["rows"])); tab, url = _m_sheet(f, ref, p.get("tab"))
+        u = _m(f, "GET", url + "/usedRange(valuesOnly=true)", params={"$select": "address,rowIndex,rowCount,values"})
+        vals = u.get("values") or []
+        empty = not vals or all(c in ("", None) for r in vals for c in r)
+        first = 1 if empty else int(u.get("rowIndex") or 0) + int(u.get("rowCount") or 0) + 1
+        addr = "A%d:%s%d" % (first, _m_col(width), first + len(rows) - 1)
+        _m(f, "PATCH", url + "/range(address='%s')" % addr, body={"values": rows})
+        return {"ok": True, "tab": tab, "added_rows": len(rows), "where": "%s!%s" % (tab, addr)}
+    if action in ("create_event", "create_event_with_guests"):
+        _m_need(f, MS_SCOPE_CAL)
+        body = _m_event_body(p, new=True)
+        if action == "create_event_with_guests":
+            body["attendees"] = [{"emailAddress": {"address": x}, "type": "required"} for x in _g_guests(p.get("guests"))]
+        return _m_event(_m(f, "POST", "/me/events", body=body, headers=MS_UTC))
+    # ---- changes the owner approves first ----
+    if action == "change_event":
+        _m_need(f, MS_SCOPE_CAL)
+        body = _m_event_body(p, new=False)
+        if not body:
+            raise ValueError("change_event needs at least one of title, start and end, description, location.")
+        return _m_event(_m(f, "PATCH", "/me/events/" + _m_eid(p["event_id"]), body=body, headers=MS_UTC))
+    if action == "delete_event":
+        _m_need(f, MS_SCOPE_CAL)
+        _m(f, "DELETE", "/me/events/" + _m_eid(p["event_id"]))
+        return {"ok": True, "deleted": p["event_id"]}
+    if action == "update_cells":
+        ref = _m_ref(f, p["file_id"]); _m_excel(f, ref); rows, width = _m_square(_g_rows(p["rows"])); tab, url = _m_sheet(f, ref, p.get("tab"))
+        col, row = _m_cell(p["start_cell"])
+        addr = "%s%d:%s%d" % (_m_col(col), row, _m_col(col + width - 1), row + len(rows) - 1)
+        _m(f, "PATCH", url + "/range(address='%s')" % addr, body={"values": rows})
+        return {"ok": True, "changed": "%s!%s" % (tab, addr), "cells": width * len(rows)}
+    if action == "rename_file":
+        return _m_file(_m(f, "PATCH", _m_path(_m_ref(f, p["file_id"])), body={"name": _m_name(p["name"])}))
+    if action == "move_file":
+        ref = _m_ref(f, p["file_id"]); dest = _m_ref(f, p["folder_id"], "folder_id")
+        if dest[0] != ref[0]:
+            raise ValueError("That folder is in a different library from the file. A file can only be moved within its own OneDrive or SharePoint library.")
+        return _m_file(_m(f, "PATCH", _m_path(ref), body={"parentReference": {"id": dest[1]}}))
+    if action == "trash_file":
+        ref = _m_ref(f, p["file_id"])
+        _m(f, "DELETE", _m_path(ref))
+        return {"ok": True, "trashed": "%s:%s" % ref}
+    if action == "share_file":
+        ref = _m_ref(f, p["file_id"]); role = _m_role(p.get("role"))
+        _m(f, "POST", _m_path(ref) + "/invite", body={"recipients": [{"email": _g_email(p["email"])}], "roles": [role],
+                                                       "requireSignIn": True, "sendInvitation": True})
+        return {"ok": True, "shared_with": p["email"], "as": "viewer" if role == "read" else "editor"}
+    raise ValueError("Microsoft 365 has no action %r." % action)
+
+
+def _m_role(v):
+    role = {"view": "read", "viewer": "read", "reader": "read", "read": "read", "edit": "write", "editor": "write", "writer": "write",
+            "write": "write"}.get(str(v or "viewer").strip().lower())
+    if not role:
+        raise ValueError("role is viewer or editor.")
+    return role
+
+
+def _microsoft_describe(f, action, p):
+    """For the owner's card: the real file's or event's name, and in plain words exactly what would change."""
+    if action in ("create_event_with_guests", "change_event", "delete_event"):
+        _m_need(f, MS_SCOPE_CAL)
+        if action == "create_event_with_guests":
+            body = _m_event_body(p, new=True); guests = _g_guests(p.get("guests"))
+            return {"target": "%s (new calendar event)" % body["subject"][:120],
+                    "detail": "Put it on the calendar from %s to %s and invite %s. Microsoft emails each of them an invitation." % (
+                        p.get("start"), p.get("end"), ", ".join(guests)[:200]), "state": {}}
+        ev = _m_event(_m(f, "GET", "/me/events/" + _m_eid(p.get("event_id")), params={"$select": MS_EVENT_SELECT}, headers=MS_UTC))
+        target = "%s (calendar event, %s)" % (ev["title"][:120], ev.get("start") or "")
+        n = len(ev.get("guests") or [])
+        told = (" Microsoft tells the %d guest%s." % (n, "" if n == 1 else "s")) if n else ""
+        if action == "delete_event":
+            return {"target": target, "detail": "Remove it from the calendar." + told, "state": {}}
+        body = _m_event_body(p, new=False)
+        if not body:
+            raise ValueError("change_event needs at least one of title, start and end, description, location.")
+        bits = []
+        if "subject" in body:
+            bits.append("rename it to \"%s\"" % body["subject"][:100])
+        if "start" in body:
+            bits.append("move it to %s until %s" % (p.get("start"), p.get("end")))
+        if "location" in body:
+            bits.append("set the place to \"%s\"" % body["location"]["displayName"][:100])
+        if "body" in body:
+            bits.append("replace its description")
+        detail = "; ".join(bits)
+        return {"target": target, "detail": detail[0].upper() + detail[1:] + "." + told, "state": {}}
+    ref = _m_ref(f, p.get("file_id"))
+    m = _m_meta(f, ref)
+    kind = MS_KIND_WORDS.get(_m_kind(m), "file")
+    target = "%s (%s%s)" % (m.get("name") or "a file", kind, ", SharePoint" if _m_file(m).get("where") else "")
+    if action == "update_cells":
+        _m_excel(f, ref)
+        rows, width = _m_square(_g_rows(p.get("rows"))); tab, _u = _m_sheet(f, ref, p.get("tab")); col, row = _m_cell(p.get("start_cell"))
+        detail = "Write %d row%s over the cells starting at %s%d on the tab \"%s\". What is in those cells now is replaced. First row: %s" % (
+            len(rows), "" if len(rows) == 1 else "s", _m_col(col), row, tab, " | ".join(str(c) for c in rows[0])[:160])
+    elif action == "rename_file":
+        detail = "Rename it to \"%s\"." % _m_name(p.get("name"))[:160]
+    elif action == "move_file":
+        dref = _m_ref(f, p.get("folder_id"), "folder_id")
+        dest = _m_meta(f, dref)
+        if dest.get("folder") is None:
+            raise ValueError("%r is not a folder." % dest.get("name"))
+        if dref[0] != ref[0]:
+            raise ValueError("That folder is in a different library from the file. A file can only be moved within its own OneDrive or SharePoint library.")
+        detail = "Move it into the folder \"%s\"." % (dest.get("name") or "")[:160]
+    elif action == "trash_file":
+        detail = ("Move it to the recycle bin. Microsoft keeps it there for a limited time (about 30 days on a personal OneDrive, "
+                  "93 days at work), and it can be restored until then.%s" % (" Everything inside the folder goes with it." if kind == "folder" else ""))
+    elif action == "share_file":
+        detail = "Share it with %s as %s. Microsoft emails them a link, and they must sign in to open it." % (
+            _g_email(p.get("email")), "a viewer" if _m_role(p.get("role")) == "read" else "an editor")
+    else:
+        detail = CATALOG["microsoft"]["actions"][action]["desc"]
+    return {"target": target, "detail": detail, "state": {"modified": m.get("lastModifiedDateTime")}}
+
+
+def microsoft_events(fields, limit=200, days=45):
+    """Upcoming events for the Bookings page, as {title, start, who}."""
+    _m_need(fields, MS_SCOPE_CAL)
+    got = _m_events(fields, time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()),
+                    time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() + days * 86400)), limit)
+    return [{"title": e["title"], "start": e["start"], "who": ", ".join(e.get("guests") or [])[:120]} for e in got]
+
+
+def microsoft_send_mime(fields, mime_bytes):
+    """Send one finished email (already approved by the owner) as the signed-in account. It lands in Sent Items."""
+    _m(fields, "POST", "/me/sendMail", content=base64.b64encode(mime_bytes), ctype="text/plain", text=True)
+
+
+
 CATALOG = {
     "google": {
         "label": "Google Workspace", "category": "Docs & knowledge",
@@ -781,6 +1466,64 @@ CATALOG = {
             "trash_file": A("PATCH", "", "Move a file to the Drive trash (restorable for 30 days).", {"file_id": "File id or link"}, approval=True),
             "share_file": A("POST", "", "Share a file with one person by email. Google emails them a link.",
                             {"file_id": "File id or link", "email": "Their email address", "role?": "viewer (default), commenter or editor"}, approval=True),
+        },
+    },
+    "microsoft": {
+        "label": "Microsoft 365", "category": "Docs & knowledge",
+        "about": "OneDrive and SharePoint files, Excel workbooks and the Outlook calendar: find and read files, create Word documents and workbooks, add rows, see and add events. The same sign-in can power an Outlook mailbox.",
+        "oauth": "microsoft", "extra_secrets": ["refresh_token"], "n8n": None,
+        "fields": [{"key": "client_id", "label": "Application (client) ID", "placeholder": "00000000-0000-0000-0000-000000000000"},
+                   {"key": "tenant", "label": "Directory (tenant) ID", "optional": True, "placeholder": "Leave empty if the app allows any organization"},
+                   {"key": "client_secret", "label": "Client secret (the Value)", "secret": True, "placeholder": "The secret's Value, not its Secret ID"}],
+        "steps": ["In the Microsoft Entra admin center (entra.microsoft.com) open App registrations and press New registration. Name it (for example Agent OS). Under Supported account types choose the accounts that should be able to sign in: this organization only, or any organization and personal Microsoft accounts.",
+                  "Under Redirect URI choose Web and paste the redirect address shown below. Press Register. Copy the Application (client) ID here, and the Directory (tenant) ID too if you chose this organization only.",
+                  "Open Certificates & secrets, press New client secret, and copy its Value here straight away (Microsoft shows it once). Note when it expires: the sign-in stops then until you make a new one.",
+                  "Open API permissions, press Add a permission, Microsoft Graph, Delegated permissions, and add: offline_access, User.Read, Files.ReadWrite.All, Calendars.ReadWrite, and for Outlook mail also Mail.Send and IMAP.AccessAsUser.All. If your organization requires it, press Grant admin consent.",
+                  "Press Sign in with Microsoft and choose the account whose files the agents should use. Accept the permissions Microsoft lists."],
+        "base": lambda f: "https://graph.microsoft.com",
+        "headers": lambda f: _bearer(_ms_access(f)),
+        "test": ("GET", "/v1.0/me?$select=userPrincipalName,mail", lambda j: j.get("mail") or j.get("userPrincipalName")),
+        "actions": {
+            "find_files": A("GET", "", "Find files in OneDrive, and in SharePoint for a work account, by words in the name or the text, newest first. With nothing given, the top folder of OneDrive.",
+                            {"query?": "Words to look for", "type?": "word, excel, powerpoint, pdf, picture, text or folder", "folder_id?": "Only inside this folder",
+                             "limit?": "How many, up to 100 (25 if left out)"}),
+            "file_info": A("GET", "", "A file's name, type, link and when it last changed.", {"file_id": "File id from find_files, or a OneDrive or SharePoint link"}),
+            "read_file": A("GET", "", "The contents of a file: the text of a Word, Excel, PowerPoint, PDF or plain text file, or the picture itself for an image.", {"file_id": "File id or link"}),
+            "list_events": A("GET", "", "What is on the owner's Outlook calendar, soonest first. From now for 60 days if no time is given. Times are in UTC.",
+                             {"from?": "Start, a full time with its offset like 2026-01-15T00:00:00-05:00", "to?": "End, in the same form",
+                              "query?": "Words to look for", "limit?": "How many, up to 100 (25 if left out)"}),
+            "sheet_info": A("GET", "", "An Excel workbook's tabs and how big each is. Call before read_sheet.", {"file_id": "Workbook id or link"}),
+            "read_sheet": A("GET", "", "The cell values of one tab of an Excel workbook.",
+                            {"file_id": "Workbook id or link", "tab?": "Tab name (the first tab if left out)", "cells?": "A range like A1:F50"}),
+            "create_doc": A("POST", "", "Create a new Word document in OneDrive, optionally with text and in a folder. Returns its link.",
+                            {"title": "Document name", "text?": "Plain text to put in it, one paragraph per line", "folder_id?": "Folder to create it in"}, write=True),
+            "create_sheet": A("POST", "", "Create a new Excel workbook in OneDrive, optionally with rows and in a folder. Returns its link.",
+                              {"title": "Workbook name", "rows?": "List of rows, each a list of cell values; the first is usually the headings",
+                               "folder_id?": "Folder to create it in"}, write=True),
+            "create_folder": A("POST", "", "Create a new folder in OneDrive.", {"name": "Folder name", "parent_id?": "Folder to create it in"}, write=True),
+            "append_rows": A("POST", "", "Add rows after the last used row of an Excel tab. Nothing existing is changed.",
+                             {"file_id": "Workbook id or link", "rows": "List of rows, each a list of cell values", "tab?": "Tab name (the first tab if left out)"}, write=True),
+            "upload_file": A("POST", "", "Copy a file kept in Agent OS (a project file, or one an agent saved on a task) into OneDrive. A name that is taken gets a number added. Returns its link.",
+                             {"file": "The file's name", "project?": "The project it is in (name or number)", "task?": "Or the task it was saved on, like ABC-12",
+                              "name?": "Name to give it in OneDrive", "folder_id?": "Folder to put it in"}, write=True),
+            "create_event": A("POST", "", "Add an event to the owner's Outlook calendar with no guests. Nobody is emailed.",
+                              {"title": "Event title", "start": "A full time with its offset like 2026-01-15T14:00:00-05:00, or a date for all day",
+                               "end": "In the same form as start", "description?": "Notes", "location?": "Place or call link"}, write=True),
+            "create_event_with_guests": A("POST", "", "Add an event and invite people. Microsoft emails each guest an invitation.",
+                                          {"title": "Event title", "start": "A full time with its offset, or a date for all day", "end": "In the same form as start",
+                                           "guests": "List of email addresses", "description?": "Notes", "location?": "Place or call link"}, approval=True),
+            "change_event": A("PATCH", "", "Change an existing calendar event's title, time, place or notes. Guests are told.",
+                              {"event_id": "Event id from list_events", "title?": "New title", "start?": "New start (give end too)", "end?": "New end",
+                               "description?": "New notes", "location?": "New place"}, approval=True),
+            "delete_event": A("DELETE", "", "Remove an event from the calendar. Guests are told.", {"event_id": "Event id from list_events"}, approval=True),
+            "update_cells": A("PATCH", "", "Write rows over existing cells of an Excel workbook, starting at one cell.",
+                              {"file_id": "Workbook id or link", "start_cell": "Top-left cell, like A2", "rows": "List of rows, each a list of cell values",
+                               "tab?": "Tab name (the first tab if left out)"}, approval=True),
+            "rename_file": A("PATCH", "", "Rename a file or folder.", {"file_id": "File id or link", "name": "New name"}, approval=True),
+            "move_file": A("PATCH", "", "Move a file into another folder of the same OneDrive or SharePoint library.", {"file_id": "File id or link", "folder_id": "Destination folder id or link"}, approval=True),
+            "trash_file": A("DELETE", "", "Move a file to the recycle bin (restorable for a limited time).", {"file_id": "File id or link"}, approval=True),
+            "share_file": A("POST", "", "Share a file with one person by email. Microsoft emails them a link.",
+                            {"file_id": "File id or link", "email": "Their email address", "role?": "viewer (default) or editor"}, approval=True),
         },
     },
     "notion": {
@@ -1299,6 +2042,7 @@ CATALOG = {
 # what they can use today instead.
 for _n in ("list_events", "create_event", "create_event_with_guests", "change_event", "delete_event"):
     CATALOG["google"]["actions"][_n]["scope"] = G_SCOPE_CAL
+    CATALOG["microsoft"]["actions"][_n]["scope"] = MS_SCOPE_CAL
 
 
 def google_events(fields, limit=200, days=45):
@@ -1318,9 +2062,8 @@ def google_events(fields, limit=200, days=45):
 
 
 COMING = [
-    {"id": "microsoft", "label": "Microsoft 365", "category": "Email & calendar",
-     "about": "Outlook, Calendar, OneDrive, SharePoint and Teams with one-click sign-in.",
-     "today": "Outlook mail works today on the Mailboxes page and the calendar on Bookings."},
+    {"id": "teams", "label": "Microsoft Teams", "category": "Team chat",
+     "about": "Channels and messages.", "today": "Not yet available. OneDrive, SharePoint files, Excel, Outlook mail and calendar work today on the Microsoft 365 card."},
     {"id": "quickbooks", "label": "QuickBooks Online", "category": "Payments & finance",
      "about": "Invoices, bills and reports.", "today": "Not yet available."},
     {"id": "xero", "label": "Xero", "category": "Payments & finance",
@@ -1394,6 +2137,8 @@ def _send(app_id, fields, method, path, query=None, body=None, url=None):
     url = url or (a["base"](fields) + path)
     if a.get("oauth") == "google":      # one road to Google: it renews the sign-in and explains Google's refusals
         return _g(fields, method, url, params=query, body=body if method != "GET" else None)
+    if a.get("oauth") == "microsoft":
+        return _m(fields, method, url, params=query, body=body if method != "GET" else None)
     verify = a["verify"](fields) if a.get("verify") else True
     with httpx.Client(timeout=TIMEOUT, follow_redirects=False, verify=verify) as c:
         r = c.request(method, url, headers=dict(a["headers"](fields), **{"Accept": "application/json",
@@ -1444,6 +2189,8 @@ def describe(app_id, fields, action, params):
     spec = CATALOG[app_id]["actions"][action]
     if app_id == "google":
         return _google_describe(fields, action, params or {})
+    if app_id == "microsoft":
+        return _microsoft_describe(fields, action, params or {})
     if app_id != "unifi":
         return {"target": CATALOG[app_id]["label"], "detail": spec["desc"], "state": {}}
     for k in ("site_id", "device_id"):
@@ -1528,6 +2275,8 @@ def run(app_id, fields, action, params, allow_write, approved=False):
     # App-specific shapes
     if app_id == "google":
         return _google_run(fields, action, p)
+    if app_id == "microsoft":
+        return _microsoft_run(fields, action, p)
     if app_id == "unifi" and action == "update_firmware":
         # The official API has no firmware action yet; the controller's own command does it.
         dev = _unifi_dev(fields, params)
