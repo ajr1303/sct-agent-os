@@ -302,7 +302,7 @@
         return h("div", { className: "cx-form" },
           h("ol", { className: "cx-steps" }, a.steps.map(function (t, i) { return h("li", { key: i }, t); })),
           a.oauth ? (a.redirect ? h("div", { className: "cx-field" },
-            h("span", null, "Redirect address to add in Google Cloud Console"),
+            h("span", null, a.oauth === "microsoft" ? "Redirect address to add on the app in Microsoft Entra (platform: Web)" : "Redirect address to add in Google Cloud Console"),
             h("div", { className: "cx-redirect" },
               h("code", null, a.redirect),
               h("button", { type: "button", className: "cx-btn", onClick: function () { copyText(a.redirect); } }, "Copy")))
@@ -315,6 +315,9 @@
                 value: f[fl.key] || "",
                 onChange: function (e) { var n = Object.assign({}, f); n[fl.key] = e.target.value; setF(n); } }));
           }),
+          a.oauth === "microsoft" ? h("label", { className: "cx-tick" },
+            h("input", { type: "checkbox", checked: f.mail !== "no", onChange: function (e) { var n = Object.assign({}, f); n.mail = e.target.checked ? "yes" : "no"; setF(n); } }),
+            h("span", null, "Include Outlook mail, so this account's mailbox can be added on the Mailboxes page. Untick if Microsoft refuses the sign-in because of the mail permissions; files and the calendar do not need it.")) : null,
           a.has_writes && !a.read_only ? h("fieldset", { className: "cx-access" },
             h("legend", null, "What agents may do"),
             h("label", null, h("input", { type: "radio", name: "acc-" + a.id, checked: access === "write", onChange: function () { setAccess("write"); } }),
@@ -322,14 +325,15 @@
                 : " Read and make changes (" + a.actions.filter(function (x) { return x.write; }).map(function (x) { return x.name.replace(/_/g, " "); }).join(", ") + ")"),
             h("label", null, h("input", { type: "radio", name: "acc-" + a.id, checked: access === "read", onChange: function () { setAccess("read"); } }),
               " Read only")) : h("div", { className: "cx-dim" }, "Agents can only read from " + a.label + "."),
-          a.oauth ? h("div", { className: "cx-dim" }, "Creating a new file, uploading one, adding rows or text, and adding a calendar event with no guests happen straight away. Overwriting, renaming, moving, trashing, sharing, inviting guests, and changing or deleting an event each come to you for approval first. Email is never sent from here: a Gmail mailbox is added on the Mailboxes page, where every email waits for your approval. " +
-              "The sign-in is checked with " + a.label + " before it is saved and is stored encrypted on this box. You can withdraw it at any time here, or at myaccount.google.com/connections.")
+          a.oauth ? h("div", { className: "cx-dim" }, "Creating a new file, uploading one, adding rows" + (a.oauth === "microsoft" ? "" : " or text") + ", and adding a calendar event with no guests happen straight away. Overwriting, renaming, moving, trashing, sharing, inviting guests, and changing or deleting an event each come to you for approval first. Email is never sent from here: " + (a.oauth === "microsoft" ? "an Outlook" : "a Gmail") + " mailbox is added on the Mailboxes page, where every email waits for your approval. " +
+              "The sign-in is checked with " + a.label + " before it is saved and is stored encrypted on this box. You can withdraw it at any time here, or " +
+              (a.oauth === "microsoft" ? "by deleting the client secret or the app in Microsoft Entra." : "at myaccount.google.com/connections."))
             : h("div", { className: "cx-dim" }, "The login is checked with " + a.label + " before it is saved, stored encrypted on this box, and never shown again. " +
             (d.n8n_connected ? "It is also saved in n8n so workflows can use it." : "Connect n8n on the Automations page to have it saved there too.")),
           h("div", { className: "cx-acts" },
             h("button", { type: "button", className: "cx-btn", onClick: function () { setOpen(null); setF({}); } }, "Cancel"),
             a.oauth ? h("button", { type: "button", className: "cx-btn cx-primary", disabled: busy === "connect:" + a.id || !a.redirect,
-              onClick: function () { signIn(a); } }, busy === "connect:" + a.id ? "Opening Google…" : "Sign in with Google")
+              onClick: function () { signIn(a); } }, busy === "connect:" + a.id ? (a.oauth === "microsoft" ? "Opening Microsoft…" : "Opening Google…") : (a.oauth === "microsoft" ? "Sign in with Microsoft" : "Sign in with Google"))
             : h("button", { type: "button", className: "cx-btn cx-primary", disabled: busy === "connect:" + a.id,
               onClick: function () { submit(a); } }, busy === "connect:" + a.id ? "Checking…" : (a.connected ? "Save" : "Connect"))));
       }
@@ -348,8 +352,10 @@
             (a.in_n8n ? " · in n8n" : "")) : null,
           a.connected && a.n8n_note && !a.in_n8n ? h("div", { className: "cx-dim" }, a.n8n_note) : null,
           a.connected && a.granted ? h("div", { className: "cx-dim" },
-            (a.granted.calendar ? "Calendar: on. Add it on the Bookings page to see it there too. " : "Calendar: left unticked at sign-in. ") +
-            (a.granted.mail ? "Gmail: allowed. Add the mailbox on the Mailboxes page to use it." : "Gmail: left unticked at sign-in.")) : null,
+            (a.granted.calendar ? "Calendar: on. Add it on the Bookings page to see it there too. " : (a.oauth === "microsoft" ? "Calendar: not granted at sign-in. " : "Calendar: left unticked at sign-in. ")) +
+            (a.oauth === "microsoft"
+              ? (a.granted.mail ? "Outlook mail: allowed. Add the mailbox on the Mailboxes page to use it." : "Outlook mail: not included in this sign-in.")
+              : (a.granted.mail ? "Gmail: allowed. Add the mailbox on the Mailboxes page to use it." : "Gmail: left unticked at sign-in."))) : null,
           isOpen ? form(a) : h("div", { className: "cx-acts cx-left" },
             a.connected ? [
               h("button", { key: "t", type: "button", className: "cx-btn", disabled: busy === "test:" + a.id,

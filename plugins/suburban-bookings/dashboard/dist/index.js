@@ -183,7 +183,7 @@
         (accounts && accounts.length === 0 && !showForm)
           ? h("div", { className: "sb-zero" },
               h("div", { className: "sb-zero-title" }, "No booking apps connected yet"),
-              h("div", { className: "sb-zero-sub" }, "Cal.com, Calendly, Acuity, Setmore, or a Google / Microsoft iCal link."),
+              h("div", { className: "sb-zero-sub" }, "Cal.com, Calendly, Acuity, Setmore, your Google or Microsoft sign-in, or an iCal link."),
               h("button", { className: "sb-btn sb-primary", onClick: function () { setShowForm(true); } }, "+ Connect a booking app"))
           : h("div", { className: "sb-list" }, list),
         h("div", { className: "sb-foot" }, "Credentials are encrypted at rest and never shown again after you connect.")

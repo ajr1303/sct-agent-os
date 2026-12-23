@@ -2,6 +2,21 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.105.0] — 2026-12-22
+
+Microsoft 365: OneDrive, SharePoint files, Excel, Outlook calendar and mail
+- New on the Connections page: **Microsoft 365**, connected by signing in with Microsoft, the same way Google Workspace is. You register an app once in your own Microsoft Entra directory (the card lists the five steps and the redirect address to paste), then press Sign in with Microsoft.
+- **Files.** Agents can find files in OneDrive, and across SharePoint for a work account, and read Word, Excel, PowerPoint, PDF and text files and pictures. A pasted OneDrive or SharePoint link works as well as an id.
+- **Excel.** A workbook's tabs and cells can be read, and rows added below the last used row.
+- **Creating.** A new Word document, a new Excel workbook, a new folder, and a file uploaded from a project or a task. A name that is taken gets a number added; nothing is overwritten.
+- **Calendar.** Agents can see the Outlook calendar and add an event with no guests. The Bookings page can show it too (provider "Outlook calendar").
+- **Mail.** The account's Outlook mailbox is added on the Mailboxes page with one press, no app password. It is read with a token from the sign-in and sent through Microsoft, so it works where an organization has switched off password sign-in for mail. Every email still waits for your approval.
+- **What waits for your approval**, as with Google: overwriting cells, renaming, moving, the recycle bin, sharing a file, inviting guests, and changing or deleting an event. Each card names the real file or event and says what would change. Read only blocks every change.
+- Microsoft replaces the saved sign-in every time it is used and lets the old one run out; Agent OS saves each replacement, so the connection does not quietly die after about 90 days.
+- If Microsoft refuses the sign-in because of the mail permissions, untick "Include Outlook mail" on the card: files and the calendar connect without it.
+- The old Outlook mailbox option (address and app password) is still there for accounts that allow it.
+- Not included: Microsoft Teams. Editing the text of an existing Word document (a new one can be created). Searching SharePoint with a personal Microsoft account, which has none.
+
 ## [0.104.1] — 2026-12-22
 
 Sharing a site from the browser extension now works
