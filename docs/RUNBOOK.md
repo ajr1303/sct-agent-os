@@ -1064,6 +1064,7 @@ and acts:
 |---|---|
 | Provider busy or rate-limited | Waits 10 minutes, clears the error, restarts the agent |
 | Gateway could not be reached | Waits 10 minutes, clears, restarts |
+| Its AI plan's allowance is used up ("usage limit reached") | Clears and retries after 30, 60 and 120 minutes. A subscription plan resets every few hours (some also weekly); the agent carries on once it has. To carry on at once: Agents > Change model. Agent OS does not know the exact reset time. |
 | Ran out of time on a big job | Clears, restarts, and tells the agent on the task to carry on from where it stopped, in small batches, or to split it. How long a run may last is set on the Orchestration page ("How long an agent may work in one go", 30 minutes unless changed). It is the team board's `timeoutSec` on each agent, which the board defaults to 600 seconds; Agent OS writes the owner's choice to every agent on a change, for a new hire, at start-up and on each automatic check. |
 | Unknown failure | Clears and restarts |
 | Key rejected, no credit left, spending limit | Leaves it and tells the owner what to fix |

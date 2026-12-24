@@ -2,6 +2,14 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.105.2] — 2026-12-24
+
+A used-up AI plan is named plainly, Chat can say why work stopped, and Chat no longer freezes for five minutes
+- **A used-up plan.** When an agent's subscription plan has spent its allowance for the current window, the provider answers "usage limit reached" until the window resets, usually a few hours later. Agent OS read that as "busy or rate-limited" and retried within minutes. It now says the plan's allowance is used up, retries on a slow clock (30, 60, then 120 minutes), and tells you the two ways forward: wait for the reset, or move the agent to another provider under Agents > Change model.
+- **Chat knows why an agent stopped.** Asked why work kept stopping, the chat assistant had no way to see Agent OS's own findings and guessed. Its list of agents now says which agents cannot work right now, why, and what fixes it, and it is told to give that reason and not guess.
+- **Chat no longer freezes on a refused command.** When the engine flags a server command as risky it asks a person and waits five minutes. The Chat page cannot show that question, so the assistant sat silent for five minutes and the command was refused anyway. The wait is now 15 seconds, in Chat and in task runs. The command is still refused; the assistant is told not to retry it or route around it. A wait you set yourself is left alone.
+- Not included: Agent OS does not know the exact time a plan resets, because the provider's answer as it reaches the team board does not carry it. Switching an agent to another model automatically when its plan runs out is not done either.
+
 ## [0.105.1] — 2026-12-24
 
 You choose how long an agent may work in one go
