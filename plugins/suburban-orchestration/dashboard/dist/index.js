@@ -499,6 +499,19 @@
       s = useState("");   var bName = s[0], setBName = s[1];
       s = useState("");   var bAbout = s[0], setBAbout = s[1];
       s = useState(40000); var bMax = s[0], setBMax = s[1];     // the server says how much it holds
+      s = useState(null); var runLen = s[0], setRunLen = s[1];   // how long one agent run may last
+      s = useState(null); var runLenMsg = s[0], setRunLenMsg = s[1];
+      s = useState(false); var runLenBusy = s[0], setRunLenBusy = s[1];
+      function saveRunLen(mins) {
+        setRunLenBusy(true); setRunLenMsg(null);
+        api("/orchestration/run-limit", { method: "PUT", body: JSON.stringify({ minutes: mins }) })
+          .then(function (d) {
+            setRunLenBusy(false); setRunLen(d);
+            var n = (d.changed || []).length;
+            setRunLenMsg({ ok: true, text: "Saved. " + (n ? n + (n === 1 ? " agent" : " agents") + " updated. " : "") + "It applies from each agent's next run; a run already going keeps its old limit." });
+          })
+          .catch(function (e2) { setRunLenBusy(false); setRunLenMsg({ ok: false, text: "Could not save: " + String(e2.message || e2) }); });
+      }
       s = useState(false); var bOpen = s[0], setBOpen = s[1];
       s = useState(false); var bBusy = s[0], setBBusy = s[1];
       s = useState(null); var bMsg = s[0], setBMsg = s[1];
@@ -593,6 +606,7 @@
           if (!d) return; if (d.max) setBMax(d.max); setBName(d.name || ""); setBAbout(d.about || ""); setBSet(!!(d.name || d.about)); setBOpen(!(d.name || d.about));
         }).catch(function () {});
         api("/orchestration/agent-templates").then(function (d) { setTpls((d && d.templates) || []); }).catch(function () {});
+        api("/orchestration/run-limit").then(setRunLen).catch(function () {});
         try {
           Promise.resolve(hapi.getModelOptions && hapi.getModelOptions()).then(function (m) {
             if (!m || !m.providers) return;
@@ -782,6 +796,20 @@
 
         up && connected && agents.length ? h(OrgChart, { agents: agents, api: api, canRun: mode !== "external", runBusy: runBusy,
           runMsg: runErr || (runNote ? runNote.text : null), onRun: toggleRun, onEdit: editFromChart }) : null,
+
+        up && connected && runLen ? h("div", { className: "so-panel so-runlen" },
+          h("div", { className: "so-panel-h so-panel-h-row" },
+            h("span", null, "HOW LONG AN AGENT MAY WORK IN ONE GO"),
+            h("label", { className: "so-runlen-pick" },
+              h("span", { className: "so-sr" }, "Minutes per run"),
+              h("select", { className: "so-input so-runlen-sel", value: String(runLen.minutes), disabled: runLenBusy || runLen.read_only,
+                onChange: function (e) { saveRunLen(Number(e.target.value)); } },
+                (runLen.choices || []).map(function (m) { return h("option", { key: m, value: String(m) }, m + " minutes" + (m === runLen.default ? " (recommended)" : "")); })))),
+          h("div", { className: "so-createhint" }, runLen.read_only
+            ? "This install only reads the team board, so the run length is set on the board itself."
+            : "A run is stopped when this time is up. With the automatic checks switched on (Automations page), Agent OS then restarts the task and the agent carries on from where it was. Longer suits big jobs. " +
+              "Shorter means an agent that is stuck is stopped sooner and uses less of your AI plan. Until now this was fixed at 10 minutes."),
+          runLenMsg ? h("div", { className: "so-runlen-msg" + (runLenMsg.ok ? "" : " so-runlen-bad"), role: runLenMsg.ok ? "status" : "alert" }, runLenMsg.text) : null) : null,
 
         up && connected ? h("div", { className: "so-panel so-biz" },
           h("div", { className: "so-panel-h so-panel-h-row" },
