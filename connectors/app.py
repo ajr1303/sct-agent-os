@@ -3725,6 +3725,12 @@ _ERR_CAUSES = (
     ("budget", r"(monthly|spend|spending|cost) (budget|limit)|budget (exceeded|hard|limit|incident)|over budget",
      "it reached its spending limit",
      "Raise the agent's budget on the team board, or leave it until the limit resets.", True),
+    # A subscription plan's allowance for the current window (a few hours, or the week) is spent.
+    # It is not a brief hiccup: nothing works until the window resets, so retrying is pointless.
+    # Checked before "limit", whose words it also contains.
+    ("plan", r"usage[ _]limit[ _](has been )?reached|usage_limit_reached|(hit|reached) your (usage |plan |message |weekly |5-hour )?limit|"
+             r"limit (will )?resets?|\bresets? (in|at) |out of extra usage|plan limit",
+     "its AI plan's allowance is used up until the plan resets", "", False),
     ("limit", r"\b429\b|rate.?limit|too many requests|overloaded|\b529\b|capacity|throttl|usage limit|quota",
      "the AI provider was busy or rate-limited", "", False),
     ("connect", r"econnrefused|enotfound|eai_again|connection (refused|reset|closed|error)|connect timeout|fetch failed|socket hang up|"
@@ -3753,7 +3759,9 @@ def _ran_out_of_steps(text):
     return bool(_STEPS_RX.search(str(text or "")[:1500]))
 
 
-_ERR_FIX_REPEAT = {"limit": "Its AI plan may be used up: check Usage, or move it to another provider under Agents > Change model.",
+_ERR_FIX_REPEAT = {"plan": "Subscription plans reset every few hours (some also weekly). Agent OS tries it again by itself and it carries on "
+                           "once the plan has reset. To carry on now, move it to another provider under Agents > Change model.",
+                   "limit": "Its AI plan may be used up: check Usage, or move it to another provider under Agents > Change model.",
                    "connect": "Check that its machine is on and its gateway is running, then press Retry now.",
                    "timeout": "The task is probably too big for one run: open it in Tasks and split it, or cancel it.",
                    "loop": "Something keeps waking it on the same task: open that task in Tasks and cancel or reassign it.",
@@ -4330,6 +4338,8 @@ def stuck_watch_run(dry_run=False):
                 wait = ERR_WAIT_MIN[min(st["attempts"], len(ERR_WAIT_MIN) - 1)]
                 if st["attempts"] == 0 and d["id"] in ("limit", "connect"):
                     wait = 10     # give a busy provider or a restarting gateway a moment first
+                if d["id"] == "plan":
+                    wait = (30, 60, 120)[min(st["attempts"], 2)]     # a plan resets in hours, not minutes: do not burn the tries
                 if (since and now - since < datetime.timedelta(minutes=wait)) or budget <= 0:
                     rec["state"] = "waiting"
                     out["waiting"].append(name)
@@ -8308,14 +8318,32 @@ def t_list_agents(a):
         return ("There are no agents yet. Suggest the owner create one from a template in "
                 "Orchestration > Create agent.")
     lines = []
+    try:
+        down, health = _agents_down(), _agent_health()
+    except Exception:
+        down, health = {}, {}
     for ag in agents:
         bits = [_agent_name(ag), "role: " + str(ag.get("role") or "general"),
                 "status: " + str(ag.get("status") or "unknown")]
         desc = ag.get("title") or ag.get("capabilities")
         if desc:
             bits.append("does: " + str(desc)[:200])
+        why = _agent_cannot_work(str(ag.get("id")), down, health)
+        if why:
+            bits.append("CANNOT WORK RIGHT NOW: " + why)
         lines.append("- " + " | ".join(bits))
     return "\n".join(lines)
+
+
+def _agent_cannot_work(aid, down, health):
+    """Why an agent is not getting work done, as Agent OS's own checks found it. '' when it is fine."""
+    d = down.get(aid)
+    if d and not d.get("paused"):
+        return "%s (%s runs in a row did not finish). %s" % (d.get("why") or "its runs are failing", d.get("streak") or "several", d.get("fix") or "")
+    hl = health.get(aid)
+    if hl and hl.get("state") in ("needs_owner", "waiting", "retrying"):
+        return "%s. %s" % (hl.get("why") or "its last run failed", hl.get("fix") or "")
+    return ""
 
 
 def t_assign_task(a):
@@ -19115,7 +19143,9 @@ _STYLE = (" Writing to the owner: they are a business owner, not a technician. G
 MCP_TOOLS = {
     "list_agents": (t_list_agents, "chat",
         "List the business's agents with their role, status and what they do. Call this before "
-        "assigning work so you pick the right agent." + _ROUTING + _STYLE, _schema({})),
+        "assigning work so you pick the right agent. It also says which agents cannot work right now and why "
+        "(for example an AI plan that is used up until it resets), with what fixes it: when the owner asks why "
+        "work stopped or is slow, call this and give that reason. Do not guess a cause." + _ROUTING + _STYLE, _schema({})),
     "assign_task": (t_assign_task, "chat",
         "Give a piece of work that needs judgment to one agent. Creates a task the owner can follow in "
         "the Tasks tab. Only the owner's chat assistant assigns tasks; an agent working on a task must "
@@ -19779,7 +19809,11 @@ def _mcp_rpc(msg, scope, agent=None):
                                    "app is connected (Google Drive, Docs, Sheets and Calendar, Microsoft 365, Notion, Slack and "
                                    "the rest) or to use one, call connected_apps: it is the only source of truth, "
                                    "and matches the owner's Connections page. Never answer that question from any "
-                                   "other connections tool or from earlier in the conversation. When you hand "
+                                   "other connections tool or from earlier in the conversation. A server command "
+                                   "the engine flags as risky is refused in this chat within seconds, because "
+                                   "there is nowhere here for the owner to approve it: do not retry it or try "
+                                   "another route to the same result. Use propose_action or the vault tools, or "
+                                   "tell the owner exactly what would need to be run. When you hand "
                                    "work to an agent with assign_task, Agent OS posts the result in this chat "
                                    "itself, with a notification, when the task is finished, needs the owner or "
                                    "is stopped: say that, and never say you will check back, watch it or tell "

@@ -28,6 +28,14 @@ EXTRA = [p.strip().lower() for p in os.environ.get("N8N_TOOLS_PROFILES", "").spl
 
 OFF = ("connections",)       # engine tool groups Agent OS replaces with its own
 
+# When the engine flags a command as risky it asks a person and waits. In Agent OS nobody can
+# answer: the Chat page does not show that question, and a task run has no one watching. The
+# engine's default wait is five minutes, so each flagged command froze the assistant for five
+# minutes and was then refused anyway. It is still refused, now within seconds. A wait someone
+# set on purpose (anything other than the engine's default) is left alone.
+APPROVAL_WAIT = 15
+APPROVAL_ENGINE_DEFAULT = 300
+
 
 def _names(v):
     """A config list that may have been stored as a list, a JSON-style string, or one name."""
@@ -72,6 +80,15 @@ def apply(path, url=None):
     if add or not isinstance(agent.get("disabled_toolsets"), list):
         agent["disabled_toolsets"] = off + add
         cfg["agent"] = agent
+        changed = True
+    appr = cfg.get("approvals") if isinstance(cfg.get("approvals"), dict) else {}
+    try:
+        cur = int(appr.get("timeout", APPROVAL_ENGINE_DEFAULT))
+    except (TypeError, ValueError):
+        cur = APPROVAL_ENGINE_DEFAULT
+    if cur == APPROVAL_ENGINE_DEFAULT:
+        appr["timeout"] = APPROVAL_WAIT
+        cfg["approvals"] = appr
         changed = True
     if not changed:
         return "ok (unchanged)"
