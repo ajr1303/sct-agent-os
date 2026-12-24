@@ -199,3 +199,13 @@
 
 .so-stat-link{text-decoration:none;color:inherit;display:block}
 .so-agent-state.down{color:#ffb86b;border-color:#8a5a1f}
+
+/* How long an agent may work in one go */
+.so-runlen .so-createhint{margin:8px 0 0}
+.so-runlen-pick{display:flex;align-items:center;margin:0}
+.so-runlen-sel{flex:none;width:auto;min-width:190px;padding:7px 10px;color:var(--color-foreground,#e8f1f5);background:#0b1620}
+.so-runlen-sel option{color:#e8f1f5;background:#0b1620}
+.so-runlen-msg{margin-top:8px;font-size:13px;color:var(--color-foreground,#e8f1f5)}
+.so-runlen-bad{color:var(--color-destructive,#ff7a73)}
+.so-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+@media (max-width:640px){.so-runlen .so-panel-h-row{flex-direction:column;align-items:flex-start}.so-runlen-sel{width:100%}}

@@ -2,6 +2,17 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.105.1] — 2026-12-24
+
+You choose how long an agent may work in one go
+- Every agent run was being cut off after 10 minutes, whatever the job. That limit is the team board's built-in default; Agent OS had never set it, and there was nowhere to change it. A big job simply stopped part-way.
+- New on the Orchestration page: **How long an agent may work in one go**. Choose 10, 20, 30, 45, 60, 90 or 120 minutes. The new default is 30.
+- The choice is applied to every agent straight away, to each new hire, and again after every update, so no agent is left on the old limit. It takes effect from each agent's next run.
+- A limit is kept on purpose. With none, an agent stuck in a loop would run, and spend your AI plan, for hours.
+- Tasks now tell the agent the real length to aim for (about two thirds of the limit) and to work in small batches, saving after each one, so a run that is cut off loses nothing.
+- When a run does run out of time and Agent OS restarts the task, the note to the agent now says how long a run lasts and that its earlier work in that conversation is still there, so it carries on and does not start over.
+- Not changed: one part of a split job still cannot be split again. If a part is too big it closes saying exactly what is left.
+
 ## [0.105.0] — 2026-12-22
 
 Microsoft 365: OneDrive, SharePoint files, Excel, Outlook calendar and mail

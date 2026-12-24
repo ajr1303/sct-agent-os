@@ -1641,6 +1641,125 @@ def orchestration_disconnect(_auth=Depends(require_auth)):
     return {"ok": True}
 
 
+# --- How long an agent may work in one go ---------------------------------------------------
+# The team board cuts a run off after its adapter's timeoutSec, and that defaults to 600: ten
+# minutes, whatever the job. Agent OS never set it, so a big job simply stopped part-way. The
+# owner now chooses the length (Orchestration page) and Agent OS writes it to every agent's
+# settings on the board: on a change, for a new hire, at start-up and on each automatic check.
+# A limit is kept on purpose: with none, an agent stuck in a loop would run and spend for hours.
+RUN_MINUTES_DEFAULT = 30
+RUN_MINUTES_CHOICES = (10, 20, 30, 45, 60, 90, 120)
+RUN_BOARD_DEFAULT_SEC = 600
+_RUN_SYNC = {"at": 0.0}
+
+
+def _run_minutes():
+    try:
+        v = int(_kv_get("agent_run_minutes") or 0)
+    except Exception:
+        v = 0
+    return v if 5 <= v <= 180 else RUN_MINUTES_DEFAULT
+
+
+def _run_size_words():
+    """What an agent is told to aim for: comfortably inside the limit, so the result gets posted."""
+    return "about %d minutes" % max(5, int(_run_minutes() * 2 // 3))
+
+
+def _run_limit_sync(agents=None, force=False):
+    """Make every agent's run length on the board match the owner's setting. Returns the names changed.
+    Never raises: a board that is down is tried again on the next pass."""
+    if _pc_mode() == "external" or not _pc_key():
+        return []
+    if not force and time.time() - _RUN_SYNC["at"] < 300:
+        return []
+    _RUN_SYNC["at"] = time.time()
+    want = _run_minutes() * 60
+    try:
+        if agents is None:
+            _cid, agents = _tool_agents()
+        done = json.loads(_kv_get("agent_run_synced") or "{}")
+    except Exception:
+        return []
+    changed, seen = [], {}
+    for a in agents or []:
+        aid = str(a.get("id") or "")
+        if not aid or a.get("adapterType") != "hermes_gateway" or str(a.get("status") or "").lower() == "terminated":
+            continue
+        ac = a.get("adapterConfig") if isinstance(a.get("adapterConfig"), dict) else None
+        try:
+            cur = int(float(ac.get("timeoutSec"))) if ac is not None and ac.get("timeoutSec") is not None else (
+                RUN_BOARD_DEFAULT_SEC if ac is not None else int(done.get(aid) or 0))
+        except Exception:
+            cur = 0
+        if cur == want:
+            seen[aid] = want
+            continue
+        try:
+            _pc_send("PATCH", "/api/agents/" + _safe_id(aid), {"adapterConfig": {"timeoutSec": want}}, what="set the agent's run length")
+            seen[aid] = want
+            changed.append(a.get("name") or "agent")
+        except Exception:
+            pass
+    try:
+        _kv_set("agent_run_synced", json.dumps(seen))
+    except Exception:
+        pass
+    return changed
+
+
+def _run_limit_view(changed=None):
+    n = 0
+    try:
+        _cid, agents = _tool_agents()
+        n = sum(1 for a in agents if a.get("adapterType") == "hermes_gateway" and str(a.get("status") or "").lower() != "terminated")
+    except Exception:
+        pass
+    out = {"minutes": _run_minutes(), "default": RUN_MINUTES_DEFAULT, "choices": sorted(set(RUN_MINUTES_CHOICES) | {_run_minutes()}),
+           "agents": n, "read_only": _pc_mode() == "external"}
+    if changed is not None:
+        out["changed"] = changed
+    return out
+
+
+class RunLimitIn(BaseModel):
+    minutes: int
+
+
+@app.get("/orchestration/run-limit")
+def run_limit_get(_auth=Depends(require_auth)):
+    _run_limit_sync()
+    return _run_limit_view()
+
+
+@app.put("/orchestration/run-limit")
+def run_limit_put(b: RunLimitIn, _auth=Depends(require_auth)):
+    """The owner sets how long one run may last. Applied to every agent on the board straight away."""
+    if _pc_mode() == "external":
+        raise HTTPException(status_code=400, detail="This install only reads the team board, so it cannot change how long agents run. Change it on the board itself.")
+    if int(b.minutes) not in RUN_MINUTES_CHOICES:
+        raise HTTPException(status_code=400, detail="Choose one of: %s minutes." % ", ".join(str(x) for x in RUN_MINUTES_CHOICES))
+    _kv_set("agent_run_minutes", str(int(b.minutes)))
+    return _run_limit_view(changed=_run_limit_sync(force=True))
+
+
+@app.on_event("startup")
+def _run_limit_startup():
+    # After an update the service restarts: bring every agent to the current setting without
+    # waiting for anyone to open a page. The board may still be starting, so wait and retry.
+    def go():
+        for wait in (45, 120, 300):
+            time.sleep(wait)
+            try:
+                _RUN_SYNC["at"] = 0.0
+                if _pc_key():
+                    _run_limit_sync(force=True)
+                    return
+            except Exception:
+                pass
+    threading.Thread(target=go, daemon=True).start()
+
+
 AGENT_ROLES = {"ceo", "cto", "cmo", "cfo", "security", "engineer",
                "designer", "pm", "qa", "devops", "researcher", "general"}
 
@@ -1714,6 +1833,7 @@ def create_agent(a: AgentCreate, _auth=Depends(require_auth)):
         "apiBaseUrl": HERMES_GATEWAY_URL,
         "apiKey": HERMES_API_KEY,
         "sessionKeyStrategy": "issue",
+        "timeoutSec": _run_minutes() * 60,
     }
     adapter_config["instructions"] = _with_footer(a.instructions)
     role = (a.role or "general").strip().lower()
@@ -4094,6 +4214,8 @@ def stuck_watch_run(dry_run=False):
     by_id = {str(a.get("id")): a for a in agents}
     usable = {aid for aid, a in by_id.items() if str(a.get("status")).lower() not in ("paused", "terminated", "pending_approval")}
     out["checked_agents"] = len(usable)
+    if not dry_run:
+        _run_limit_sync(agents)
     budget = WATCH_MAX_ACTIONS_PER_RUN
     lead = _lead_agent(agents)
     lead_ok = bool(_team_triage() and lead and str(lead.get("id")) in usable)
@@ -4229,8 +4351,12 @@ def stuck_watch_run(dry_run=False):
                                  {"body": ("Automatic check: this task has now run out of time or steps twice. This run has one job only: "
                                            "call split_task now, with 2 to %d parts that each fit in one run and say exactly what they cover. "
                                            "Do no other work first." % SPLIT_MAX) if st["attempts"] >= 1 else
-                                          "Automatic check: your last run on this task ran out of time or steps. Do not start over. Do the "
-                                          "next small piece, post it, then call split_task to file the rest as smaller tasks."},
+                                          "Automatic check: your last run on this task ran out of time or steps (a run lasts %d minutes). "
+                                          "Do not start over: your earlier work in this conversation and anything you saved are still "
+                                          "here. Carry on from where you stopped, in small batches, saving after each one. If what is "
+                                          "left will not fit in one run, post what is done and call split_task to file the rest as "
+                                          "smaller tasks (or, if this is already one part of a job, close it with complete_task saying "
+                                          "exactly what is left)." % _run_minutes()},
                                  what="comment")
                     except Exception:
                         pass
@@ -8098,7 +8224,9 @@ _END_RULE = (" Every run ends with exactly one of: complete_task, split_task, ha
              "or need_owner_input. Never leave a task blocked or in review with only a comment: the owner does not "
              "read reports to find a question.")
 _TASK_SIZE_NOTE = ("--- How to work this task ---\n"
-                   "Finish in one sitting of a few minutes. If the job covers many items or will not fit, do "
+                   "Finish in one sitting of a few minutes. On a job with many items, work in small batches "
+                   "and save after each one (post it on the task or save the file), so a run that is cut off "
+                   "loses nothing. If the job will not fit, do "
                    "not push on until you are cut off: do the first part, post what you did, then call "
                    "split_task to file the rest as smaller tasks. Close this one with complete_task. If you "
                    "gave pieces of this job to colleagues and must combine what they send back, call "
@@ -8131,9 +8259,10 @@ def _looks_big(title, description):
 
 
 _TASK_PART_NOTE = ("--- How to work this task ---\n"
-                   "This is one part of a bigger job. Finish it in one sitting of a few minutes. It cannot be "
-                   "split again: if you cannot finish, post what you did and close it with complete_task, "
-                   "saying exactly what is left." + _END_RULE)
+                   "This is one part of a bigger job. Finish it in one sitting of a few minutes. Work through "
+                   "it in small batches and save after each one (post it on the task or save the file), so a "
+                   "run that is cut off loses nothing. It cannot be split again: if you cannot finish, post "
+                   "what you did and close it with complete_task, saying exactly what is left." + _END_RULE)
 
 
 def _create_issue(cid, agent, title, description, priority, part=False, note=None):
@@ -8151,7 +8280,10 @@ def _create_issue_rec(cid, agent, title, description, priority, part=False, note
                             % CHAT_TASKS_PER_HOUR)
         _task_times.append(now)
     pr = priority if priority in ("low", "medium", "high", "urgent") else "medium"
-    description = description[:6000] + "\n\n" + (note if note is not None else (_TASK_PART_NOTE if part else _TASK_SIZE_NOTE))
+    how = note if note is not None else (_TASK_PART_NOTE if part else _TASK_SIZE_NOTE)
+    if note is None or note is _TASK_PLAN_NOTE:        # the standard notes speak of the real run length
+        how = how.replace("a few minutes", _run_size_words())
+    description = description[:6000] + "\n\n" + how
     try:
         ac = agent.get("adapterConfig") if isinstance(agent.get("adapterConfig"), dict) else {}
         if not _agent_host(ac)[1]:
