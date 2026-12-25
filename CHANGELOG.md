@@ -2,6 +2,21 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.106.0] — 2026-12-25
+
+Approved once is approved: far fewer questions reach the owner; agents may look at your machines without asking; scripts on request
+- **Why.** On a busy install 122 questions reached the owner in two weeks. Many asked leave to look at something or to carry on with a report, asked again for the next phase of a plan already approved, or put the same fix to the owner twice from two tasks. Every command an agent ran on a server through the vault needed its own tap.
+- **Looking never needs you.** An agent that asks leave to read, check, write a report or carry on with work under way is told to do it. Nothing reaches you.
+- **One ask for the whole plan.** An ask that promises more asks ("each asked separately") is sent back to be made once, with every step named. Your Approve covers all of it.
+- **An approval is remembered for 14 days.** A further go-ahead question on a task you approved is refused, and the agent is shown what you approved. The same question from another task is not asked a second time.
+- **Approve for this task (vault).** A command card for a task has a second button. Press it and further commands on that login for that task run without asking for 8 hours. Each one is still listed under Recent use in the vault. Plain Approve still covers one command.
+- **What still reaches you every time:** something only you can do (add a login, pay), a change the approved plan never named, and money, deletion, passwords, hiring or a security matter the approved question never mentioned. Sending email, posting to social, switching an automation on, hiring and changes to connected apps keep their own approval cards, unchanged.
+- **Fixed on the way:** a question about "deleting" something was not recognised as yours to decide (only the word "delete" was), so the agent was told to decide it itself. It now reaches you.
+- **Agents can run their own scripts, if you turn it on.** In a task run the engine refuses every Python script and every command it flags as risky, because nobody is there to approve it. Each refusal stops the work or becomes a question for you. Add `AGENT_COMMANDS=run` to `.env` and update, and they run. It is off unless you turn it on. The engine's short list of catastrophic commands, and any never-run rule you wrote yourself, are refused either way.
+- **Let agents look without asking (vault).** A server or file-share login has a new tick, on for logins you add from now on and off for the ones you already have. With it, commands that only look (list files, disk space, what is running, service status) run at once. Anything that changes the machine still waits for your approval, where "Approve for this task" covers a bigger job. Only a short list of programs that cannot change a machine counts as looking; a redirect, a loop, an unknown program, input sent to a command, or a path that looks like passwords or keys is asked about as before.
+- **Hourly snapshots of the agents' folder.** Everything a script can write to is the engine's data folder (files, notes, skills, settings, chat history). `scripts/engine-snapshot.sh` copies it every hour into `backups/engine-snapshots/`, keeps the newest 24 plus one a day for a week, and can put back one file, one folder or the whole thing. Unchanged files are shared between snapshots, so they take little space. It needs `rsync` for that; without it only two full copies are kept.
+- Not included: restoring a snapshot from the dashboard (it is a server command for now), and a snapshot taken at the moment before each script (they are hourly, so a bad command can cost up to an hour of the agents' own files). Snapshots stay on the server; the nightly backup is still the copy that survives losing the machine.
+
 ## [0.105.2] — 2026-12-24
 
 A used-up AI plan is named plainly, Chat can say why work stopped, and Chat no longer freezes for five minutes

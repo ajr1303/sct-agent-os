@@ -48,7 +48,7 @@
         return api(path, opts).then(function (x) { setBusy(""); if (x && x.logins) setD(x); setMsg((x && (x.said || x.note)) || good || ""); return x; })
           .catch(function (e) { setBusy(""); setErr(String(e.message || e)); });
       }
-      function blank() { return { id: null, kind: "ssh", agent: who && who !== "*" ? who : "", name: "", host: "", port: "", username: "", secret: "", note: "", ask: true, readable: false }; }
+      function blank() { return { id: null, kind: "ssh", agent: who && who !== "*" ? who : "", name: "", host: "", port: "", username: "", secret: "", note: "", ask: true, look_free: true, readable: false }; }
       function setK(key, v) { setForm(function (f) { var n = Object.assign({}, f); n[key] = v; if (key === "kind" && v === "note") { n.ask = false; } return n; }); }
       var KINDS = { ssh: "Server or device", share: "File share (NAS or Windows share)", note: "Note" };
       function save() {
@@ -108,7 +108,7 @@
               h("div", { className: "cx-meta" }, h("div", { className: "cx-name" }, l.name),
                 h("div", { className: "cx-cat" }, (l.agent ? l.agent + "'s vault" : "Shared") + " · " + (note ? "Note" : (l.kind === "share" ? "File share · " : "") + l.username + " at " + l.host +
                   (l.port !== (l.kind === "share" ? 445 : 22) ? " port " + l.port : "")))),
-              h("span", { className: "cx-badge" }, l.ask ? "Asks you each time" : "Used without asking")),
+              h("span", { className: "cx-badge" }, l.ask ? (l.look_free && !note ? "Looks freely, asks before changes" : "Asks you each time") : "Used without asking")),
             l.note ? h("div", { className: "cx-about" }, l.note) : null,
             h("div", { className: "cx-dim" }, (l.made_by && l.made_by !== "owner" ? "Password made by " + l.made_by + ". " : "") +
               (note ? "" : l.readable ? "The agent may read the password. " : "The agent cannot read the password. ") + "Last used " + when(l.last_used_at) + "."),
@@ -117,7 +117,7 @@
             h("div", { className: "cx-acts cx-left" },
               note ? null : h("button", { type: "button", className: "cx-btn", disabled: busy === "t" + l.id, onClick: function () { act("t" + l.id, "/vault/" + l.id + "/test", { method: "POST" }); } }, busy === "t" + l.id ? "Testing…" : "Test"),
               h("button", { type: "button", className: "cx-btn", onClick: function () { reveal(l); } }, see ? "Hide" : note ? "Show note" : "Show password"),
-              h("button", { type: "button", className: "cx-btn", onClick: function () { setShown(null); setForm({ id: l.id, kind: l.kind, agent: l.agent, name: l.name, host: l.host, port: l.port, username: l.username, secret: "", note: l.note, ask: l.ask, readable: l.readable }); } }, "Change"),
+              h("button", { type: "button", className: "cx-btn", onClick: function () { setShown(null); setForm({ id: l.id, kind: l.kind, agent: l.agent, name: l.name, host: l.host, port: l.port, username: l.username, secret: "", note: l.note, ask: l.ask, look_free: !!l.look_free, readable: l.readable }); } }, "Change"),
               l.known_machine ? h("button", { type: "button", className: "cx-btn", title: "Use this after the machine was rebuilt or replaced", onClick: function () { act("f" + l.id, "/vault/" + l.id + "/forget-machine", { method: "POST" }, "Forgotten. The next use remembers the machine again."); } }, "Forget machine identity") : null,
               h("button", { type: "button", className: "cx-btn", disabled: busy === "x" + l.id, onClick: function () {
                 if (sure !== l.id) { setSure(l.id); setTimeout(function () { setSure(0); }, 6000); return; }
@@ -144,6 +144,7 @@
           form.kind === "note" ? null : field("Port", "port", "number", "Leave empty unless you know it is different."),
           field(form.kind === "note" ? "What it is about" : "What it is for", "note", "text", "The agent sees this line, so say what the " + (form.kind === "note" ? "note covers." : "account may do.")),
           tick("Ask me each time", "ask", form.kind === "note" ? "You approve each time the agent reads it." : "You approve each use before it happens. Leave on for admin logins; turn off for a read-only account."),
+          form.kind !== "note" && form.ask ? tick("Let agents look without asking", "look_free", form.kind === "share" ? "Listing and reading files on the share needs no approval. Files that look like passwords or keys are still asked about." : "Commands that only look (list files, check disk space, see what is running) run at once. Anything that changes the machine still waits for your approval.") : null,
           form.kind === "note" ? null : tick("The agent may read the password", "readable", "Only for logins that must be typed somewhere Agent OS cannot reach, such as a web page. A password an agent has read can end up in its notes."),
           h("div", { className: "cx-acts cx-left" },
             h("button", { type: "button", className: "cx-btn cx-primary", disabled: busy === "save", onClick: save }, busy === "save" ? "Saving…" : "Save"),

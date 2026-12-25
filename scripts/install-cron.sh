@@ -13,7 +13,9 @@ fi
 { crontab -l 2>/dev/null | grep -v '# agent-os-managed' || true
   echo "*/5 * * * * $here/scripts/watchdog.sh # agent-os-managed"
   echo "30 3 * * * $here/scripts/backup.sh >/dev/null 2>&1 # agent-os-managed"
+  echo "7 * * * * $here/scripts/engine-snapshot.sh >/dev/null 2>&1 # agent-os-managed"
   echo "*/5 * * * * $here/scripts/backup.sh --if-requested >/dev/null 2>&1 # agent-os-managed"
   echo "* * * * * $here/scripts/host-requests.sh >/dev/null 2>&1 # agent-os-managed"
   echo "17 * * * * $here/scripts/check-updates.sh # agent-os-managed"
   echo "*/30 * * * * $here/scripts/agent-models.sh >/dev/null 2>&1 # agent-os-managed"; } | crontab -
+command -v rsync >/dev/null 2>&1 || echo "  ! rsync is not installed: hourly snapshots of the agents' folder will be full copies and only two are kept. Install it (apt: rsync / dnf: rsync)."
