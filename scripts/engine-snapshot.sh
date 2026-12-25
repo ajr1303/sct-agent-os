@@ -27,7 +27,11 @@ DAILY=${ENGINE_SNAPSHOTS_DAILY:-7}
 MIN_FREE_MB=${ENGINE_SNAPSHOTS_MIN_FREE_MB:-5120}
 NAME_RE='^[0-9]{8}-[0-9]{4}$'
 
-names() { ls -1 "$DEST" 2>/dev/null | grep -E "$NAME_RE" | sort -r; }
+names() {
+  for p in "$DEST"/[0-9]*; do
+    [ -d "$p" ] && printf '%s\n' "${p##*/}"
+  done | grep -E "$NAME_RE" | sort -r
+}
 have_rsync() { command -v rsync >/dev/null 2>&1; }
 EXACT=""      # set for a restore: compare file contents, so a file changed within the same second is still put back
 
@@ -57,7 +61,7 @@ case "${1:-}" in
     if [ -n "$part" ]; then
       mkdir -p "$(dirname "$HH/$part")"
       if [ -d "$DEST/$snap/$part" ]; then
-        if have_rsync; then rsync -a --delete --checksum "$DEST/$snap/$part"/ "$HH/$part"/; else rm -rf "$HH/$part" && cp -a "$DEST/$snap/$part" "$HH/$part"; fi
+        if have_rsync; then rsync -a --delete --checksum "$DEST/$snap/$part"/ "$HH/$part"/; else rm -rf "${HH:?}/${part:?}" && cp -a "$DEST/$snap/$part" "$HH/$part"; fi
       else
         cp -a --remove-destination "$DEST/$snap/$part" "$HH/$part"
       fi || { echo "The restore of $part failed." >&2; exit 1; }
