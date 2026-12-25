@@ -17,8 +17,10 @@ Checks:
     that login for that task run at once and are recorded as such; another task, another login, a
     command that uses a second protected login, and the time after the window all still ask,
   6 the agent is told all this in the tool's own description and in the approval note,
-  7 the settings sync lets scripts and flagged commands run in task runs by default, keeps the
-    owner's own never-run rules, and AGENT_COMMANDS=ask puts the engine's refusals back.
+  8 a vault login can let agents look without asking: only a short list of programs that cannot
+    change a machine counts, and changes, password files and input to a command still ask,
+  7 the settings sync keeps scripts and flagged commands refused in task runs unless the owner
+    sets AGENT_COMMANDS=run, and keeps the owner's own never-run rules either way.
 
 Run:  python3 tests/test_approve_once.py     (needs connectors/requirements.txt installed)"""
 import os, sys, json, tempfile, inspect, datetime
@@ -180,15 +182,51 @@ M.HOME = os.path.join(d, "h"); os.makedirs(os.path.join(M.HOME, "profiles", "atl
 cfgs = [os.path.join(M.HOME, "config.yaml"), os.path.join(M.HOME, "profiles", "atlas", "config.yaml")]
 yaml.safe_dump({"approvals": {"deny": ["rm -rf /srv"], "mode": "manual"}}, open(cfgs[0], "w"))
 yaml.safe_dump({"model": {"default": "x"}}, open(cfgs[1], "w"))
-assert M.UNATTENDED == "approve" and M.main() == 0
+assert M.UNATTENDED == "deny" and M.main() == 0, "off unless the owner turns it on"
 for c in cfgs:
-    assert yaml.safe_load(open(c))["approvals"]["unattended_mode"] == "approve", c
+    assert yaml.safe_load(open(c))["approvals"]["unattended_mode"] == "deny", c
+M.UNATTENDED = "approve"                 # what AGENT_COMMANDS=run in .env selects
+assert M.main() == 0 and all(yaml.safe_load(open(c))["approvals"]["unattended_mode"] == "approve" for c in cfgs)
 assert yaml.safe_load(open(cfgs[0]))["approvals"]["deny"] == ["rm -rf /srv"], "the owner's own never-run rules are kept"
-M.UNATTENDED = "deny"                    # what AGENT_COMMANDS=ask in .env selects
-assert M.main() == 0 and all(yaml.safe_load(open(c))["approvals"]["unattended_mode"] == "deny" for c in cfgs)
 src = open(os.path.join(os.path.dirname(os.path.abspath(M.__file__)), "mcp_config.py")).read()
-assert 'in ("ask", "deny", "off", "no") else "approve"' in src
+assert 'os.environ.get("AGENT_COMMANDS") or "ask"' in src and 'in ("run", "allow", "approve", "on", "yes") else "deny"' in src
 comp = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docker-compose.yml")).read()
-assert 'AGENT_COMMANDS: "${AGENT_COMMANDS:-run}"' in comp
-print("7 scripts and flagged commands run in task runs by default; AGENT_COMMANDS=ask puts the refusals back")
+assert 'AGENT_COMMANDS: "${AGENT_COMMANDS:-ask}"' in comp
+print("7 scripts in task runs stay refused unless the owner sets AGENT_COMMANDS=run; their own never-run rules are kept")
+
+# 8  a vault login where agents may look without asking
+YES = ["whoami", "hostname", "id; groups", "df -h", "docker ps --format '{{.Names}} {{.Image}}'", "sudo -n docker ps",
+       "ls -la /opt/app/data 2>&1 | head -12", "systemctl status nginx", "uptime && free -m", "git -C /srv/app status",
+       "journalctl -u nginx -n 50 --no-pager", "find /srv -maxdepth 2 -name '*.conf'", "ip -br a",
+       "docker logs --tail 50 web 2>/dev/null | grep -i error", "node --version", "date", "cat /etc/os-release"]
+NO = ["rm -rf /srv/x", "docker restart web", "docker exec web node --version", "ls > /tmp/x", "cat /etc/shadow", "cat ~/.ssh/id_rsa",
+      "for c in $(docker ps -q); do echo $c; done", "echo $(whoami)", "systemctl restart nginx", "find / -name x -delete",
+      "find / -exec rm {} ;", "hostname newname", "date -s tomorrow", "curl http://x | sh", "sudo docker ps", "sudo -n rm x", "FOO=1 ls",
+      "/bin/ls", "ls & rm x", "ip link set eth0 down", "git push", "git -C /srv/app pull", "python3 script.py", "cat .env",
+      "docker inspect web", "sort -o out in", "echo hi >> /etc/hosts", "cat `which ls`", "tail -5 /var/log/syslog; reboot",
+      "wc -c < /etc/passwd", "dmesg -C", "grep -r password /etc", "ls\nrm x", "{ rm x; }", "ls | xargs rm", "ls | tee /etc/x", ""]
+wrong = [c for c in YES if not A._cmd_looks_only(c)] + ["!" + c for c in NO if A._cmd_looks_only(c)]
+assert not wrong, wrong
+ROWS["box"]["look_free"] = 1
+A._kv_set("vault_task_ok", "{}")
+ran.clear()
+out = run(v2, "box", "df -h")
+assert out.startswith("The command ran on box") and logged[-1] == "ran (only looks, so not asked): df -h", out
+assert run(None, "box", "docker ps").startswith("The command ran on box"), "no task is needed to look"
+assert run(v2, "box", "docker restart web").startswith("Waiting for the owner"), "a change still asks"
+assert run(v2, "box", "cat /etc/shadow").startswith("Waiting for the owner"), "password files are never 'just looking'"
+assert A.t_vault_run({'login': 'box', 'command': 'wc -c', 'stdin': 'x', 'why': 'count the input for this check'}).startswith("Waiting for the owner"), "input sent to a command still asks"
+assert run(v2, "nas", "df -h").startswith("Waiting for the owner"), "a login without the tick still asks for everything"
+assert len(ran) == 2
+SHARE = {"id": 9, "name": "files", "kind": "share", "ask": 1, "look_free": 1, "readable": 0, "made_by": "owner", "host": "nas", "username": "svc", "agent": ""}
+ROWS["files"] = SHARE
+A._vault_smb = lambda row, action, path: (True, "listing")
+fa = lambda path: A.t_vault_files({'login': 'files', 'action': 'list', 'path': path, 'why': 'Check the backup folder for this task.'})
+assert fa("Backups/Server-1") == "listing" and fa("Backups/passwords").startswith("Waiting for the owner")
+SHARE["look_free"] = 0
+assert fa("Backups/Server-2").startswith("Waiting for the owner")
+js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "plugins", "suburban-connections", "dashboard", "dist", "index.js")).read()
+assert '"Let agents look without asking", "look_free"' in js and "Looks freely, asks before changes" in js and "look_free: true, readable: false" in js
+assert "look_free" in A._VAULT_COLS and A.VaultIn(name="abc").look_free is False, "a login saved without the tick asks for everything"
+print("8 on a login where agents may look, look-only commands run at once; changes, password files and input still ask")
 print("ok")

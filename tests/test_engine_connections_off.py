@@ -38,7 +38,7 @@ assert c["mcp_servers"]["agent_os"]["url"].endswith("/mcp") and c["agent"] == {"
 print("1 the main profile: Agent OS tools in, the engine's connections tool off, other settings kept")
 c = get("profiles/plutus/config.yaml")
 assert c == {"model": {"default": "haiku"}, "agent": {"disabled_toolsets": ["browser", "connections"]},
-             "approvals": {"timeout": 15, "unattended_mode": "approve"}}, c     # the approval wait is covered by test_plan_used_up.py
+             "approvals": {"timeout": 15, "unattended_mode": "deny"}}, c     # the approval wait is covered by test_plan_used_up.py
 c = get("profiles/echo/config.yaml")
 assert c["agent"]["disabled_toolsets"] == ["tts", "browser", "connections"] and c["mcp_servers"] == {"other": {"url": "http://x"}}, c
 print("2 ordinary agents: the tool is off, what was already off is kept (list or text form), nothing else added")

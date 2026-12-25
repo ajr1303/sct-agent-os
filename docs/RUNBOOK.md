@@ -302,12 +302,13 @@ Agents ask you only for what is yours to decide: money, anything sent or publish
 - An agent never asks leave to look, read, check, write a report or carry on. It is told to do it.
 - An agent asks once for a whole plan. When you press Approve, that covers every step it named, later phases included, for 14 days. A further go-ahead question on that task is refused, and the same question from another task is not asked twice.
 - You are still asked when the agent needs you to do something yourself, when it wants to make a change the approved plan did not name, or when money, deletion, passwords, hiring or security come up that the approved question did not mention.
-- Vault: a command card for a task has **Approve for this task**. Further commands on that login for that task then run without asking for 8 hours, and each is listed under Recent use. **Approve** covers one command. To let a login be used without asking at all, untick "Ask me each time" on that login in the vault.
+- Vault, looking: tick **Let agents look without asking** on a server or file-share login. Commands that only look run at once; anything that changes the machine still asks. New logins have it ticked; tick it yourself on logins you already had.
+- Vault, bigger jobs: a command card for a task has **Approve for this task**. Further commands on that login for that task then run without asking for 8 hours, and each is listed under Recent use. **Approve** covers one command. To let a login be used without asking at all, untick "Ask me each time" on that login in the vault.
 - Sending email, social posts, switching an automation on, hiring and changes to connected apps always have their own card.
 
 ## Agents running scripts, and the hourly snapshot
 
-Agents may run Python scripts and shell commands while they work on a task. The engine still refuses its own short list of catastrophic commands. The only place those commands can write is the engine's data folder.
+By default the engine refuses Python scripts and commands it flags as risky while an agent works on a task, because nobody is there to approve them. To allow them, add `AGENT_COMMANDS=run` to `.env` and run the update. The engine still refuses its own short list of catastrophic commands. The only place those commands can write is the engine's data folder.
 
 - **Snapshots.** Every hour `scripts/engine-snapshot.sh` copies that folder to `backups/engine-snapshots/`. Kept: the newest 24, plus one a day for 7 days.
 - **See them:** `sudo ./scripts/engine-snapshot.sh --list`
@@ -315,7 +316,7 @@ Agents may run Python scripts and shell commands while they work on a task. The 
 - **Put everything back:** `sudo ./scripts/engine-snapshot.sh --restore 20261225-1407` (stops the engine, restores, starts it). The state just before a restore is saved as a snapshot first, so a restore can be undone.
 - **Install rsync** (`sudo apt install rsync`) if it is missing: without it each snapshot is a full copy and only two are kept.
 - **Low disk:** under 5 GB free the snapshot is skipped and the reason is written to `backups/engine-snapshots/last-error`.
-- **To stop agents running scripts:** add `AGENT_COMMANDS=ask` to `.env` and run the update. The engine then refuses them in task runs, as before.
+- **To stop agents running scripts again:** remove the `AGENT_COMMANDS` line (or set it to `ask`) and run the update.
 
 ## Hearing back in Chat when a task is ready
 

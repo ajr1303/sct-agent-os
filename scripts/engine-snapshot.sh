@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Hourly snapshots of the agents' working folder, so one bad command costs an hour at most.
 #
-# Agents may run scripts and shell commands while they work on a task (AGENT_COMMANDS=run,
-# the default). Everything they can write to is the engine's data folder: their files,
+# Agents may run scripts and shell commands while they work on a task when the owner sets
+# AGENT_COMMANDS=run in .env. Everything they can write to is the engine's data folder: their files,
 # notes, skills, settings and chat history. This keeps recent copies of that folder under
 # backups/engine-snapshots/, taken every hour by cron. A file that did not change is stored
 # once and shared between snapshots (hard links), so 24 of them cost little more than one.

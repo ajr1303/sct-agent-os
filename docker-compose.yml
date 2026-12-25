@@ -194,8 +194,8 @@ services:
       VOICE_URL: "http://voice:8011"
       VIDEOS_PER_DAY: "${VIDEOS_PER_DAY:-6}"
       N8N_TOOLS_PROFILES: "${N8N_TOOLS_PROFILES:-}"
-      # run (default): agents may run scripts and flagged commands in task runs. ask: the engine refuses them.
-      AGENT_COMMANDS: "${AGENT_COMMANDS:-run}"
+      # ask (default): the engine refuses scripts and flagged commands in task runs. run: agents may run them.
+      AGENT_COMMANDS: "${AGENT_COMMANDS:-ask}"
       # Optional second key that can open this install's backups (public half only).
       # Lets whoever manages the install restore it if the owner loses the recovery kit.
       OPERATOR_BACKUP_PUBKEY: "${OPERATOR_BACKUP_PUBKEY:-}"

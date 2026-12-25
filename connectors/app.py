@@ -291,7 +291,7 @@ def _db_schema(con):
             hostkey TEXT, created_at TEXT NOT NULL, last_used_at TEXT
         )
     """)
-    for col in ("kind TEXT NOT NULL DEFAULT 'ssh'", "agent TEXT NOT NULL DEFAULT ''"):
+    for col in ("kind TEXT NOT NULL DEFAULT 'ssh'", "agent TEXT NOT NULL DEFAULT ''", "look_free INTEGER NOT NULL DEFAULT 0"):
         try:
             con.execute("ALTER TABLE vault_logins ADD COLUMN " + col)
         except sqlite3.OperationalError:
@@ -17195,7 +17195,7 @@ def t_generate_image(a):
 VAULT_MAX = 100
 VAULT_OUT_MAX = 20000
 _VAULT_REF = re.compile(r"\{\{\s*vault\s*:\s*([^{}]{1,80}?)\s*\}\}")
-_VAULT_COLS = ("id", "name", "host", "port", "username", "secret", "note", "ask", "readable", "made_by", "hostkey", "created_at", "last_used_at", "kind", "agent")
+_VAULT_COLS = ("id", "name", "host", "port", "username", "secret", "note", "ask", "readable", "made_by", "hostkey", "created_at", "last_used_at", "kind", "agent", "look_free")
 _VAULT_KINDS = {"ssh": "server or device", "share": "file share", "note": "note"}
 
 
@@ -17424,13 +17424,87 @@ def t_vault_list(a):
     def line(r):
         tail = (" About: " + _clip(r["note"], 120)) if r["note"] else ""
         whose = "yours" if r["agent"] else "shared"
-        ask = "The owner approves each use." if r["ask"] else "Can be used without asking."
+        ask = ("Commands that only look (ls, df, docker ps, systemctl status and the like) run at once; anything that changes the "
+               "machine waits for the owner." if r["ask"] and r.get("look_free") and r["kind"] != "note" else
+               "The owner approves each use." if r["ask"] else "Can be used without asking.")
         if r["kind"] == "note":
             return "%s (note, %s). Read it with vault_read. %s%s" % (r["name"], whose, ask, tail)
         how = ("Use vault_files to list and read files." if r["kind"] == "share" else "Use vault_run to run commands.")
         return "%s (%s, %s): %s at %s. %s %s%s%s" % (r["name"], _VAULT_KINDS[r["kind"]], whose, r["username"], r["host"], how, ask,
                                                     " The password can also be read with vault_read." if r["readable"] else " The password cannot be read.", tail)
     return "\n".join(line(r) for r in rows)
+
+
+# --- Commands that only look ----------------------------------------------------------
+# A login marked "agents may look without asking" runs these at once; anything else on it still
+# waits for the owner. The test is a short list of programs that cannot change a machine, not a
+# guess about intent: an unknown program, a redirect, a loop, a substitution, or a path that
+# smells of passwords or keys is "not only looking" and is asked about as before.
+_LOOK_CMDS = {"ls", "cat", "head", "tail", "df", "du", "uptime", "whoami", "id", "uname", "ps", "free", "stat", "wc", "sort", "uniq",
+              "cut", "grep", "egrep", "file", "which", "echo", "true", "pwd", "lsblk", "lscpu", "nproc", "ss", "ping", "getent",
+              "groups", "w", "who", "last", "journalctl", "dmesg", "md5sum", "sha256sum", "find", "tr", "column", "nl", "basename",
+              "dirname", "readlink", "realpath", "hostname", "date", "ip", "docker", "systemctl", "git", "zpool", "zfs", "lsb_release",
+              "node", "python3", "python", "nginx", "smartctl", "sensors", "vmstat", "iostat", "mount", "findmnt", "timedatectl"}
+_LOOK_SUB = {"docker": {"ps", "images", "logs", "version", "info", "top", "port", "stats", "df"},
+             "systemctl": {"status", "is-active", "is-enabled", "is-failed", "list-units", "list-timers", "list-unit-files", "show", "cat"},
+             "git": {"status", "log", "diff", "show", "branch", "remote", "rev-parse", "describe"},
+             "zpool": {"status", "list"}, "zfs": {"list"}, "ip": {"a", "addr", "address", "r", "route", "link", "neigh", "-br", "-4", "-6"},
+             "node": {"--version", "-v"}, "python3": {"--version", "-V"}, "python": {"--version", "-V"}, "nginx": {"-v", "-V", "-t"},
+             "timedatectl": {"status", "show"}}
+_LOOK_NEVER = re.compile(r"shadow|\.ssh|id_rsa|id_ed25519|\.env\b|\.pem\b|\.key\b|passw|secret|token|credential|\.aws|\.kube|"
+                         r"history|vault|wallet|\.pgpass|htpasswd", re.I)
+
+
+def _cmd_looks_only(command):
+    """True only when every part of the command is a known program that cannot change the machine."""
+    cmd = str(command or "")
+    if not cmd.strip() or len(cmd) > 1500 or _LOOK_NEVER.search(cmd):
+        return False
+    cmd = re.sub(r"\s2>\s*(&1|/dev/null)(?=\s|;|\||&|$)", " ", " " + cmd)
+    if re.search(r"[`<>()\\]|\$\(|\$\{", cmd):
+        return False
+    try:
+        lex = shlex.shlex(cmd.replace("\n", " ; "), posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        toks = list(lex)
+    except ValueError:
+        return False
+    parts, cur = [], []
+    for t in toks:
+        if t and all(c in "();<>|&" for c in t):
+            if t not in (";", "&&", "||", "|") or not cur:
+                return False
+            parts.append(cur); cur = []
+        else:
+            cur.append(t)
+    if cur:
+        parts.append(cur)
+    if not parts:
+        return False
+    for w in parts:
+        if w[:2] == ["sudo", "-n"]:
+            w = w[2:]
+        if not w or "=" in w[0] or "/" in w[0] or w[0] not in _LOOK_CMDS:
+            return False
+        prog, args = w[0], w[1:]
+        if prog == "git" and args[:1] == ["-C"]:
+            args = args[2:]
+        subs = _LOOK_SUB.get(prog)
+        if subs is not None:
+            first = next((x for x in args if not (prog in ("git", "ip") and x.startswith("-") and x not in subs)), None)
+            if first not in subs:
+                return False
+            if prog == "ip" and any(x in ("add", "del", "delete", "set", "flush", "replace", "change") for x in args):
+                return False
+        if prog == "find" and any(x in ("-delete", "-exec", "-execdir", "-ok", "-okdir") or x.startswith("-fprint") or x.startswith("-fls") for x in args):
+            return False
+        if prog == "sort" and any(x == "-o" or x.startswith("--output") for x in args):
+            return False
+        if prog in ("hostname", "date", "mount", "dmesg") and any(not x.startswith("-") or x in ("-s", "--set", "-C", "--clear", "-c") for x in args):
+            return False
+        if prog == "journalctl" and any(x.startswith("--vacuum") or x.startswith("--rotate") or x.startswith("--flush") for x in args):
+            return False
+    return True
 
 
 def t_vault_run(a):
@@ -17451,7 +17525,9 @@ def t_vault_run(a):
     other = any(r["ask"] or not r["readable"] for r in refs if r["id"] != row["id"] and r["made_by"] in ("", None, "owner"))
     need_ok = bool(row["ask"]) or other
     covered = False
-    if need_ok and not other:
+    if need_ok and not other and row.get("look_free") and not refs and not stdin and _cmd_looks_only(command):
+        covered = "look"
+    if need_ok and not other and not covered:
         covered = _vault_task_ok(row["id"], _vault_issue(a)[0])
     if need_ok and not covered:
         rid = _vault_ask(row, "run", a, command, stdin)
@@ -17464,7 +17540,8 @@ def t_vault_run(a):
     sin, _u = _vault_fill(stdin)
     ok, out = _vault_ssh(row, cmd, sin)
     out = _vault_scrub(out)
-    _vault_log(row, _app_caller(a), ("ran (the owner approved this login for the task): " if covered else "ran: ") + command,
+    _vault_log(row, _app_caller(a), ("ran (only looks, so not asked): " if covered == "look" else
+                                     "ran (the owner approved this login for the task): " if covered else "ran: ") + command,
                ok, "" if ok else out.splitlines()[0])
     return ("The command ran on %s.\n" % row["name"] if ok else "The command did not succeed on %s.\n" % row["name"]) + out
 
@@ -17595,7 +17672,7 @@ def t_vault_files(a):
     if not path:
         raise ToolError("Give the share and folder (path), for example Backups/Server-1.")
     what = "%s %s" % (action, path)
-    if row["ask"]:
+    if row["ask"] and not (row.get("look_free") and not _LOOK_NEVER.search(path)):      # every action on a share only looks
         rid = _vault_ask(row, "files", a, what)
         return ("Waiting for the owner to approve this on their Needs You list (request %d). Nothing was opened. Call vault_result "
                 "with request %d." % (rid, rid))
@@ -17673,7 +17750,7 @@ def _vault_view():
     with closing(get_db()) as con:
         log = con.execute("SELECT login, who, what, ok, note, at FROM vault_log ORDER BY id DESC LIMIT 30").fetchall()
     return {"logins": [{"id": r["id"], "name": r["name"], "host": r["host"], "port": r["port"] or 22, "username": r["username"], "note": r["note"] or "",
-                        "ask": bool(r["ask"]), "readable": bool(r["readable"]), "made_by": r["made_by"] or "", "known_machine": bool(r["hostkey"]),
+                        "ask": bool(r["ask"]), "look_free": bool(r.get("look_free")), "readable": bool(r["readable"]), "made_by": r["made_by"] or "", "known_machine": bool(r["hostkey"]),
                         "kind": r["kind"], "agent": r["agent"] or "", "last_used_at": r["last_used_at"], "created_at": r["created_at"]} for r in _vault_rows()],
             "agents": _vault_agent_names(),
             "waiting": [{"id": q["id"], "login": names.get(q["login_id"], "a removed login"), "kind": q["kind"], "agent": q["agent"], "why": q["why"],
@@ -17694,6 +17771,7 @@ class VaultIn(BaseModel):
     note: str = ""
     ask: bool = True
     readable: bool = False
+    look_free: bool = False      # with ask: commands that only look run without asking; changes still ask
 
 
 @app.get("/vault")
@@ -17735,16 +17813,18 @@ def vault_save(b: VaultIn, _auth=Depends(require_auth)):
             if not old:
                 raise HTTPException(status_code=404, detail="That login is no longer in the vault.")
             moved = (old[0] != host or int(old[1] or 22) != int(b.port or 22))
-            con.execute("UPDATE vault_logins SET name=?, host=?, port=?, username=?, note=?, ask=?, readable=?, kind=?, agent=?%s%s WHERE id=?"
+            con.execute("UPDATE vault_logins SET name=?, host=?, port=?, username=?, note=?, ask=?, readable=?, kind=?, agent=?, look_free=?%s%s WHERE id=?"
                         % (", secret=?" if secret.strip() else "", ", hostkey=NULL" if moved else ""),
-                        [name, host, int(b.port or 22), user, (b.note or "").strip()[:300], 1 if b.ask else 0, 1 if (b.readable or kind == "note") else 0, kind, agent]
+                        [name, host, int(b.port or 22), user, (b.note or "").strip()[:300], 1 if b.ask else 0, 1 if (b.readable or kind == "note") else 0, kind, agent,
+                         1 if (b.look_free and kind != "note") else 0]
                         + ([fernet.encrypt(secret.encode()).decode()] if secret.strip() else []) + [b.id])
         else:
             if con.execute("SELECT count(*) FROM vault_logins").fetchone()[0] >= VAULT_MAX:
                 raise HTTPException(status_code=400, detail="The vault holds at most %d logins. Remove one first." % VAULT_MAX)
-            con.execute("INSERT INTO vault_logins(name, host, port, username, secret, note, ask, readable, made_by, created_at, kind, agent) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            con.execute("INSERT INTO vault_logins(name, host, port, username, secret, note, ask, readable, made_by, created_at, kind, agent, look_free) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (name, host, int(b.port or 22), user, fernet.encrypt(secret.encode()).decode(), (b.note or "").strip()[:300],
-                         1 if b.ask else 0, 1 if (b.readable or kind == "note") else 0, "owner", _now().isoformat(), kind, agent))
+                         1 if b.ask else 0, 1 if (b.readable or kind == "note") else 0, "owner", _now().isoformat(), kind, agent,
+                         1 if (b.look_free and kind != "note") else 0))
         con.commit()
     return _vault_view()
 
@@ -19386,7 +19466,9 @@ MCP_TOOLS = {
     "vault_run": (t_vault_run, "all",
         "Run one command on a machine as a login from the vault, over SSH. Agent OS signs in and returns the output; you never "
         "see the password. Most logins need the owner to approve the exact command first: then this answers with a request "
-        "number and nothing has run yet. Write one clear command per call, the least that does the job, and say why. To hand "
+        "number and nothing has run yet. On a login where the owner lets agents look, a plain look-only command (one "
+        "program such as ls, df, docker ps or systemctl status, with no redirects, loops or $(...)) runs at once, so "
+        "do your checking with simple commands and keep changes for one clear command the owner can approve. Write one clear command per call, the least that does the job, and say why. To hand "
         "another vault login's password to a program, write {{vault:Login name}} in the command or in stdin (prefer stdin); it "
         "is filled in on the server.",
         _schema({"login": {"type": "string", "description": "The login's name from vault_list"},
