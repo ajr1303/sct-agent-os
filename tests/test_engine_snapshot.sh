@@ -23,7 +23,7 @@ go() {   # go WITH_RSYNC(1|0)
   P="$T/bin:$PATH"
   if [ "$1" = 0 ]; then    # a PATH with everything except rsync
     mkdir -p "$T/norsync"
-    for d in /usr/bin /bin; do for f in "$d"/*; do b=$(basename "$f"); [ "$b" = rsync ] || [ -e "$T/norsync/$b" ] || ln -s "$f" "$T/norsync/$b"; done; done
+    for d in /usr/bin /bin; do for f in "$d"/*; do b=$(basename "$f"); [ "$b" = rsync ] || ln -sf "$f" "$T/norsync/$b" 2>/dev/null || true; done; done
     P="$T/bin:$T/norsync"
   fi
   S() { (cd "$T" && PATH="$P" ENGINE_SNAPSHOTS_MIN_FREE_MB=${MINFREE:-1} "$@"); }
