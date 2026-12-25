@@ -16,7 +16,9 @@ Checks:
   5 a vault command card for a task offers "Approve for this task"; after it, further commands on
     that login for that task run at once and are recorded as such; another task, another login, a
     command that uses a second protected login, and the time after the window all still ask,
-  6 the agent is told all this in the tool's own description and in the approval note.
+  6 the agent is told all this in the tool's own description and in the approval note,
+  7 the settings sync lets scripts and flagged commands run in task runs by default, keeps the
+    owner's own never-run rules, and AGENT_COMMANDS=ask puts the engine's refusals back.
 
 Run:  python3 tests/test_approve_once.py     (needs connectors/requirements.txt installed)"""
 import os, sys, json, tempfile, inspect, datetime
@@ -169,4 +171,24 @@ desc = A.MCP_TOOLS["need_owner_input"][2]
 assert "Ask once, for the whole plan" in desc and "Never ask permission to look" in desc
 assert "covers every step needed to finish this task" in inspect.getsource(A.decisions_act)
 print("6 the agent is told: ask once for the whole plan, and an approval covers the task")
+
+# 7  the engine setting: scripts and flagged commands run in task runs unless the owner says ask
+import yaml
+os.environ["CHAT_TOOLS_TOKEN"] = "tok-123"
+import mcp_config as M
+M.HOME = os.path.join(d, "h"); os.makedirs(os.path.join(M.HOME, "profiles", "atlas"))
+cfgs = [os.path.join(M.HOME, "config.yaml"), os.path.join(M.HOME, "profiles", "atlas", "config.yaml")]
+yaml.safe_dump({"approvals": {"deny": ["rm -rf /srv"], "mode": "manual"}}, open(cfgs[0], "w"))
+yaml.safe_dump({"model": {"default": "x"}}, open(cfgs[1], "w"))
+assert M.UNATTENDED == "approve" and M.main() == 0
+for c in cfgs:
+    assert yaml.safe_load(open(c))["approvals"]["unattended_mode"] == "approve", c
+assert yaml.safe_load(open(cfgs[0]))["approvals"]["deny"] == ["rm -rf /srv"], "the owner's own never-run rules are kept"
+M.UNATTENDED = "deny"                    # what AGENT_COMMANDS=ask in .env selects
+assert M.main() == 0 and all(yaml.safe_load(open(c))["approvals"]["unattended_mode"] == "deny" for c in cfgs)
+src = open(os.path.join(os.path.dirname(os.path.abspath(M.__file__)), "mcp_config.py")).read()
+assert 'in ("ask", "deny", "off", "no") else "approve"' in src
+comp = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docker-compose.yml")).read()
+assert 'AGENT_COMMANDS: "${AGENT_COMMANDS:-run}"' in comp
+print("7 scripts and flagged commands run in task runs by default; AGENT_COMMANDS=ask puts the refusals back")
 print("ok")

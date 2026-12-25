@@ -85,10 +85,10 @@ put("profiles/echo/config.yaml", {"approvals": {"timeout": 60}})
 put("profiles/iris/config.yaml", {"approvals": {"timeout": 900, "mode": "smart"}})
 assert M.main() == 0
 main = get("config.yaml")
-assert main["approvals"] == {"mode": "manual", "deny": ["rm -rf /"], "timeout": 15} and main["model"] == {"default": "sonnet"}, main
-assert get("profiles/atlas-automation/config.yaml")["approvals"] == {"timeout": 15}
+assert main["approvals"] == {"mode": "manual", "deny": ["rm -rf /"], "timeout": 15, "unattended_mode": "approve"} and main["model"] == {"default": "sonnet"}, main
+assert get("profiles/atlas-automation/config.yaml")["approvals"] == {"timeout": 15, "unattended_mode": "approve"}
 assert get("profiles/plutus/config.yaml")["approvals"]["timeout"] == 15, "the engine's own default, written out, is shortened too"
-assert get("profiles/echo/config.yaml")["approvals"]["timeout"] == 60 and get("profiles/iris/config.yaml")["approvals"] == {"timeout": 900, "mode": "smart"}
+assert get("profiles/echo/config.yaml")["approvals"]["timeout"] == 60 and get("profiles/iris/config.yaml")["approvals"] == {"timeout": 900, "mode": "smart", "unattended_mode": "approve"}
 before = {r: open(os.path.join(d, r)).read() for r in ("config.yaml", "profiles/plutus/config.yaml", "profiles/echo/config.yaml")}
 assert M.main() == 0 and before == {r: open(os.path.join(d, r)).read() for r in before}, "a second run changes nothing"
 assert M.APPROVAL_WAIT == 15 and M.APPROVAL_ENGINE_DEFAULT == 300

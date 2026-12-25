@@ -36,6 +36,16 @@ OFF = ("connections",)       # engine tool groups Agent OS replaces with its own
 APPROVAL_WAIT = 15
 APPROVAL_ENGINE_DEFAULT = 300
 
+# In a task run nobody is watching, so the engine refuses every Python script and every shell
+# command it flags, whatever it is. Agents could not run their own scripts, and each refusal
+# sent them to the owner with a question. AGENT_COMMANDS=run (the default) lets those run in
+# task runs. What that puts at risk is the engine's own data folder, the only thing its
+# container can write to; scripts/engine-snapshot.sh keeps hourly copies of it. Still refused
+# either way: the engine's short list of catastrophic commands, and any rule the owner wrote
+# under approvals.deny. AGENT_COMMANDS=ask in .env puts the refusals back.
+AGENT_COMMANDS = (os.environ.get("AGENT_COMMANDS") or "run").strip().lower()
+UNATTENDED = "deny" if AGENT_COMMANDS in ("ask", "deny", "off", "no") else "approve"
+
 
 def _names(v):
     """A config list that may have been stored as a list, a JSON-style string, or one name."""
@@ -88,6 +98,10 @@ def apply(path, url=None):
         cur = APPROVAL_ENGINE_DEFAULT
     if cur == APPROVAL_ENGINE_DEFAULT:
         appr["timeout"] = APPROVAL_WAIT
+        cfg["approvals"] = appr
+        changed = True
+    if appr.get("unattended_mode") != UNATTENDED:
+        appr["unattended_mode"] = UNATTENDED
         cfg["approvals"] = appr
         changed = True
     if not changed:

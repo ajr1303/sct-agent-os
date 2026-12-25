@@ -70,6 +70,8 @@ jobs:
         run: python3 tests/test_plan_used_up.py
       - name: approved once is approved
         run: python3 tests/test_approve_once.py
+      - name: hourly snapshot of the agents folder and its restore
+        run: bash tests/test_engine_snapshot.sh
       - name: Chat reports back when a task is ready
         run: python3 tests/test_chat_follow_ups.py
       - name: Google Drive, Docs and Sheets connect by sign-in and keep to the owner's limits
