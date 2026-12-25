@@ -2,6 +2,18 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.106.0] — 2026-12-25
+
+Approved once is approved: far fewer questions reach the owner
+- **Why.** On a busy install 122 questions reached the owner in two weeks. Many asked leave to look at something or to carry on with a report, asked again for the next phase of a plan already approved, or put the same fix to the owner twice from two tasks. Every command an agent ran on a server through the vault needed its own tap.
+- **Looking never needs you.** An agent that asks leave to read, check, write a report or carry on with work under way is told to do it. Nothing reaches you.
+- **One ask for the whole plan.** An ask that promises more asks ("each asked separately") is sent back to be made once, with every step named. Your Approve covers all of it.
+- **An approval is remembered for 14 days.** A further go-ahead question on a task you approved is refused, and the agent is shown what you approved. The same question from another task is not asked a second time.
+- **Approve for this task (vault).** A command card for a task has a second button. Press it and further commands on that login for that task run without asking for 8 hours. Each one is still listed under Recent use in the vault. Plain Approve still covers one command.
+- **What still reaches you every time:** something only you can do (add a login, pay), a change the approved plan never named, and money, deletion, passwords, hiring or a security matter the approved question never mentioned. Sending email, posting to social, switching an automation on, hiring and changes to connected apps keep their own approval cards, unchanged.
+- **Fixed on the way:** a question about "deleting" something was not recognised as yours to decide (only the word "delete" was), so the agent was told to decide it itself. It now reaches you.
+- Not changed: the engine still refuses agents' Python scripts and commands it flags as risky in task runs. That is a separate setting and a security decision for the owner.
+
 ## [0.105.2] — 2026-12-24
 
 A used-up AI plan is named plainly, Chat can say why work stopped, and Chat no longer freezes for five minutes

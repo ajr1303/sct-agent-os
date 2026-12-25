@@ -6775,7 +6775,8 @@ def _local_cards():
                           "question": "Run exactly this?" if run else "Allow exactly this?" if files else "Let the agent see this once?",
                           "recommendation": "Agent OS signs in itself and does only this; the agent never sees the password." if (run or files)
                                             else "Prefer a command through the vault where one will do; a password an agent has read can end up in its notes.",
-                          "buttons": [_BTN_APPROVE, _BTN_DECLINE], "ref": ("vault", str(q["id"]), "")})
+                          "buttons": [_BTN_APPROVE] + ([{"id": "task", "label": "Approve for this task"}] if run and q.get("issue_id") else [])
+                                     + [_BTN_DECLINE], "ref": ("vault", str(q["id"]), "")})
     except Exception:
         pass
     cards += _local_cards_more()
@@ -7244,7 +7245,7 @@ def decisions_act(b: DecisionAct, _auth=Depends(require_auth)):
         raise HTTPException(status_code=400, detail="Type your reply first.")
     reply_md = "**Reply from the owner:**\n\n" + note
     if typ == "vault":
-        said = _vault_decide(int(rid), act == "approve")
+        said = _vault_decide(int(rid), act in ("approve", "task"), whole_task=act == "task")
         return {"ok": True, "message": said}
     if typ == "mail":
         return {"ok": True, "message": _mail_decide(int(rid), act == "approve")}
@@ -7412,8 +7413,11 @@ def decisions_act(b: DecisionAct, _auth=Depends(require_auth)):
             if sub == "review":
                 patch = {"status": "done", "comment": "**Owner review: Approved.**" + extra}
             else:
-                patch["comment"] = ("**Owner decision: Approved.**" + extra + "\n\nGo ahead as you recommended. When it "
-                                    "is finished, close the task with complete_task.")
+                patch["comment"] = ("**Owner decision: Approved.**" + extra + "\n\nGo ahead as you recommended. This "
+                                    "approval covers every step needed to finish this task, so do not ask again step by "
+                                    "step; ask only if you need the owner to do something themselves. When it is "
+                                    "finished, close the task with complete_task.")
+                _ask_answered(rid, "approved")
             said = "Approved."
         elif act == "decline":
             if sub == "review":
@@ -14279,7 +14283,78 @@ def _asks_db():
     con = get_db()
     con.execute("CREATE TABLE IF NOT EXISTS owner_asks (issue_id TEXT PRIMARY KEY, key TEXT, agent_id TEXT, summary TEXT, "
                 "question TEXT, recommendation TEXT, asked_at TEXT NOT NULL, open INTEGER NOT NULL DEFAULT 1)")
+    have = {r[1] for r in con.execute("PRAGMA table_info(owner_asks)")}
+    for col in ("answer", "answered_at"):
+        if col not in have:
+            con.execute("ALTER TABLE owner_asks ADD COLUMN %s TEXT" % col)
     return con
+
+
+# --- Approved once is approved ---------------------------------------------------------
+# The owner approved a plan and was then asked again at each step of it: "may I carry on
+# with the read-only report", "phase 2 now?", the same fix a second time from a sibling task.
+# Three rules stop that. Looking and reporting never need the owner. One ask covers the whole
+# plan, so an ask that promises more asks is sent back. And an approval is remembered: it
+# covers the rest of that task, and the same question from another task, for APPROVAL_DAYS.
+# What still reaches the owner every time: something only they can do (a login, a payment),
+# and a hard-line subject the approved question did not mention.
+APPROVAL_DAYS = 14
+_ASK_PERMISSION = re.compile(r"^\s*((may|can|shall|should|could) (i|we)\b|do you (approve|authori[sz]e|agree|want me|allow)|"
+                             r"(is it|am i|are we) (ok|okay|fine|allowed|cleared)|approve\b|permission to\b)", re.I)
+_LOOK_ONLY = re.compile(r"read[- ]only|report[- ]only|without (changing|running|touching|modifying)|chang(es|ing) nothing|"
+                        r"\bno changes?\b|nothing (is|will be|gets) changed|\b(resume|continue|carry on|keep going|proceed)\b", re.I)
+_ASK_CHANGES = re.compile(r"\b(send|publish|email|client|customer|live|activat\w*|switch(ing)? on|turn(ing)? on|restart\w*|"
+                          r"reboot\w*|install\w*|deploy\w*|apply\w*|patch\w*|delet\w*|remov\w*|creat\w*|updat\w*|upgrad\w*|"
+                          r"migrat\w*|mov(e|ing)|renam\w*|overwrit\w*|merg\w*|push\w*|commit\w*)\b", re.I)
+_OWNER_MUST_ACT = re.compile(r"\b(will|would|can|could) you\b|\bhave you\b|"
+                             r"\byou (to )?(creat|add|sav|enter|sign|top|rotat|revok|replac|turn|switch|pay|buy)|"
+                             r"\b(giv|grant|creat|add|issu|provid|sav|enter|shar|rotat|revok|replac|top[- ]?up)\w*\b[^.?]{0,80}"
+                             r"\b(key|password|login|account|credential|token|secret|access|credits?)\b", re.I)
+_STAGED_ASK = re.compile(r"(asked|approved|approval|sign[- ]?off)\s+(for\s+)?(each\s+)?separately|"
+                         r"each (one |step |phase |change |move |deletion )?(is |will be |gets )?(asked|approved)\b|"
+                         r"needs? (its|your) own approval|separate approvals?|"
+                         r"ask (you )?again (before|for) (each|every|the next)|come back (to you )?for approval", re.I)
+
+
+def _ask_answered(issue_id, answer):
+    try:
+        with closing(_asks_db()) as con:
+            con.execute("UPDATE owner_asks SET answer=?, answered_at=? WHERE issue_id=?", (answer, _now().isoformat(), str(issue_id)))
+            con.commit()
+    except Exception:
+        pass
+
+
+def _asks_approved():
+    """What the owner approved in the last APPROVAL_DAYS, newest first."""
+    since = (_now() - datetime.timedelta(days=APPROVAL_DAYS)).isoformat()
+    try:
+        with closing(_asks_db()) as con:
+            return [{"issue_id": r[0], "key": r[1] or "", "question": r[2] or "", "recommendation": r[3] or "", "at": r[4]}
+                    for r in con.execute("SELECT issue_id, key, question, recommendation, answered_at FROM owner_asks "
+                                         "WHERE answer='approved' AND answered_at > ? ORDER BY answered_at DESC LIMIT 200", (since,))]
+    except Exception:
+        return []
+
+
+def _covered_by_approval(issue_id, q):
+    """The earlier approval that already answers this ask, or None. An ask for something only the owner
+    can do, or one that brings in a hard-line subject the approved question never mentioned, is new."""
+    if _OWNER_MUST_ACT.search(q):
+        return None
+    hard = {m.group(0).lower() for m in _OWNER_ONLY_ASK.finditer(q)}
+    does = {re.sub(r"(ing|ed|es|e|s)$", "", m.group(0).lower())[:5] for m in _ASK_CHANGES.finditer(q)}   # moving, move -> mov
+    for o in _asks_approved():
+        mine = o["issue_id"] == str(issue_id)
+        if _OWNER_MUST_ACT.search(o["question"]):
+            continue                    # "yes, I will add that login" is not a go-ahead for the work
+        if not mine and not _same_ask(q, o["question"]):
+            continue
+        said = (o["question"] + " " + o["recommendation"]).lower()
+        if any(w not in said for w in hard | does):
+            continue                    # a change the approved plan never named is a new question
+        return dict(o, mine=mine)
+    return None
 
 
 def _asks_open():
@@ -14305,7 +14380,7 @@ def _ask_close(issue_id):
 _HANDOFF_ASK = re.compile(r"\b(hand|pass|give|assign|route|send|move|transfer)\b[^.?]{0,40}\b(this|it|the (task|audit|work|job|reads?|check))\b"
                           r"[^.?]{0,30}\bto\b|\b(let|have|having|ask)\s+(?-i:[A-Z])[a-z]+\s+(do|run|take|handle|post|own)\b"
                           r"|file (one|a) [^.?]{0,30}task for", re.I)
-_OWNER_ONLY_ASK = re.compile(r"(\$|\bpay|spend|purchase|\bbuy\b|price|contract|password|credential|delete|wipe|"
+_OWNER_ONLY_ASK = re.compile(r"(\$|\bpay|spend|purchase|\bbuy\b|price|contract|password|credential|delet|wip(e|ing)|"
                              r"security incident|breach|hire|legal|live trad|real money|wallet)", re.I)
 # What only the owner can decide. Anything else an agent decides itself: the owner is the
 # board, and the board delegates running the business. (Workflow activation and hiring have
@@ -14315,7 +14390,7 @@ _OWNER_DECIDES = re.compile(
     r"\bsign\b|legal|compliance|hire|hiring|\bfire\b|"
     r"password|credential|\blogin\b|log ?in\b|sign[- ]?in|api key|\bkey\b|token|secret|\b2fa\b|mfa|access to|"
     r"permission|account|"
-    r"delete|wipe|erase|drop (the|a|table|database)|permanent|irreversib|"
+    r"delet|wip(e|ing)|eras(e|ing)|drop (the|a|table|database)|permanent|irreversib|"
     r"publish|post (it|this|publicly)|announce|send (it|this|an? (email|message|reply))|email (the|a|our) "
     r"(client|customer)|reply to (the |a )?(client|customer)|to (the |a |our )?(client|customer)s?\b|outside|public|"
     r"live trad|real money|wallet|fund|transfer|"
@@ -14385,12 +14460,36 @@ def t_need_owner_input(a):
         raise ToolError("Do not ask the owner whether to pass work to a colleague: do it yourself. Use hand_off_task "
                         "to give this task to the colleague who has the access, or split_task to give them a piece. "
                         "Ask the owner only about: " + _OWNER_ONLY + ".")
+    # An approval already given answers this before any other rule looks at it.
+    issue = _own_issue(a)
+    had = None if str(issue["id"]) in _asks_open() else _covered_by_approval(issue["id"], q[:600])
+    if had:
+        when = (had["at"] or "")[:10]
+        if had["mine"]:
+            raise ToolError("The owner already approved this task on %s (\"%s\"). That approval covers every step needed "
+                            "to finish it, later phases included, so nothing new was asked. Carry on and finish the work; "
+                            "for a choice along the way, take the option that can be undone and note it on the task. Ask "
+                            "again only if you need the owner to do something themselves (a login, a payment), or for "
+                            "something the approved question did not mention out of: %s."
+                            % (when, _clip(had["question"], 200), _OWNER_ONLY))
+        raise ToolError("The owner already approved this on %s, on task %s (\"%s\"), so it was not asked a second time. "
+                        "Go ahead on that approval and say on this task that you did."
+                        % (when, had["key"] or "another task", _clip(had["question"], 200)))
+    if _STAGED_ASK.search(q + " " + rec):
+        raise ToolError("Ask once for the whole plan. The owner has said that approving a job should not be followed by "
+                        "another question at each step. Put every step you intend to take in this one ask, later phases "
+                        "included, and name plainly anything that deletes data, spends money or reaches someone outside "
+                        "the business. Their Approve then covers all of it. Do not promise to ask again later.")
+    if _ASK_PERMISSION.search(q) and _LOOK_ONLY.search(q) and not _ASK_CHANGES.search(q) \
+            and not _OWNER_MUST_ACT.search(q) and not _OWNER_ONLY_ASK.search(q):
+        raise ToolError("Do it; this does not need the owner. Looking, reading, checking, testing on a copy, writing a "
+                        "report and carrying on with work already under way change nothing, so they are never asked "
+                        "about. Finish the work and post the result. Ask the owner only about: " + _OWNER_ONLY + ".")
     if not _OWNER_DECIDES.search(q + " " + rec):
         if re.search(r"\b(activat|turn(ing)? (it |this |the [\w: -]{0,40})?on|switch(ing)? (it |this |the [\w: -]{0,40})?on|go live)", q, re.I):
             raise ToolError("Switching a workflow on has its own approval: call request_activation with a plain "
                             "summary (and replaces=<old id> if it takes over from a live workflow). Do not ask here.")
         raise ToolError(_DECIDE_YOURSELF + _OWNER_ONLY + ".")
-    issue = _own_issue(a)
     if issue.get("status") in ("done", "cancelled"):
         return "That task is already closed. Stop here."
     summary, q, rec = summary[:1200], q[:600], rec[:600]
@@ -17349,8 +17448,12 @@ def t_vault_run(a):
     for name in _VAULT_REF.findall(command + "\n" + stdin):
         refs.append(_vault_find(name, a))                   # every login named must exist and be the caller's to use
     # A command that puts another login's password somewhere is a use of that login too.
-    need_ok = bool(row["ask"]) or any(r["ask"] or not r["readable"] for r in refs if r["id"] != row["id"] and r["made_by"] in ("", None, "owner"))
-    if need_ok:
+    other = any(r["ask"] or not r["readable"] for r in refs if r["id"] != row["id"] and r["made_by"] in ("", None, "owner"))
+    need_ok = bool(row["ask"]) or other
+    covered = False
+    if need_ok and not other:
+        covered = _vault_task_ok(row["id"], _vault_issue(a)[0])
+    if need_ok and not covered:
         rid = _vault_ask(row, "run", a, command, stdin)
         return ("Waiting for the owner. They see this exact command for %s on their Needs You list and approve or decline it there "
                 "(request %d). Nothing has run. Call vault_result with request %d to get the outcome; if you are working on a task, "
@@ -17361,7 +17464,8 @@ def t_vault_run(a):
     sin, _u = _vault_fill(stdin)
     ok, out = _vault_ssh(row, cmd, sin)
     out = _vault_scrub(out)
-    _vault_log(row, _app_caller(a), "ran: " + command, ok, "" if ok else out.splitlines()[0])
+    _vault_log(row, _app_caller(a), ("ran (the owner approved this login for the task): " if covered else "ran: ") + command,
+               ok, "" if ok else out.splitlines()[0])
     return ("The command ran on %s.\n" % row["name"] if ok else "The command did not succeed on %s.\n" % row["name"]) + out
 
 
@@ -17707,11 +17811,30 @@ def vault_test(lid: int, _auth=Depends(require_auth)):
     return {"ok": True, "note": "The login works: this server signed in to %s as %s." % (row["host"], row["username"])}
 
 
-def _vault_decide(rid, approve):
+VAULT_TASK_HOURS = 8
+
+
+def _vault_task_grants():
+    try:
+        d = json.loads(_kv_get("vault_task_ok") or "{}")
+    except Exception:
+        d = {}
+    now = _now().isoformat()
+    return {k: v for k, v in d.items() if isinstance(v, str) and v > now} if isinstance(d, dict) else {}
+
+
+def _vault_task_ok(login_id, issue_id):
+    """True while the owner's "Approve for this task" on this login and task still holds."""
+    return bool(issue_id) and ("%s:%s" % (login_id, issue_id)) in _vault_task_grants()
+
+
+def _vault_decide(rid, approve, whole_task=False):
     rows = _vault_reqs("id=? AND status='pending'", (int(rid),))
     if not rows:
         raise HTTPException(status_code=404, detail="That request is no longer waiting.")
     r = rows[0]
+    if whole_task and not (approve and r["kind"] == "run" and r.get("issue_id")):
+        raise HTTPException(status_code=400, detail="That choice is not available for this request.")
     _DEC_CACHE.pop("v", None)
     if not approve:
         _vault_req_set(r["id"], status="declined", decided_at=_now().isoformat())
@@ -17724,7 +17847,17 @@ def _vault_decide(rid, approve):
             _action_note(r, "**The owner allowed** reading that password once, for 15 minutes. Call `vault_result` with request %d." % r["id"])
         return "Allowed once, for the next 15 minutes."
     _vault_req_set(r["id"], status="approved", decided_at=_now().isoformat())
+    if whole_task:
+        g = _vault_task_grants()
+        g["%s:%s" % (r["login_id"], r["issue_id"])] = (_now() + datetime.timedelta(hours=VAULT_TASK_HOURS)).isoformat()
+        _kv_set("vault_task_ok", json.dumps(g))
+        _action_note(r, "**The owner approved this login for the rest of this task** (%d hours). Further commands on it for "
+                        "this task run without another approval; each one is still recorded in the vault. Name this task "
+                        "in `vault_run` so the approval applies." % VAULT_TASK_HOURS)
     threading.Thread(target=_vault_do, args=(r["id"],), daemon=True).start()
+    if whole_task:
+        return ("Approved for this task. It is running now, and further commands on this login for this task run without "
+                "asking for the next %d hours. Every one is listed under Recent use in the vault." % VAULT_TASK_HOURS)
     return "Approved. It is running now; the result is under Recent use in the vault and goes back to the agent."
 
 
@@ -19337,7 +19470,10 @@ MCP_TOOLS = {
         "owner. That means: " + _OWNER_ONLY + ". It is not for 'please verify', 'please confirm' or 'ok "
         "to close?': finished routine work is closed with complete_task. The owner decides from a short "
         "card with Approve, Decline and Tell me more buttons, so give a plain summary, one yes-or-no "
-        "question and what you recommend. Marks the task as waiting on them. Ask once: asking again on "
+        "question and what you recommend. Marks the task as waiting on them. Ask once, for the whole "
+        "plan: name every step you intend, later phases included, because their Approve covers all of it "
+        "and a further ask on an approved task is refused. Never ask permission to look, read, check, "
+        "write a report or carry on: do it. Asking again on "
         "the same task only updates the card. Do not ask whether to give work to a colleague; use "
         "hand_off_task or split_task yourself. You never need a Paperclip API key for task work: these "
         "tools act for you.",

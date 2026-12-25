@@ -295,7 +295,17 @@ Operations:
 - Turn the tools off: blank `CHAT_TOOLS_TOKEN=` in `.env`, remove `agent_os` from
   `data/hermes/config.yaml`, update.
 
-### Hearing back in Chat when a task is ready
+### How often agents ask you (approved once is approved)
+
+Agents ask you only for what is yours to decide: money, anything sent or published outside the business, passwords and access, deleting data, hiring, a security matter.
+
+- An agent never asks leave to look, read, check, write a report or carry on. It is told to do it.
+- An agent asks once for a whole plan. When you press Approve, that covers every step it named, later phases included, for 14 days. A further go-ahead question on that task is refused, and the same question from another task is not asked twice.
+- You are still asked when the agent needs you to do something yourself, when it wants to make a change the approved plan did not name, or when money, deletion, passwords, hiring or security come up that the approved question did not mention.
+- Vault: a command card for a task has **Approve for this task**. Further commands on that login for that task then run without asking for 8 hours, and each is listed under Recent use. **Approve** covers one command. To let a login be used without asking at all, untick "Ask me each time" on that login in the vault.
+- Sending email, social posts, switching an automation on, hiring and changes to connected apps always have their own card.
+
+## Hearing back in Chat when a task is ready
 
 When the assistant hands work to an agent from a chat, Agent OS ties the task to that chat and
 reports back there itself. The assistant is not relied on to remember: nothing wakes it when a
