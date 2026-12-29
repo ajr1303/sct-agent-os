@@ -187,7 +187,7 @@ services:
       DASHBOARD_PUBLIC_HOST: "${DASHBOARD_PUBLIC_HOST:-}"
       PAPERCLIP_PUBLIC_URL: "${PAPERCLIP_PUBLIC_URL:-}"
       N8N_PUBLIC_URL: "${N8N_PUBLIC_URL:-}"
-      CHAT_TASKS_PER_HOUR: "${CHAT_TASKS_PER_HOUR:-20}"
+      CHAT_TASKS_PER_HOUR: "${CHAT_TASKS_PER_HOUR:-100}"
       # Where code-built videos are rendered (the renderer service below).
       RENDER_URL: "http://renderer:8010"
       # Speech for Chat (the voice service below).

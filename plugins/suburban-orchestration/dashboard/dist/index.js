@@ -512,6 +512,13 @@
           })
           .catch(function (e2) { setRunLenBusy(false); setRunLenMsg({ ok: false, text: "Could not save: " + String(e2.message || e2) }); });
       }
+      s = useState(null); var taskCapMsg = s[0], setTaskCapMsg = s[1];
+      function saveTaskCap(n) {
+        setRunLenBusy(true); setTaskCapMsg(null);
+        api("/orchestration/run-limit", { method: "PUT", body: JSON.stringify({ tasks_per_hour: n }) })
+          .then(function (d) { setRunLenBusy(false); setRunLen(d); setTaskCapMsg({ ok: true, text: "Saved. It applies straight away." }); })
+          .catch(function (e2) { setRunLenBusy(false); setTaskCapMsg({ ok: false, text: "Could not save: " + String(e2.message || e2) }); });
+      }
       s = useState(false); var bOpen = s[0], setBOpen = s[1];
       s = useState(false); var bBusy = s[0], setBBusy = s[1];
       s = useState(null); var bMsg = s[0], setBMsg = s[1];
@@ -810,6 +817,18 @@
             : "A run is stopped when this time is up. With the automatic checks switched on (Automations page), Agent OS then restarts the task and the agent carries on from where it was. Longer suits big jobs. " +
               "Shorter means an agent that is stuck is stopped sooner and uses less of your AI plan. Until now this was fixed at 10 minutes."),
           runLenMsg ? h("div", { className: "so-runlen-msg" + (runLenMsg.ok ? "" : " so-runlen-bad"), role: runLenMsg.ok ? "status" : "alert" }, runLenMsg.text) : null) : null,
+        up && connected && runLen && runLen.tasks_per_hour ? h("div", { className: "so-panel so-runlen" },
+          h("div", { className: "so-panel-h so-panel-h-row" },
+            h("span", null, "HOW MANY TASKS THE TEAM MAY CREATE IN AN HOUR"),
+            h("label", { className: "so-runlen-pick" },
+              h("span", { className: "so-sr" }, "Tasks an hour"),
+              h("select", { className: "so-input so-runlen-sel", value: String(runLen.tasks_per_hour), disabled: runLenBusy,
+                onChange: function (e) { saveTaskCap(Number(e.target.value)); } },
+                (runLen.tasks_choices || []).map(function (m) { return h("option", { key: m, value: String(m) }, m + " tasks" + (m === runLen.tasks_default ? " (recommended)" : "")); })))),
+          h("div", { className: "so-createhint" }, "This counts every task that Chat and all your agents create together (" + (runLen.tasks_this_hour || 0) +
+            " in the last hour). It is a brake, so a confused agent cannot flood the board, not a limit on how much work gets done. When it is reached, new tasks wait and the agent is told to carry on with what it has. " +
+            "The parts of a task that was split up are not counted. Until now this was fixed at 20."),
+          taskCapMsg ? h("div", { className: "so-runlen-msg" + (taskCapMsg.ok ? "" : " so-runlen-bad"), role: taskCapMsg.ok ? "status" : "alert" }, taskCapMsg.text) : null) : null,
 
         up && connected ? h("div", { className: "so-panel so-biz" },
           h("div", { className: "so-panel-h so-panel-h-row" },

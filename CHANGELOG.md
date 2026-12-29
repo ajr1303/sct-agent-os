@@ -2,6 +2,15 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.106.1] — 2026-12-29
+
+The hourly task limit is yours to set, and starts at 100
+- **Why.** One counter covered every task created on the install: Chat, every agent, daily ideas, hand-overs and each part of a split task. It was fixed at 20 an hour, which a team of a dozen agents reaches in ordinary work. After that, agents were told to stop creating tasks.
+- **Now.** The Orchestration page has "How many tasks the team may create in an hour": 20, 50, 100, 200 or 500, starting at 100. It shows how many were created in the last hour and applies straight away.
+- The parts of a split task no longer count (a split makes at most 8 and a part cannot be split again).
+- When the limit is reached, the agent is told how many minutes until the next task can be created, to carry on with the work it has, and to tell you that you can raise it.
+- It remains a brake on a runaway loop. The count restarts when the service restarts, as before.
+
 ## [0.106.0] — 2026-12-25
 
 Approved once is approved: far fewer questions reach the owner; agents may look at your machines without asking; scripts on request
