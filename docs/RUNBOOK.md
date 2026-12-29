@@ -291,7 +291,7 @@ Operations:
   Hermes). Check the tools are loaded in the dashboard's MCP tab (`agent_os`).
 - Agents run by Paperclip use the default Hermes profile, so they see the same
   `agent_os` tools as chat, including `complete_task` and `need_owner_input`.
-- Limit how many tasks chat can create: `CHAT_TASKS_PER_HOUR` (default 20).
+- Limit how many tasks the whole team (Chat and every agent) can create in an hour: set it on the Orchestration page, under "How many tasks the team may create in an hour" (20, 50, 100, 200 or 500; 100 to start). It is a brake on a runaway loop, not a work quota. The parts of a split task are not counted. `CHAT_TASKS_PER_HOUR` in `.env` only sets the starting value.
 - Turn the tools off: blank `CHAT_TOOLS_TOKEN=` in `.env`, remove `agent_os` from
   `data/hermes/config.yaml`, update.
 

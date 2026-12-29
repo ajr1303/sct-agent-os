@@ -1716,14 +1716,17 @@ def _run_limit_view(changed=None):
     except Exception:
         pass
     out = {"minutes": _run_minutes(), "default": RUN_MINUTES_DEFAULT, "choices": sorted(set(RUN_MINUTES_CHOICES) | {_run_minutes()}),
-           "agents": n, "read_only": _pc_mode() == "external"}
+           "agents": n, "read_only": _pc_mode() == "external",
+           "tasks_per_hour": _tasks_per_hour(), "tasks_default": 100, "tasks_this_hour": _tasks_this_hour(),
+           "tasks_choices": sorted(set(TASKS_PER_HOUR_CHOICES) | {_tasks_per_hour()})}
     if changed is not None:
         out["changed"] = changed
     return out
 
 
 class RunLimitIn(BaseModel):
-    minutes: int
+    minutes: int | None = None
+    tasks_per_hour: int | None = None
 
 
 @app.get("/orchestration/run-limit")
@@ -1735,6 +1738,14 @@ def run_limit_get(_auth=Depends(require_auth)):
 @app.put("/orchestration/run-limit")
 def run_limit_put(b: RunLimitIn, _auth=Depends(require_auth)):
     """The owner sets how long one run may last. Applied to every agent on the board straight away."""
+    if b.tasks_per_hour is not None:
+        if int(b.tasks_per_hour) not in TASKS_PER_HOUR_CHOICES:
+            raise HTTPException(status_code=400, detail="Choose one of: %s tasks an hour." % ", ".join(str(x) for x in TASKS_PER_HOUR_CHOICES))
+        _kv_set("tasks_per_hour", str(int(b.tasks_per_hour)))
+        if b.minutes is None:
+            return _run_limit_view()
+    if b.minutes is None:
+        raise HTTPException(status_code=400, detail="Nothing to change.")
     if _pc_mode() == "external":
         raise HTTPException(status_code=400, detail="This install only reads the team board, so it cannot change how long agents run. Change it on the board itself.")
     if int(b.minutes) not in RUN_MINUTES_CHOICES:
@@ -8165,7 +8176,25 @@ import time
 import threading
 
 CHAT_TOOLS_TOKEN = os.environ.get("CHAT_TOOLS_TOKEN", "").strip()
-CHAT_TASKS_PER_HOUR = _env_int("CHAT_TASKS_PER_HOUR", 20)
+# A brake on a runaway loop, not a work quota: one counter for the whole install. It was 20, which a
+# team of a dozen agents reaches in ordinary work. The owner sets it on the Orchestration page; the
+# env value is only the starting point.
+CHAT_TASKS_PER_HOUR = _env_int("CHAT_TASKS_PER_HOUR", 100)
+TASKS_PER_HOUR_CHOICES = (20, 50, 100, 200, 500)
+
+
+def _tasks_per_hour():
+    try:
+        v = int(_kv_get("tasks_per_hour") or 0)
+    except Exception:
+        v = 0
+    return v if v in TASKS_PER_HOUR_CHOICES else CHAT_TASKS_PER_HOUR
+
+
+def _tasks_this_hour():
+    with _task_lock:
+        now = time.time()
+        return sum(1 for t in _task_times if now - t < 3600)
 _MCP_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 _task_times, _task_lock = [], threading.Lock()
 
@@ -8289,10 +8318,16 @@ def _create_issue_rec(cid, agent, title, description, priority, part=False, note
     with _task_lock:
         now = time.time()
         _task_times[:] = [t for t in _task_times if now - t < 3600]
-        if CHAT_TASKS_PER_HOUR > 0 and len(_task_times) >= CHAT_TASKS_PER_HOUR:
-            raise ToolError("Task limit reached (%d per hour). Stop creating tasks and tell the owner."
-                            % CHAT_TASKS_PER_HOUR)
-        _task_times.append(now)
+        cap = _tasks_per_hour()
+        # The parts of a split task are not counted: a split makes at most SPLIT_MAX of them and a part cannot be split again.
+        if not part:
+            if cap > 0 and len(_task_times) >= cap:
+                mins = max(1, int((3600 - (now - _task_times[0])) // 60) + 1)
+                raise ToolError("The team has created %d tasks in the last hour, which is the limit the owner set. The next one "
+                                "can be created in about %d minutes. Do not retry in a loop: carry on with the work you have, "
+                                "and tell the owner that the limit was reached and that they can raise it on the "
+                                "Orchestration page." % (cap, mins))
+            _task_times.append(now)
     pr = priority if priority in ("low", "medium", "high", "urgent") else "medium"
     how = note if note is not None else (_TASK_PART_NOTE if part else _TASK_SIZE_NOTE)
     if note is None or note is _TASK_PLAN_NOTE:        # the standard notes speak of the real run length
