@@ -13,7 +13,10 @@ Checks:
     subject is handed it,
   5 a Brain that cannot be read never stops a task being created or closed,
   6 the weekly count reports lessons, tasks started with notes, agents using the Brain and
-    questions to the owner, this week against the week before; the Brain page shows it.
+    questions to the owner, this week against the week before; the Brain page shows it,
+  7 once a day, when enough new lessons have come in, the lead agent is given them to tidy,
+  8 a lesson can be retired (kept with its history, no longer handed out); the owner's decisions cannot,
+  9 the owner can switch the daily tidy-up off.
 
 Run:  python3 tests/test_learning_loop.py     (needs connectors/requirements.txt installed)"""
 import os, sys, tempfile, datetime
@@ -132,4 +135,70 @@ assert 'api("/brain/learning")' in js and '"LEARNING, LAST 7 DAYS"' in js and '"
 desc = A.MCP_TOOLS["complete_task"]
 assert "lesson" in desc[3]["properties"] and "lesson" not in desc[3].get("required", []) and "No passwords or keys" in desc[3]["properties"]["lesson"]["description"]
 print("6 the weekly count reports lessons, tasks started with notes, agents using the Brain and questions to the owner")
+
+# 7  the daily tidy-up
+A._brain_db = real
+A._kv_set("learn_review_day", ""); A._kv_set("learn_review_at", (A._now() - datetime.timedelta(hours=20)).isoformat())
+def at_local_hour(h):       # the owner's clock reads h, whatever time this test runs
+    A._idea_prefs = lambda: {"enabled": True, "tz": (A._now().hour - h) * 60, "tz_known": True, "off": []}
+at_local_hour(12)
+LEAD = {"id": "ceo1", "name": "Odin", "role": "ceo", "status": "idle"}
+A._tool_agents = lambda: ("co1", [LEAD, {"id": "ag1", "name": "Erato", "role": "cmo"}])
+before = len(sent)
+key = A._learn_review_tick()
+assert key and len(sent) == before + 1, key
+body = sent[-1]
+assert body["assigneeAgentId"] == "ceo1" and body["title"].startswith("Daily lessons review: ") and body["priority"] == "low"
+dsc = body["description"]
+assert "New lessons since the last review:" in dsc and "brain_retire" in dsc and "do not ask the owner anything" in dsc
+assert "(the owner's decision: do not retire or change its meaning)" in dsc and "resembles older lesson #" not in dsc.split("For each new lesson")[1]
+assert "a few minutes" not in dsc and "Split it" not in dsc, "housekeeping gets its own short how-to, not the standard one"
+assert A._learn_review_tick() is None and len(sent) == before + 1, "once a day"
+A._kv_set("learn_review_day", "")
+assert A._learn_review_tick() is None, "nothing new since the last review, so no run is spent"
+A._kv_set("learn_review_at", (A._now() - datetime.timedelta(hours=20)).isoformat()); A._kv_set("learn_review_off", "1")
+assert A._learn_review_tick() is None, "the owner turned it off"
+A._kv_set("learn_review_off", "")
+at_local_hour(3)
+assert A._learn_review_tick() is None, "not in the middle of the night"
+at_local_hour(12)
+A._tool_agents = lambda: ("co1", [{"id": "ag1", "name": "Erato", "role": "cmo"}])
+assert A._learn_review_tick() is None and A._kv_get("learn_review_day") == "", "no lead agent: nothing is spent and it can run later"
+A._tool_agents = lambda: ("co1", [LEAD])
+print("7 once a day the lead agent is handed the new lessons to tidy; not at night, not when off, not for too few")
+
+# 8  retiring a lesson
+dup = [x for x in notes("tags LIKE '%lesson%'") if x["title"].startswith("LinkedIn carousel idea")]
+keep, drop = dup[0], dup[1]
+def retire(**kw):
+    try:
+        return A.t_brain_retire(dict(kw, agent_id="ceo1"))
+    except A.ToolError as e:
+        return "REFUSED: " + str(e)
+assert retire(note=str(drop["id"]), reason="dup").startswith("REFUSED: Say in reason why")
+assert retire(note=str(plain), reason="It is only a record of sizes.").startswith("REFUSED: Only a note tagged lesson")
+assert retire(note=str(own[0]["id"]), reason="The owner may change their mind later.").startswith("REFUSED: That one is the owner's")
+assert retire(note=str(drop["id"]), reason="Same as the other one.", replaced_by=str(drop["id"])).startswith("REFUSED: replaced_by must be another note")
+out = retire(note=str(drop["id"]), reason="Says the same as the first carousel idea.", replaced_by=str(keep["id"]))
+assert out.startswith("Note #%d " % drop["id"]) and "no longer handed to new tasks" in out, out
+after = notes("id=%d" % drop["id"])[0]
+assert after["tags"] == "retired" and "Retired on " in after["body"] and "Use [[%s]] instead." % keep["title"] in after["body"]
+with closing(A._brain_db()) as con:
+    assert con.execute("SELECT count(*) FROM brain_versions WHERE note_id=?", (drop["id"],)).fetchone()[0] == 1, "the version before is kept"
+assert retire(note=str(drop["id"]), reason="Says the same as the first one.") == "Note #%d is already retired." % drop["id"]
+assert retire(note=str(keep["id"]), reason="Also a duplicate of it.", replaced_by=str(drop["id"])).startswith("REFUSED: replaced_by must be another note that is still in use")
+for _ in range(3):
+    _, brief = task("Design a carousel for LinkedIn about ransomware")
+    assert "#%d " % drop["id"] not in brief, "a retired lesson is never handed out"
+assert A.brain_learning(_auth=True)["lessons_total"] == 7, "a retired lesson no longer counts as one"
+assert "brain_retire" in A.MCP_TOOLS and "never one that records the owner's decision" in A.MCP_TOOLS["brain_retire"][2].replace("\n", " ")
+print("8 a duplicate lesson can be retired with its history kept; the owner's decisions and ordinary notes cannot")
+
+# 9  the owner's switch
+st = A.brain_learning(_auth=True)["review"]
+assert st["enabled"] is True and st["lead"] == "Odin" and st["min"] == 3
+assert A.brain_learning_review(A.LearnReviewIn(enabled=False), _auth=True)["review"]["enabled"] is False and A._kv_get("learn_review_off") == "1"
+assert A.brain_learning_review(A.LearnReviewIn(enabled=True), _auth=True)["review"]["enabled"] is True
+assert '"/brain/learning/review"' in js or '"/brain/learning/review"' in open(os.path.join(HERE, "..", "plugins", "suburban-brain", "dashboard", "dist", "index.js")).read()
+print("9 the owner can turn the daily tidy-up off and on from the Brain page")
 print("ok")

@@ -302,6 +302,7 @@ Agent OS closes the loop itself, so it does not depend on an agent remembering t
 - **Kept:** an agent that finishes a task can pass a lesson; a proposal you decline is saved with your words. Both become Brain notes tagged `lesson`.
 - **Handed on:** every new task's brief gets up to four related notes from the Brain, lessons first, marked as reference. Owner-only notes and notes from outside the business are never included.
 - **Seen:** the Brain page shows "Learning, last 7 days" against the week before.
+- **Tidied daily:** when at least three new lessons have come in, the lead agent merges duplicates and retires wrong ones (tag `retired`: kept with its history, no longer handed out). It never retires your decisions, your own notes or pinned notes. Switch it off under "Daily tidy-up" on the Brain page. To bring a retired lesson back, edit the note and change the tag `retired` to `lesson`.
 - **Your part:** read a few lessons now and then. Remove one that is wrong (open it, Remove), pin one that matters (it is then handed out ahead of the rest), or write your own note with the tag `lesson` to teach the team a rule.
 - The AI models do not change. What improves is what each agent is told before it starts.
 

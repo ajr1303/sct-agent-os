@@ -537,7 +537,14 @@
           (learn.recent || []).length ? h("div", { className: "sb-learn-new" }, h("span", { className: "sb-learn-l" }, "Latest: "),
             learn.recent.slice(0, 3).map(function (r, i) { return h("button", { type: "button", key: r.ref, className: "sb-link sb-learn-a", onClick: function () { open(r.ref); if (G.current) G.current.focus(r.ref); } },
               (i ? " · " : "") + r.title.replace(/^(Lesson|Owner said no) - /, "")); }))
-            : h("div", { className: "sb-learn-new" }, "No lessons yet. They appear here as agents finish tasks and as you decline proposals.")) : null,
+            : h("div", { className: "sb-learn-new" }, "No lessons yet. They appear here as agents finish tasks and as you decline proposals."),
+          learn.review ? h("div", { className: "sb-learn-new" },
+            h("span", { className: "sb-learn-l" }, "Daily tidy-up: "),
+            learn.review.enabled ? (learn.review.lead ? learn.review.lead + " merges duplicate lessons and retires wrong ones once a day, when at least " + learn.review.min + " new ones have come in. "
+                : "on, but there is no lead agent (the CEO role) to do it yet. ") : "off. Lessons are kept as agents write them. ",
+            h("button", { type: "button", className: "sb-link sb-learn-a", "aria-pressed": !!learn.review.enabled, onClick: function () {
+              api("/brain/learning/review", { method: "PUT", body: JSON.stringify({ enabled: !learn.review.enabled }) }).then(setLearn).catch(function (e) { setMsg(String(e.message || e)); }); } },
+              learn.review.enabled ? "Turn off" : "Turn on")) : null) : null,
         h("div", { className: "sb-bar" },
           h("button", { type: "button", className: "sb-chip" + (!who ? " sb-chip-on" : ""), "aria-pressed": !who, onClick: function () { setWho(""); } }, "Everyone"),
           data.agents.map(function (a) {

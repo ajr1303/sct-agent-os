@@ -12,7 +12,8 @@ The team learns from its own work: lessons are kept and handed to the next task
 - **You can see it.** The Brain page has "Learning, last 7 days": lessons saved, tasks that started with notes, agents using the Brain, and questions that reached you, each against the week before.
 - Never handed out: notes you marked owner-only, and notes that came from outside the business. A lesson holding a password or key is not saved.
 - What this is not: the AI models themselves do not change. The team improves because what it has learned is written down and put in front of the next agent. Lessons are only as good as what agents write, so open a few on the Brain page and remove any that are wrong.
-- Not included yet: a daily review where the lead agent merges duplicate lessons and retires stale ones.
+- **A daily tidy-up.** Once a day, when at least three new lessons have come in, the lead agent (the CEO role) is given them next to the older lessons they resemble, and merges duplicates, sharpens vague ones and retires wrong ones. A retired lesson stays in the Brain with its history and is no longer handed to new tasks. Agents cannot retire what you said no to, a note you wrote, or one you pinned. It costs one run of the lead agent a day; you can switch it off on the Brain page.
+- Not included yet: lessons drawn from failed runs, and a button on the Brain page to bring a retired lesson back (edit the note and change its tag from retired to lesson).
 
 ## [0.107.0] — 2026-12-30
 
