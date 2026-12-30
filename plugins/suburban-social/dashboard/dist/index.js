@@ -291,7 +291,23 @@
               h("img", { className: "sx-pic", src: v, alt: "Picture " + (i + 1) + " of " + x.image_views.length + " on this post", loading: "lazy",
                 onError: function (e) { e.target.replaceWith(document.createTextNode("Picture " + (i + 1) + " could not be loaded. ")); } })); })) : null,
           h("div", { className: "sx-facts" },
-            fact("For", h("div", { className: "sx-chips" }, x.accounts.map(function (a) { return h("span", { key: a.id, className: "sx-chip", title: a.name }, plat(a.platform) + (a.where ? " · " + a.where : "")); }))),
+            fact("For", ed ? (function () {
+                // Every connected account, ticked if the post goes to it. One that cannot take this post says why.
+                var hasVideo = !!x.video_wait || (x.image_views || []).some(function (v) { return /#video$|\.mp4($|[?#])/i.test(v); });
+                var on = {}; x.accounts.forEach(function (a) { on[a.id] = a; });
+                var all = d.accounts.filter(function (a) { return !a.disabled || on[a.id]; });
+                x.accounts.forEach(function (a) { if (!all.some(function (y) { return y.id === a.id; })) all.push(a); });
+                return h("fieldset", { className: "sx-pick sx-pick-edit" }, h("legend", { className: "sx-sr" }, "Post to"), all.map(function (a) {
+                  var why = a.platform === "youtube" && !hasVideo ? "YouTube takes video only"
+                    : !on[a.id] && (a.platform === "reddit" || a.platform === "discord" || a.platform === "slack" || a.platform === "pinterest") ? "needs a new draft to choose where it goes" : "";
+                  var blocked = !!why && !edit.accounts[a.id];
+                  return h("label", { key: a.id, className: blocked ? "sx-pick-off" : "" },
+                    h("input", { type: "checkbox", checked: !!edit.accounts[a.id], disabled: blocked, onChange: function (e) {
+                      var n = Object.assign({}, edit.accounts); n[a.id] = e.target.checked; setEdit(Object.assign({}, edit, { accounts: n })); } }),
+                    " " + plat(a.platform) + " · " + a.name + (on[a.id] && on[a.id].where ? " · " + on[a.id].where : ""),
+                    why ? h("span", { className: "sx-pick-why" }, " (" + why + (edit.accounts[a.id] ? ": untick it" : "") + ")") : null); }));
+              })()
+              : h("div", { className: "sx-chips" }, x.accounts.map(function (a) { return h("span", { key: a.id, className: "sx-chip", title: a.name }, plat(a.platform) + (a.where ? " · " + a.where : "")); }))),
             fact("Goes out", ed ? h("input", { className: "sx-in sx-when", type: "datetime-local", "aria-label": "Publish at. Leave empty to post when approved.", value: edit.when, onChange: function (e) { setEdit(Object.assign({}, edit, { when: e.target.value })); } })
               : (x.run_at ? when(x.run_at) : "As soon as you approve")),
             x.why ? fact("Why", x.why) : null),
@@ -299,14 +315,19 @@
           x.video_wait ? h("div", { className: "sx-msg", role: "status" }, x.video_wait) : null,
           h("div", { className: "sx-acts sx-left" },
             h("button", { type: "button", className: "sx-btn sx-primary", disabled: busy === "ok:" + x.id || !!x.video_wait, title: x.video_wait ? "Waiting for the video" : undefined, onClick: function () {
-              call("ok:" + x.id, "/social/drafts/" + x.id + "/approve", ed ? { text: edit.text, when: toIso(edit.when) } : {}).then(function (r) { if (r) { setEdit(null); speak(r.message || "Done.", true);
+              call("ok:" + x.id, "/social/drafts/" + x.id + "/approve", ed ? { text: edit.text, when: toIso(edit.when), accounts: picked(edit) } : {}).then(function (r) { if (r) { setEdit(null); speak(r.message || "Done.", true);
                 // The platform answers a little later; look again so a refusal shows up here.
                 [15000, 45000, 120000].forEach(function (ms) { setTimeout(function () { load(true); }, ms); }); } }); } },
               busy === "ok:" + x.id ? "Sending…" : (ed ? "Save and approve" : "Approve")),
+            ed ? h("button", { type: "button", className: "sx-btn", disabled: busy === "ed:" + x.id, onClick: function () {
+                   call("ed:" + x.id, "/social/drafts/" + x.id + "/edit", { text: edit.text, when: toIso(edit.when), accounts: picked(edit) }).then(function (r) { if (r) { setEdit(null); speak(r.message || "Saved.", true); } }); } },
+                   busy === "ed:" + x.id ? "Saving…" : "Save changes") : null,
             ed ? h("button", { type: "button", className: "sx-btn", onClick: function () { setEdit(null); } }, "Cancel")
-               : h("button", { type: "button", className: "sx-btn", onClick: function () { setEdit({ id: x.id, text: x.text, when: toLocal(x.run_at) }); } }, "Edit first"),
+               : h("button", { type: "button", className: "sx-btn", onClick: function () { var acc = {}; x.accounts.forEach(function (a) { acc[a.id] = true; });
+                   setEdit({ id: x.id, text: x.text, when: toLocal(x.run_at), accounts: acc }); } }, "Edit first"),
             h("button", { type: "button", className: "sx-btn", disabled: busy === "no:" + x.id, onClick: function () { call("no:" + x.id, "/social/drafts/" + x.id + "/decline"); } }, "Decline")));
       }
+      function picked(e) { return Object.keys(e.accounts || {}).filter(function (k) { return e.accounts[k]; }); }
       function changeCard(c) {
         return h("article", { key: "c" + c.id, className: "sx-card sx-draft" },
           h("div", { className: "sx-draft-h" }, h(Droid, { agent: Object.assign({}, who, { name: c.agent }), big: true }),

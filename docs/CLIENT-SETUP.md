@@ -89,7 +89,8 @@ Then use it:
   your agent which project and file to use, for example "post the video intro.mp4 from my project
   Spring launch". Or attach it in the box beside your agent.
 - Each card shows the post, where it is going, when, and why. Press **Approve**, **Edit first**
-  or **Decline**. Nothing is ever published without your approval.
+  or **Decline**. Nothing is ever published without your approval. **Edit first** lets you change
+  the words, the time, and which accounts the post goes to: untick an account to take it off.
 - Your agent can also ask to make a change, such as creating a Discord channel or cancelling a
   scheduled post. Those are cards too, and nothing happens until you approve.
 - **Calendar** shows what is coming up and what went out. **Results** on each account shows how

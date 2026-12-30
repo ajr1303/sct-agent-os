@@ -1,7 +1,7 @@
 ---
 name: creating-social-content
 description: How to turn a topic into a post people stop for: finding the angle, choosing between a carousel, a reel and a single picture, writing the slides or scenes for render_image and render_video, staying honest about figures and claims, and writing the caption for each kind of account. Load before any social content.
-version: 1.0.0
+version: 1.1.0
 metadata:
   hermes:
     tags: [agent-os, social, video, design, writing]
@@ -120,7 +120,8 @@ what it could not.
 - Facebook: conversational, 3 to 5 hashtags.
 - Instagram and TikTok: short. No link in the text (say "link in bio"). 8 to 10 hashtags.
 - X: under 280 characters, 1 to 3 hashtags.
-- YouTube Shorts: a title under 70 characters and a two-line description.
+- YouTube Shorts: a title under 70 characters and a two-line description. YouTube takes video only:
+  never put a YouTube account on a picture or carousel post. Agent OS refuses that draft.
 
 ## 7. Check it before you draft the post
 

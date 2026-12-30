@@ -123,3 +123,9 @@
 .sx-pics .sx-pic{max-width:150px;max-height:150px}
 
 .sx-pics .sx-vid{max-width:220px;max-height:320px;background:#000}
+.sx-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.sx-pick-edit{flex-direction:column;gap:7px;color:#e6edf6}
+.sx-pick-edit label{display:flex;align-items:baseline;gap:6px;cursor:pointer;flex-wrap:wrap}
+.sx-pick-edit input{accent-color:#22c7ea;margin:0}
+.sx-pick-edit .sx-pick-off{cursor:default;color:#9fb0c3}
+.sx-pick-why{color:#f5c26b;font-size:12px}
