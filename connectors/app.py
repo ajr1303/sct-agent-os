@@ -9217,6 +9217,7 @@ class SocialDraft(BaseModel):
 class SocialDecide(BaseModel):
     text: str | None = None
     when: str | None = None
+    accounts: list[str] | None = None      # the accounts this post goes to, when the owner changed them
 
 
 def _soc_json(path):
@@ -9515,6 +9516,77 @@ def _soc_image(ref):
     raise ToolError(_SOC_IMG_HELP)
 
 
+_SOC_VIDEO_ONLY = {"youtube": "YouTube"}
+_SOC_IS_VIDEO = re.compile(r"#video$|\.mp4($|[?#])", re.I)
+
+
+def _soc_fit(platforms, views, video_coming=False):
+    """Why this post cannot go to these platforms as it stands, in words for whoever is choosing. '' when it fits.
+    One place for the rules, so an agent's draft and the owner's edit are held to the same ones."""
+    has_video = video_coming or any(_SOC_IS_VIDEO.search(str(v or "")) for v in views)
+    for p, label in _SOC_VIDEO_ONLY.items():
+        if p in platforms and not has_video:
+            return ("%s takes video only, and this post has %s. Leave %s off it; the post can still go to the other accounts."
+                    % (label, "pictures" if views else "no video", label))
+    if not views and not video_coming and any(p.startswith("instagram") for p in platforms):
+        return "An Instagram post needs a picture or video."
+    if len(views) > 4 and "x" in platforms:
+        return "X takes at most 4 pictures on a post. Take X off this one, or write the X post separately with 4 or fewer."
+    return ""
+
+
+def _soc_draft_change(con, rid, b):
+    """Apply the owner's edits to a waiting draft: text, time, and which accounts it goes to."""
+    if b.text is not None:
+        t = b.text.strip()
+        if not t or len(t) > 5000:
+            raise HTTPException(status_code=400, detail="A post needs text, at most 5,000 characters.")
+        con.execute("UPDATE social_posts SET text=? WHERE id=?", (t, rid))
+    if b.when is not None:
+        try:
+            ra = _when(b.when)
+        except ToolError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        con.execute("UPDATE social_posts SET run_at=? WHERE id=?", (ra.isoformat() if ra else None, rid))
+    if b.accounts is None:
+        return
+    d = (_soc_drafts("id=?", (rid,)) or [None])[0]
+    if not d:
+        raise HTTPException(status_code=404, detail="That draft no longer exists.")
+    try:
+        accs = {a["id"]: a for a in _soc_accounts()}
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    had = {a["id"]: a for a in d["accounts"]}
+    ids = list(dict.fromkeys(str(x).strip() for x in b.accounts if str(x).strip()))
+    if not ids:
+        raise HTTPException(status_code=400, detail="Keep at least one account on the post, or decline it.")
+    extra, picked = dict(d["extra"]), []
+    place = dict(extra.get("place") or {})
+    for i in ids:
+        a = accs.get(i) or had.get(i)
+        if not a:
+            raise HTTPException(status_code=400, detail="One of those accounts is no longer connected. Reload the page and choose again.")
+        if i not in had:
+            if a.get("disabled"):
+                raise HTTPException(status_code=400, detail="%s needs to be reconnected before a post can go to it." % a["name"])
+            if a["platform"] in _SOC_PICK and i not in place:
+                raise HTTPException(status_code=400, detail="%s needs a %s chosen for the post, which cannot be set here yet. Ask for a new draft for it."
+                                                            % (a["name"], _SOC_PICK[a["platform"]][2]))
+            if a["platform"] == "reddit" and not extra.get("subreddit"):
+                raise HTTPException(status_code=400, detail="A Reddit post needs a subreddit and a title, which cannot be set here yet. Ask for a new draft for it.")
+        picked.append({"id": i, "name": a["name"], "platform": a["platform"]})
+    why = _soc_fit({p["platform"] for p in picked}, d["image_views"], bool(d["video_wait"]))
+    if why:
+        raise HTTPException(status_code=400, detail=why)
+    place = {k: v for k, v in place.items() if k in ids}
+    if place:
+        extra["place"] = place
+    else:
+        extra.pop("place", None)
+    con.execute("UPDATE social_posts SET accounts=?, extra=? WHERE id=?", (json.dumps(picked), json.dumps(extra), rid))
+
+
 def _soc_new(text, account_ids, when, image_url, agent, why, opts=None):
     text = str(text or "").strip()
     if not text or len(text) > 5000:
@@ -9551,6 +9623,9 @@ def _soc_new(text, account_ids, when, image_url, agent, why, opts=None):
         stored, view = _soc_image(ref)
         media.append({"ref": stored, "view": view or (stored.split("|", 1)[1] if stored.startswith("postiz:") and "|" in stored else stored)})
     image_url, image_view = (media[0]["ref"], media[0]["view"]) if media else ("", "")
+    misfit = _soc_fit({accs[i]["platform"] for i in ids}, [m["view"] for m in media], bool(vjob))
+    if misfit:
+        raise ToolError(misfit + " Draft it again with the right accounts; do not leave this for the owner to fix.")
     run_at = _when(when)
     picked = [{"id": i, "name": accs[i]["name"], "platform": accs[i]["platform"]} for i in ids]
     opts, extra = opts or {}, {}
@@ -10636,17 +10711,7 @@ def social_draft_approve(rid: int, b: SocialDecide, _auth=Depends(require_auth))
         row = con.execute("SELECT status FROM social_posts WHERE id=?", (rid,)).fetchone()
         if not row or row[0] != "pending":
             raise HTTPException(status_code=409, detail="That draft was already decided.")
-        if b.text is not None:
-            t = b.text.strip()
-            if not t or len(t) > 5000:
-                raise HTTPException(status_code=400, detail="A post needs text, at most 5,000 characters.")
-            con.execute("UPDATE social_posts SET text=? WHERE id=?", (t, rid))
-        if b.when is not None:
-            try:
-                ra = _when(b.when)
-            except ToolError as e:
-                raise HTTPException(status_code=400, detail=str(e))
-            con.execute("UPDATE social_posts SET run_at=? WHERE id=?", (ra.isoformat() if ra else None, rid))
+        _soc_draft_change(con, rid, b)
         # Claim it before sending so a double click cannot post twice.
         if not con.execute("UPDATE social_posts SET status='sending', decided_at=? WHERE id=? AND status='pending'", (now, rid)).rowcount:
             raise HTTPException(status_code=409, detail="That draft was already decided.")
@@ -10662,6 +10727,19 @@ def social_draft_approve(rid: int, b: SocialDecide, _auth=Depends(require_auth))
         con.execute("UPDATE social_posts SET status=?, result=?, postiz_id=? WHERE id=?", (status, result, pid, rid))
         con.commit()
     return _social_view(result)
+
+
+@app.post("/social/drafts/{rid}/edit")
+def social_draft_edit(rid: int, b: SocialDecide, _auth=Depends(require_auth)):
+    """Save the owner's changes to a waiting draft without sending it."""
+    with closing(get_db()) as con:
+        row = con.execute("SELECT status FROM social_posts WHERE id=?", (rid,)).fetchone()
+        if not row or row[0] != "pending":
+            raise HTTPException(status_code=409, detail="That draft was already decided.")
+        _soc_draft_change(con, rid, b)
+        con.execute("UPDATE social_posts SET result=NULL WHERE id=?", (rid,))      # an old failure no longer describes this draft
+        con.commit()
+    return _social_view("Saved. The draft is still waiting for your approval.")
 
 
 @app.post("/social/drafts/{rid}/decline")

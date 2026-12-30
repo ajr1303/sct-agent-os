@@ -2,6 +2,14 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.107.0] — 2026-12-30
+
+Change which accounts a draft post goes to, and no more picture posts aimed at YouTube
+- **Edit first now covers the accounts.** On a waiting draft, "Edit first" lists every connected account as a tick. Untick one to take it off the post, tick another to add it. "Save changes" keeps the draft waiting; "Save and approve" sends it.
+- **Picture posts cannot be drafted for YouTube.** YouTube takes video only. An agent that drafts pictures or a carousel with YouTube among the accounts is now refused when it writes the draft and told to redraft, so the post never reaches you in a state that cannot be sent. The same rule applies to your own edits, and the editor shows the reason next to the account.
+- A draft that failed before ("You need one media") loses that note once you save a change to it.
+- Not included: choosing a Discord, Slack or Pinterest channel, or a Reddit subreddit, from the editor. An account of those kinds can be taken off a post here, but adding one still needs a new draft. Drafts already made with YouTube on a picture post are not changed for you: untick YouTube on each.
+
 ## [0.106.1] — 2026-12-29
 
 The hourly task limit is yours to set, and starts at 100
