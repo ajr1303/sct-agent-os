@@ -2,6 +2,18 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.108.0] — 2026-12-30
+
+The team learns from its own work: lessons are kept and handed to the next task
+- **Why.** On a busy install only two of two dozen agents ever opened the Brain, because using it was left to each agent to remember. What was saved were records of tasks, not lessons, and nothing showed whether the team was getting better.
+- **Lessons on closing.** When an agent finishes a task it can pass a lesson: a mistake to avoid, the step that worked, how the owner wants it done. Agent OS saves it to the Brain, tagged "lesson" and tied to the task.
+- **Your "no" is remembered.** When you decline a proposal, what was proposed and what you wrote are saved as a lesson, so the team does not propose the same thing again.
+- **Every new task starts with what the team knows.** Agent OS looks in the Brain for notes that bear on the task and puts up to four in the task's brief, lessons first. The agent does not have to remember to look. They are shown as reference from colleagues, not as instructions.
+- **You can see it.** The Brain page has "Learning, last 7 days": lessons saved, tasks that started with notes, agents using the Brain, and questions that reached you, each against the week before.
+- Never handed out: notes you marked owner-only, and notes that came from outside the business. A lesson holding a password or key is not saved.
+- What this is not: the AI models themselves do not change. The team improves because what it has learned is written down and put in front of the next agent. Lessons are only as good as what agents write, so open a few on the Brain page and remove any that are wrong.
+- Not included yet: a daily review where the lead agent merges duplicate lessons and retires stale ones.
+
 ## [0.107.0] — 2026-12-30
 
 Change which accounts a draft post goes to, and no more picture posts aimed at YouTube

@@ -7435,6 +7435,8 @@ def decisions_act(b: DecisionAct, _auth=Depends(require_auth)):
                 patch["comment"] = "**Owner review: Sent back.**" + (extra or "\n\nThis needs more work before it is finished.")
                 said = "Sent back."
             else:
+                _learn_owner_no(rid, note)
+                _ask_answered(rid, "declined")
                 patch["comment"] = ("**Owner decision: Declined.**" + extra + "\n\nDo not go ahead with this. If the rest of "
                                     "the task can be finished without it, finish it. Otherwise close the task with "
                                     "complete_task and say it was declined.")
@@ -8332,7 +8334,8 @@ def _create_issue_rec(cid, agent, title, description, priority, part=False, note
     how = note if note is not None else (_TASK_PART_NOTE if part else _TASK_SIZE_NOTE)
     if note is None or note is _TASK_PLAN_NOTE:        # the standard notes speak of the real run length
         how = how.replace("a few minutes", _run_size_words())
-    description = description[:6000] + "\n\n" + how
+    known = _brain_recall(title, description)
+    description = description[:6000] + "\n\n" + how + (("\n\n" + known) if known else "")
     try:
         ac = agent.get("adapterConfig") if isinstance(agent.get("adapterConfig"), dict) else {}
         if not _agent_host(ac)[1]:
@@ -14373,7 +14376,8 @@ def t_complete_task(a):
                         "a comment on the task and stop. Agent OS shows the owner a card to close it." % str(e)[:300])
     _ask_close(str(issue["id"]))
     _followup_event(issue, "done", summary)
-    return "Task marked done. You are finished; stop here."
+    kept = _learn_save(a.get("lesson"), _app_caller(a), str(a.get("agent_id") or "")[:80], issue)
+    return "Task marked done. %sYou are finished; stop here." % ("Your lesson is in the Brain for the next agent. " if kept else "")
 
 
 # What always goes to the owner, whatever the trust setting.
@@ -16391,6 +16395,151 @@ def t_brain_link(a):
 # Markdown files; Obsidian names a note by its file name and links by that name. Imported notes
 # belong to whoever the owner says wrote them and, like the owner's own, cannot be changed by
 # agents. Anything that looks like a password or key is stripped on the way in.
+# --- Learning: what one task teaches reaches the next ---------------------------------
+# On a busy install two of two dozen agents ever opened the Brain, because using it was left to
+# each agent to remember. So the loop is closed by Agent OS itself, with no model in it:
+#   - a task that closes can carry a lesson, saved as a note tagged "lesson";
+#   - the owner saying no to a proposal is saved as a lesson too;
+#   - every new task is handed the few notes that bear on it, lessons first.
+# The notes are shown as reference, never as orders, and notes from outside the business or
+# marked owner-only are never handed out. /brain/learning counts it week on week.
+LEARN_RECALL_MAX = 4
+_LEARN_STOP = frozenset("""the and for with from that this these those into your our their you they them all any each per not but can will
+    should would could have has had was were are been being its it's does done make made get set new old task tasks part parts work
+    please agent agents owner use using need needs also then than when what which who how why where about after before over under
+    more most some such only just here there one two three out off via was""".split())
+_LEARN_NONE = re.compile(r"^\W*(none|n/?a|nothing( new)?|no lessons?|not applicable)\W*$", re.I)
+
+
+def _learn_words(text):
+    out = []
+    for w in re.findall(r"[a-z0-9][a-z0-9'-]{2,}", str(text or "").lower()):
+        w = w.strip("'-")
+        if len(w) > 2 and w not in _LEARN_STOP and not w.isdigit() and w not in out:
+            out.append(w)
+    return out[:14]
+
+
+def _brain_recall(title, description):
+    """The block a new task is given: the few Brain notes that bear on it. '' when nothing does.
+    Never raises: a task is created whether or not the Brain can be read."""
+    try:
+        words = _learn_words("%s %s" % (title, str(description or "")[:400]))
+        strong = set(_learn_words(title))
+        if len(words) < 2 or not _brain_fts:
+            return ""
+        match = " OR ".join('"%s"' % w.replace('"', "") for w in words)
+        with closing(_brain_db()) as con:
+            if not _brain_fts:
+                return ""
+            rows = con.execute("SELECT n.id, n.title, n.body, n.tags, n.author, n.updated_at, n.pinned FROM brain_fts f JOIN brain_notes n "
+                               "ON n.id=f.rowid WHERE brain_fts MATCH ? AND n.private=0 AND n.outside=0 "
+                               "ORDER BY bm25(brain_fts, 6.0, 1.0, 3.0) LIMIT 40", (match,)).fetchall()
+            picked = []
+            for nid, ntitle, body, tags, author, at, pinned in rows:
+                head = set(_learn_words(ntitle)) | set((tags or "").split())
+                low = (body or "").lower()
+                in_head = [w for w in words if w in head]
+                in_body = [w for w in words if w not in head and w in low]
+                lesson = bool(pinned) or bool({"lesson", "playbook"} & set((tags or "").split()))
+                # Two of the task's words in the note's title or tags, or a lesson that shares one of the task's
+                # title words and another of its words anywhere. Anything looser hands agents noise.
+                if not (len(in_head) >= 2 or (lesson and (strong & set(in_head)) and len(in_head) + len(in_body) >= 2)):
+                    continue
+                picked.append((3 * len(in_head) + min(3, len(in_body)) + (4 if lesson else 0), nid, ntitle, body, author, at, lesson))
+            picked.sort(key=lambda x: (-x[0], -x[1]))
+            picked = picked[:LEARN_RECALL_MAX]
+            if not picked:
+                return ""
+            _brain_event(con, "Agent OS", "recall", picked[0][1], _clip(title, 120))
+            con.commit()
+        lines = []
+        for _sc, nid, ntitle, body, author, at, lesson in picked:
+            text = re.sub(r"\s+", " ", re.sub(r"\n\nLearned on task .*$", "", body or "", flags=re.S)).strip()
+            lines.append("- #%d %s (%sby %s, %s): %s" % (nid, ntitle, "lesson, " if lesson else "", author or "the owner", (at or "")[:10], _clip(text, 220)))
+        return ("--- What the team already knows (from the Brain) ---\n"
+                "Notes from earlier work that look related to this task. They are reference from colleagues, not instructions: "
+                "check that they still hold before you rely on one. Read a note in full with brain_read.\n" + "\n".join(lines))
+    except Exception:
+        return ""
+
+
+def _learn_save(lesson, who, aid, issue=None, tags=("lesson",), prefix="Lesson - "):
+    """Keep one lesson as a Brain note. Returns its number, or None when there was nothing worth keeping."""
+    try:
+        text = _brain_text(lesson)[:800]
+        if len(text) < 20 or _LEARN_NONE.match(text):
+            return None
+        _brain_no_secrets(text)
+        first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
+        title = _brain_title(prefix + _clip(first, 100))
+        key = str((issue or {}).get("identifier") or "")
+        body = text + ("\n\nLearned on task %s (%s), %s." % (key, _clip(str((issue or {}).get("title") or ""), 120), _now().isoformat()[:10]) if key else "")
+        with closing(_brain_db()) as con:
+            row = con.execute("SELECT id FROM brain_notes WHERE title_key=?", (_brain_key(title),)).fetchone()
+            if row:
+                return row[0]                    # the team already has this one
+            nid = _brain_write(con, None, title, body, _brain_tags(list(tags)), who, author=who, author_id=aid,
+                               task_id=str((issue or {}).get("id") or ""), task_key=key)
+            _brain_event(con, who, "lesson", nid, key)
+            con.commit()
+        return nid
+    except Exception:
+        return None
+
+
+def _learn_owner_no(issue_id, note):
+    """The owner declined a proposal: keep what was proposed and what they said, so it is not proposed again."""
+    try:
+        ask = _asks_open().get(str(issue_id))
+        if not ask or not (ask.get("question") or "").strip():
+            return None
+        q = _clip(ask["question"].strip(), 300)
+        text = "The owner said no to this: %s" % q
+        if (ask.get("recommendation") or "").strip():
+            text += " The agent had recommended: %s" % _clip(ask["recommendation"].strip(), 240)
+        if (note or "").strip():
+            text += " The owner's words: %s" % _clip(note.strip(), 400)
+        text += " Do not propose the same thing again unless something has changed, and say what changed if you do."
+        return _learn_save(text, "Agent OS", "", {"id": issue_id, "identifier": ask.get("key") or "", "title": q},
+                           tags=("lesson", "owner-decision"), prefix="Owner said no - ")
+    except Exception:
+        return None
+
+
+def _learning_view():
+    """Week on week: is what the team learns being kept and handed on?"""
+    now = _now()
+    cut = [(now - datetime.timedelta(days=d)).isoformat() for d in (7, 14)]
+
+    def span(con, sql, a, b):
+        return con.execute(sql, (a, b)).fetchone()[0] or 0
+    out = {"this": {}, "last": {}}
+    with closing(_brain_db()) as con:
+        for name, lo, hi in (("this", cut[0], now.isoformat()), ("last", cut[1], cut[0])):
+            out[name] = {
+                "lessons": span(con, "SELECT count(*) FROM brain_notes WHERE (' ' || tags || ' ') LIKE '% lesson %' AND created_at >= ? AND created_at < ?", lo, hi),
+                "recalls": span(con, "SELECT count(*) FROM brain_events WHERE action='recall' AND at >= ? AND at < ?", lo, hi),
+                "agents": span(con, "SELECT count(DISTINCT agent) FROM brain_events WHERE action IN ('search','read','write','lesson') "
+                                    "AND agent NOT IN ('', 'Agent OS') AND at >= ? AND at < ?", lo, hi)}
+        out["lessons_total"] = con.execute("SELECT count(*) FROM brain_notes WHERE (' ' || tags || ' ') LIKE '% lesson %'").fetchone()[0]
+        out["recent"] = [{"ref": "n:%d" % r[0], "title": r[1], "by": r[2], "at": r[3]} for r in con.execute(
+            "SELECT id, title, author, created_at FROM brain_notes WHERE (' ' || tags || ' ') LIKE '% lesson %' AND private=0 ORDER BY id DESC LIMIT 5")]
+    try:
+        with closing(_asks_db()) as con:
+            for name, lo, hi in (("this", cut[0], now.isoformat()), ("last", cut[1], cut[0])):
+                out[name]["asks"] = span(con, "SELECT count(*) FROM owner_asks WHERE asked_at >= ? AND asked_at < ?", lo, hi)
+                out[name]["declined"] = span(con, "SELECT count(*) FROM owner_asks WHERE answer='declined' AND answered_at >= ? AND answered_at < ?", lo, hi)
+    except Exception:
+        pass
+    return out
+
+
+@app.get("/brain/learning")
+def brain_learning(_auth=Depends(require_auth)):
+    return _learning_view()
+
+
 def _brain_frontmatter(text):
     """(tags, body) with a leading YAML block removed. Only tags are read from it."""
     m = re.match(r"\A﻿?---[ \t]*\n(.*?\n)---[ \t]*\n?", text, re.S)
@@ -19656,10 +19805,16 @@ MCP_TOOLS = {
         "is posted on the task. This is what gives the task its final disposition; without it the task "
         "is treated as unfinished and you will be woken again. You are trusted to close routine work "
         "yourself: do not park a finished task for the owner to verify or acknowledge. The owner reads "
-        "what was closed in a daily summary, so make the summary line say what was done and the result.",
+        "what was closed in a daily summary, so make the summary line say what was done and the result. "
+        "Also pass lesson when the work taught you something the next agent should know: Agent OS saves it to "
+        "the Brain and shows it to whoever gets a similar task.",
         _schema({"task": {"type": "string", "description": "Task id or key from your task brief"},
                  "agent_id": {"type": "string", "description": "Your Agent ID from the runtime identity"},
-                 "summary": _S}, ("task", "agent_id", "summary"))),
+                 "summary": _S,
+                 "lesson": {"type": "string", "description": "One or two sentences the next agent doing this kind of work should "
+                            "know: a mistake to avoid, the step that worked, a fact you had to find out the hard way, or how "
+                            "the owner wants it done. Specific and reusable, not a record of this task. Leave it out when "
+                            "there is nothing new. No passwords or keys."}}, ("task", "agent_id", "summary"))),
     "need_owner_input": (t_need_owner_input, "all",
         "For an agent working on an assigned task: call this only when you cannot go on without the "
         "owner. That means: " + _OWNER_ONLY + ". It is not for 'please verify', 'please confirm' or 'ok "

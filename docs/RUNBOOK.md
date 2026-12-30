@@ -295,7 +295,17 @@ Operations:
 - Turn the tools off: blank `CHAT_TOOLS_TOKEN=` in `.env`, remove `agent_os` from
   `data/hermes/config.yaml`, update.
 
-### How often agents ask you (approved once is approved)
+### How the team learns (lessons in the Brain)
+
+Agent OS closes the loop itself, so it does not depend on an agent remembering to use the Brain.
+
+- **Kept:** an agent that finishes a task can pass a lesson; a proposal you decline is saved with your words. Both become Brain notes tagged `lesson`.
+- **Handed on:** every new task's brief gets up to four related notes from the Brain, lessons first, marked as reference. Owner-only notes and notes from outside the business are never included.
+- **Seen:** the Brain page shows "Learning, last 7 days" against the week before.
+- **Your part:** read a few lessons now and then. Remove one that is wrong (open it, Remove), pin one that matters (it is then handed out ahead of the rest), or write your own note with the tag `lesson` to teach the team a rule.
+- The AI models do not change. What improves is what each agent is told before it starts.
+
+## How often agents ask you (approved once is approved)
 
 Agents ask you only for what is yours to decide: money, anything sent or published outside the business, passwords and access, deleting data, hiring, a security matter.
 
