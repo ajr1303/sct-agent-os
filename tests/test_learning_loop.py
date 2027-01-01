@@ -102,7 +102,7 @@ A.t_need_owner_input({"task": t4["identifier"], "agent_id": "ag1", "summary": "T
                       "question": "Do you approve offering the client a managed backup plan at $49 a month?", "recommendation": "Yes. It matches what similar clients pay."})
 A._learn_owner_no(t4["id"], "Never quote a price before I have seen the client's storage size.")
 own = notes("tags LIKE '%owner-decision%'")
-assert len(own) == 1 and own[0]["title"].startswith("Owner said no - The owner said no to this") and own[0]["author"] == "Agent OS", own
+assert len(own) == 1 and own[0]["title"].startswith("Owner said no - Do you approve offering the client a managed backup plan") and own[0]["author"] == "Agent OS", own
 assert "Never quote a price before I have seen the client's storage size." in own[0]["body"] and "Do not propose the same thing again" in own[0]["body"]
 _, brief = task("Offer a managed backup plan to the new client")
 assert "Never quote a price before" in brief, brief[-500:]

@@ -2,6 +2,20 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.108.2] — 2027-01-01
+
+Work on real machines no longer gets parked where you cannot see it; approve once and don't be asked again
+- **Why.** On a busy install 130 tasks sat blocked while the owner's list was empty. Agents needed the owner for work on real servers (installing tools with an admin login, a new maintenance window), but Agent OS treated those questions as "operating decisions" and refused them. The agent then wrote the question in a comment, which the owner never sees, and parked the task. Stuck tasks were sent to the lead agent, whose own question was refused the same way.
+- **Questions about real machines reach you.** Installing software, an admin login, a restart, downtime, a maintenance window, and firewall, DNS or network changes are now recognised as yours to approve.
+- **The lead agent can always get a question to you,** with no daily limit, even when it names none of the usual subjects. It is where stuck work lands, so it must not be a dead end.
+- **Approve, don't ask again.** A decision card has a second approve button. Press it and your yes is kept as a note in your name on the Brain page ("Standing approval - ..."). The same question later, from any agent on any task, is answered from that note and never reaches you. Remove the note to withdraw it. Agents cannot create, edit or retire one.
+- **Never standing:** money, deleting data, passwords and access, hiring, live trading, and anything only you can do. Those are asked every time, and the button is not shown.
+- **Every yes and no teaches the team.** A plain Approve is now kept as a lesson too, with your own words first, and is handed to later tasks on the same subject. It shows how you decide; it is not permission to repeat the action without asking.
+- How narrow it is: a standing approval answers a question that is worded much like the one you approved. It does not stretch to a change the note never named, and Agent OS does not guess wider patterns from your answers.
+- **Agents are told not to park a task with the question in a comment.** They decide and carry on, or hand it to the lead.
+- Still refused for everyone, the lead included: asking leave to look or to carry on, and an ask that promises more asks.
+- Not changed: tasks already parked are not reopened by this update. Ask the lead agent to go through them; its questions will now arrive.
+
 ## [0.108.1] — 2026-12-31
 
 Schedule social posts up to a year ahead
