@@ -76,6 +76,8 @@ jobs:
         run: python3 tests/test_edit_draft_accounts.py
       - name: lessons are kept and handed to the next task
         run: python3 tests/test_learning_loop.py
+      - name: social posts can be dated a year ahead
+        run: python3 tests/test_schedule_far_ahead.py
       - name: hourly snapshot of the agents folder and its restore
         run: bash tests/test_engine_snapshot.sh
       - name: Chat reports back when a task is ready
