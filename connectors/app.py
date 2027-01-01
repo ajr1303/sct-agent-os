@@ -14391,7 +14391,8 @@ def t_complete_task(a):
 # What always goes to the owner, whatever the trust setting.
 _OWNER_ONLY = ("spending or moving money; sending, publishing or promising anything to someone outside the "
                "business; a price, a date or a scope commitment; passwords, codes or access; deleting data; "
-               "a security incident; hiring; or a choice only the owner can make")
+               "a change to a real machine or network (installing software, a restart, a maintenance window, "
+               "firewall or network settings); a security incident; hiring; or a choice only the owner can make")
 _ROUTINE_ASK = re.compile(
     r"(^\s*(please\s+)?(verify|confirm|review|check|approve|acknowledge|sign[- ]?off|close|mark)\b"
     r"|verify and close|review and close|confirm and close|ok(ay)? to close|can (i|we) close|ready (to|for) clos"
@@ -14520,14 +14521,40 @@ _OWNER_DECIDES = re.compile(
     r"(client|customer)|reply to (the |a )?(client|customer)|to (the |a |our )?(client|customer)s?\b|outside|public|"
     r"live trad|real money|wallet|fund|transfer|"
     r"security incident|breach|compromis|phish|malware|"
+    # A change to a real machine or network is the owner's to approve. Without these words such a question was
+    # called an operating decision and refused, the agent parked the task as blocked, and nobody saw it.
+    r"install|reboot|restart|shut ?down|power[- ]?(off|cycle)|downtime|outage|maintenance window|change window|"
+    r"\b(new|another|next) window\b|\badmin(istrator)?\b|\broot\b|production|"
+    r"live (machine|server|system|host|network)|firewall|\bvlan\b|\bdns\b|firmware|\bbios\b|"
+    r"on the (server|host|hypervisor|firewall|router|switch|nas|domain controller)|"
     r"strategy|direction|priorit|business plan|which (client|customer|service|offer|market)|deadline|commit to)",
     re.I)
+# The lead agent is where stuck work lands. If its own question to the owner is refused as "decide it yourself",
+# the work has nowhere left to go, so the lead may put it to the owner anyway, a limited number of times a day.
+LEAD_ASKS_PER_DAY = 12
+
+
+def _lead_may_ask(a):
+    """True when the caller is the lead agent and has asks left today."""
+    try:
+        aid = str(a.get("agent_id") or "")
+        lead = _lead_agent(_tool_agents()[1])
+        if not aid or not lead or str(lead.get("id")) != aid:
+            return False
+        since = (_now() - datetime.timedelta(hours=24)).isoformat()
+        with closing(_asks_db()) as con:
+            n = con.execute("SELECT count(*) FROM owner_asks WHERE agent_id=? AND asked_at > ?", (aid, since)).fetchone()[0]
+        return n < LEAD_ASKS_PER_DAY
+    except Exception:
+        return False
 _DECIDE_YOURSELF = ("That is an operating decision, and the owner (the board) has delegated those to the team: "
                     "decide it yourself. Pick the option that can be undone and fits the business plan (for "
                     "example build it switched off, draft it, or test it on a copy), write one line on the task "
                     "saying what you chose and why, and carry on. If you are missing a fact, look it up with "
-                    "your tools or read_task, or ask a colleague with hand_off_task or split_task. Ask the owner "
-                    "only about: ")
+                    "your tools or read_task, or ask a colleague with hand_off_task or split_task. Never leave "
+                    "the task blocked with the question written in a comment: the owner does not see comments, "
+                    "so a task parked that way waits for ever. If you truly cannot go on, hand it to the lead "
+                    "agent with hand_off_task and say what is needed. Ask the owner only about: ")
 
 
 def _ask_words(text):
@@ -14610,7 +14637,7 @@ def t_need_owner_input(a):
         raise ToolError("Do it; this does not need the owner. Looking, reading, checking, testing on a copy, writing a "
                         "report and carrying on with work already under way change nothing, so they are never asked "
                         "about. Finish the work and post the result. Ask the owner only about: " + _OWNER_ONLY + ".")
-    if not _OWNER_DECIDES.search(q + " " + rec):
+    if not _OWNER_DECIDES.search(q + " " + rec) and not _lead_may_ask(a):
         if re.search(r"\b(activat|turn(ing)? (it |this |the [\w: -]{0,40})?on|switch(ing)? (it |this |the [\w: -]{0,40})?on|go live)", q, re.I):
             raise ToolError("Switching a workflow on has its own approval: call request_activation with a plain "
                             "summary (and replaces=<old id> if it takes over from a live workflow). Do not ask here.")
