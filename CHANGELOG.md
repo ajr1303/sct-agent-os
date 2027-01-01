@@ -2,6 +2,14 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.107.1] — 2026-12-31
+
+Schedule social posts up to a year ahead
+- **Why.** A post could not be dated more than 14 days out, and only 40 drafts could wait for approval. Asking for a post on every holiday of the year was turned into a weekly workaround. The 14-day rule was written for changes to real systems, where a date two months away is more likely a typo than a plan, and social posts had inherited it.
+- **Now.** A social post can be dated up to 400 days ahead, by an agent or when you edit a draft, and 100 drafts can wait at once. The Social page's calendar shows everything scheduled, not only the next 60 days.
+- Changes to connected apps and devices are still held to 14 days.
+- Worth knowing: a post scheduled months ahead is sent by the posting service on its date. If that account's connection has expired by then (some platforms expire after about two months), the post fails and shows as failed on the Social page, so reconnect accounts when the page asks.
+
 ## [0.107.0] — 2026-12-30
 
 Change which accounts a draft post goes to, and no more picture posts aimed at YouTube

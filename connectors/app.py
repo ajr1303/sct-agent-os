@@ -8985,7 +8985,14 @@ BA.FILE_SOURCE = _drive_source
 ACTION_PENDING_DAYS = 3
 
 
-def _when(text):
+# How far ahead something may be scheduled. Changes to real systems stay close (a firewall change planned
+# two months out is more likely a mistyped date than a plan). A social post is different: a year of holiday
+# posts is an ordinary request, so posts may be dated up to SOC_AHEAD_DAYS ahead.
+SOC_AHEAD_DAYS = 400
+SOC_PENDING_MAX = 100
+
+
+def _when(text, days=14):
     """'now' or an ISO time with offset -> aware datetime or None. Raises ToolError when unreadable."""
     t = str(text or "").strip()
     if not t or t.lower() == "now":
@@ -8995,8 +9002,8 @@ def _when(text):
         raise ToolError("when must be 'now' or a full time with its offset, e.g. 2026-01-15T23:00:00-05:00.")
     if d < _now() - datetime.timedelta(minutes=5):
         raise ToolError("when is in the past.")
-    if d > _now() + datetime.timedelta(days=14):
-        raise ToolError("when must be within the next 14 days.")
+    if d > _now() + datetime.timedelta(days=days):
+        raise ToolError("when must be within the next %d days." % days)
     return d
 
 
@@ -9544,7 +9551,7 @@ def _soc_draft_change(con, rid, b):
         con.execute("UPDATE social_posts SET text=? WHERE id=?", (t, rid))
     if b.when is not None:
         try:
-            ra = _when(b.when)
+            ra = _when(b.when, SOC_AHEAD_DAYS)
         except ToolError as e:
             raise HTTPException(status_code=400, detail=str(e))
         con.execute("UPDATE social_posts SET run_at=? WHERE id=?", (ra.isoformat() if ra else None, rid))
@@ -9626,7 +9633,7 @@ def _soc_new(text, account_ids, when, image_url, agent, why, opts=None):
     misfit = _soc_fit({accs[i]["platform"] for i in ids}, [m["view"] for m in media], bool(vjob))
     if misfit:
         raise ToolError(misfit + " Draft it again with the right accounts; do not leave this for the owner to fix.")
-    run_at = _when(when)
+    run_at = _when(when, SOC_AHEAD_DAYS)
     picked = [{"id": i, "name": accs[i]["name"], "platform": accs[i]["platform"]} for i in ids]
     opts, extra = opts or {}, {}
     if vjob and not media:
@@ -9764,13 +9771,13 @@ def _soc_text(html):
 
 
 def _soc_calendar(fresh=False):
-    """What is scheduled and what went out: the last 14 days and the next 60, from Postiz."""
+    """What is scheduled and what went out: the last 14 days and everything scheduled ahead, from Postiz."""
     hit = _SOC_CACHE.get("cal")
     if hit and not fresh and time.time() - hit[0] < 30:
         return hit[1]
     now = _now()
     fmt = lambda t: t.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-    res = _postiz("GET", "/posts", params={"startDate": fmt(now - datetime.timedelta(days=14)), "endDate": fmt(now + datetime.timedelta(days=60))})
+    res = _postiz("GET", "/posts", params={"startDate": fmt(now - datetime.timedelta(days=14)), "endDate": fmt(now + datetime.timedelta(days=SOC_AHEAD_DAYS + 7))})
     out = []
     for p in (res.get("posts") if isinstance(res, dict) else None) or []:
         if not isinstance(p, dict):
@@ -10775,8 +10782,8 @@ def t_social_accounts(a):
 def t_draft_social_post(a):
     """Write a post for the owner to approve. Nothing is published until they approve it."""
     with closing(get_db()) as con:
-        if con.execute("SELECT count(*) FROM social_posts WHERE status='pending'").fetchone()[0] >= 40:
-            raise ToolError("40 drafts are already waiting for the owner. Wait for those to be decided before writing more.")
+        if con.execute("SELECT count(*) FROM social_posts WHERE status='pending'").fetchone()[0] >= SOC_PENDING_MAX:
+            raise ToolError("%d drafts are already waiting for the owner. Wait for those to be decided before writing more." % SOC_PENDING_MAX)
     accounts = a.get("accounts")
     if isinstance(accounts, str):
         accounts = [x for x in re.split(r"\s*,\s*", accounts) if x]
@@ -19757,7 +19764,7 @@ MCP_TOOLS = {
         "a project goes on with project_file.",
         _schema({"text": {"type": "string", "description": "The post exactly as it should appear"},
                  "accounts": {"type": "array", "items": {"type": "string"}, "description": "Account names, platforms or ids from social_accounts"},
-                 "when": {"type": "string", "description": "When to publish, as a full time with its offset. Leave out to publish when approved."},
+                 "when": {"type": "string", "description": "When to publish, as a full time with its offset. Leave out to publish when approved. A post can be dated up to 400 days ahead, so a year of dated posts (every holiday, a launch calendar) can be drafted in one go for the owner to approve; up to 100 drafts may wait at once."},
                  "image_url": {"type": "string", "description": "The picture: the file number from generate_image (for example 4), or a public https link ending in .png, .jpg, .gif, .webp or .mp4. Instagram needs one. Never invent a link."},
                  "images": {"type": "array", "items": {"type": "string"}, "description": "For a carousel: up to 10 pictures in order, each a file number or a public https link, like image_url. Use this instead of image_url when there is more than one."},
                  "video_job": {"type": "integer", "description": "For a post that carries a video which is still rendering: the job number generate_video or render_video gave. The video is attached to the draft when it is ready. Use this instead of image_url; never put a picture on the post in the video's place."},
