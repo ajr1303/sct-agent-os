@@ -3534,6 +3534,30 @@ _FRESH_HEAD = ("**Restarted as a fresh task.** The earlier task, %s, stopped par
                "done, and do not repeat a step that already happened (for example sending the same message twice).")
 
 
+def _repoint_waiters(cid, old_id, new_id):
+    """Tasks that were waiting on a task which has just been started again now wait on the new one.
+    Without this they waited on a cancelled task: the board never wakes them, and nothing shows why.
+    Returns how many were moved. Never raises: a fresh start is not undone by a failure here."""
+    moved = 0
+    try:
+        waiting = _list(_pc_get("/api/companies/%s/issues?status=blocked&limit=200" % _safe_id(str(cid))), "issues")
+    except Exception:
+        return 0
+    for i in waiting:
+        if not isinstance(i, dict) or str(i.get("id")) in (str(old_id), str(new_id)):
+            continue
+        ids = [str(x) for x in (i.get("blockedByIssueIds") or [])] or [str(b.get("id")) for b in (i.get("blockedBy") or []) if isinstance(b, dict)]
+        if str(old_id) not in ids:
+            continue
+        try:
+            _pc_send("PATCH", "/api/issues/" + _safe_id(str(i["id"])),
+                     {"blockedByIssueIds": sorted({str(new_id) if x == str(old_id) else x for x in ids})}, what="keep the task waiting on the restarted one")
+            moved += 1
+        except Exception:
+            pass
+    return moved
+
+
 def _restart_fresh(issue_id, extra="", head=None):
     """Start a task over as a new task for the same agent, and cancel the old one.
     Only on the owner's say-so. Returns the new task's key."""
@@ -3565,6 +3589,7 @@ def _restart_fresh(issue_id, extra="", head=None):
             con.commit()
     except Exception:
         pass
+    _repoint_waiters(cid, old["id"], new["id"])       # before the old one closes, so nothing is left waiting on a closed task
     try:
         _pc_send("PATCH", "/api/issues/" + _safe_id(str(old["id"])),
                  {"status": "cancelled", "comment": ("Started again as %s: its last run broke off before taking any "

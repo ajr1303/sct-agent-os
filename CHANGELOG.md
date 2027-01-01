@@ -2,6 +2,13 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
+## [0.108.3] — 2027-01-01
+
+Starting a task again no longer strands the tasks waiting on it
+- **Why.** Starting a stuck task fresh makes a new task and cancels the old one. Tasks that were waiting on the old one went on waiting on a cancelled task, which the board never wakes, so they sat blocked with nothing to show why.
+- **Now.** Before the old task is closed, every task waiting on it is moved to wait on the new one, keeping anything else it waits on. This applies to every fresh start: yours from a card, the lead agent's, and the automatic ones.
+- Not changed: tasks already stranded by an earlier restart are not found and fixed by this update.
+
 ## [0.108.2] — 2027-01-01
 
 Work on real machines no longer gets parked where you cannot see it; approve once and don't be asked again
