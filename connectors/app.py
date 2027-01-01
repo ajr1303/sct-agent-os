@@ -6207,6 +6207,7 @@ _LOCAL_CARDS = {}        # the cards that come from this server's own tables, ke
 _DEC_ALERT_KINDS = {"failed_run": "Failed run", "agent_error_alert": "Agent error", "budget_alert": "Budget",
                     "recovery_action": "Recovery", "join_request": "Join request", "productivity_review": "Review"}
 _BTN_APPROVE = {"id": "approve", "label": "Approve", "style": "primary"}
+_BTN_ALWAYS = {"id": "always", "label": "Approve, don't ask again"}     # a standing approval, kept as the owner's Brain note
 _BTN_DECLINE = {"id": "decline", "label": "Decline"}
 _BTN_MORE = {"id": "more", "label": "Tell me more"}
 _BTN_REPLY = {"id": "reply", "label": "Reply"}     # the dashboard opens a text box; the text goes to the agent
@@ -6558,7 +6559,8 @@ def _decisions_board():
         c.update({"id": "ask:" + iid, "kind": "decision", "tag": "Decision", "at": a.get("at"),
                   "agent": c["agent"] or names.get(a.get("agent_id") or ""), "key": c["key"] or a.get("key") or "",
                   "summary": a["summary"], "question": a["question"], "recommendation": a["recommendation"],
-                  "buttons": [_BTN_APPROVE, _BTN_DECLINE, _BTN_MORE, _BTN_REPLY], "ref": ("issue", iid, "ask")})
+                  "buttons": [_BTN_APPROVE] + ([_BTN_ALWAYS] if _standing_ok(a["question"]) else []) + [_BTN_DECLINE, _BTN_MORE, _BTN_REPLY],
+                  "ref": ("issue", iid, "ask")})
         cards.append(c); seen.add(iid)
 
     # 2. What Paperclip itself says needs a person.
@@ -7252,6 +7254,9 @@ def decisions_act(b: DecisionAct, _auth=Depends(require_auth)):
     note = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", b.note or "").strip()[:1500]
     extra = ("\n\nNote from the owner: " + note) if note else ""
     typ, rid, sub = card["ref"]
+    always = act == "always"
+    if always:
+        act = "approve"
     said = ""
     if act == "reply" and not note:
         raise HTTPException(status_code=400, detail="Type your reply first.")
@@ -7429,6 +7434,12 @@ def decisions_act(b: DecisionAct, _auth=Depends(require_auth)):
                                     "approval covers every step needed to finish this task, so do not ask again step by "
                                     "step; ask only if you need the owner to do something themselves. When it is "
                                     "finished, close the task with complete_task.")
+                kept = _standing_save(rid, note) if always else None
+                if kept:
+                    patch["comment"] += ("\n\nThe owner made this a standing approval (Brain note #%d): the same thing does "
+                                         "not need asking again." % kept)
+                else:
+                    _learn_owner_yes(rid, note)
                 _ask_answered(rid, "approved")
             said = "Approved."
         elif act == "decline":
@@ -14530,23 +14541,89 @@ _OWNER_DECIDES = re.compile(
     r"strategy|direction|priorit|business plan|which (client|customer|service|offer|market)|deadline|commit to)",
     re.I)
 # The lead agent is where stuck work lands. If its own question to the owner is refused as "decide it yourself",
-# the work has nowhere left to go, so the lead may put it to the owner anyway, a limited number of times a day.
-LEAD_ASKS_PER_DAY = 12
-
-
+# the work has nowhere left to go, so the lead may always put it to the owner. There is no daily limit: the owner
+# asked for none, because a limit is how work falls behind. What keeps the number down is what the owner has
+# already answered (standing approvals, and the lessons kept from each yes and no), not a cap.
 def _lead_may_ask(a):
-    """True when the caller is the lead agent and has asks left today."""
+    """True when the caller is the lead agent."""
     try:
         aid = str(a.get("agent_id") or "")
         lead = _lead_agent(_tool_agents()[1])
-        if not aid or not lead or str(lead.get("id")) != aid:
-            return False
-        since = (_now() - datetime.timedelta(hours=24)).isoformat()
-        with closing(_asks_db()) as con:
-            n = con.execute("SELECT count(*) FROM owner_asks WHERE agent_id=? AND asked_at > ?", (aid, since)).fetchone()[0]
-        return n < LEAD_ASKS_PER_DAY
+        return bool(aid and lead and str(lead.get("id")) == aid)
     except Exception:
         return False
+
+
+# --- Standing approvals: a yes the owner does not want to give twice --------------------
+# On a decision card the owner can press "Approve, don't ask again". That yes is kept as a Brain
+# note written as the owner (agents cannot create or edit one), and a later question that asks
+# the same thing, from any agent on any task, is answered from it instead of reaching the owner.
+# Removing the note on the Brain page withdraws it. Some subjects never get a standing yes:
+# each of them is decided on its own facts every time.
+_STANDING_NEVER = re.compile(r"\$|\bpay|spend|purchase|\bbuy\b|refund|invoice|price|pricing|contract|password|credential|api key|"
+                             r"secret|token|delet|wip(e|ing)|eras(e|ing)|permanent|irreversib|hire|hiring|\bfire\b|live trad|"
+                             r"real money|wallet|\bfund|transfer|security incident|breach|compromis", re.I)
+
+
+def _standing_ok(q):
+    return bool(q) and not _STANDING_NEVER.search(q) and not _OWNER_MUST_ACT.search(q)
+
+
+def _standing_list():
+    out = []
+    try:
+        with closing(_brain_db()) as con:
+            for nid, body, at in con.execute("SELECT id, body, created_at FROM brain_notes WHERE source='owner' AND deleted=0 "
+                                             "AND (' ' || tags || ' ') LIKE '% standing-approval %' ORDER BY id DESC LIMIT 300"):
+                m = re.search(r"^Question: (.+)$", body or "", re.M)
+                if m:
+                    out.append({"id": nid, "question": m.group(1).strip(), "at": at})
+    except Exception:
+        pass
+    return out
+
+
+def _standing_match(q):
+    """The standing approval that already answers this question, or None."""
+    if not _standing_ok(q):
+        return None
+    mine = _ask_words(q)
+    does = {re.sub(r"(ing|ed|es|e|s)$", "", m.group(0).lower())[:5] for m in _ASK_CHANGES.finditer(q)}
+    for s in _standing_list():
+        theirs = _ask_words(s["question"])
+        if not mine or not theirs or len(mine & theirs) / float(len(mine | theirs)) < 0.45:
+            continue
+        if any(w not in s["question"].lower() for w in does):
+            continue                    # it asks to change something the standing yes never named
+        return s
+    return None
+
+
+def _standing_save(issue_id, note):
+    """Keep the owner's "don't ask again" as a Brain note in their name. Returns its number, or None."""
+    try:
+        ask = _asks_open().get(str(issue_id))
+        q = ((ask or {}).get("question") or "").strip()
+        if not _standing_ok(q):
+            return None
+        title = _brain_title("Standing approval - " + _clip(q, 100))
+        body = ("You approved this and chose not to be asked the same thing again. Agents go ahead on it without asking.\n"
+                "Question: %s\n%s%sApproved on %s%s.\n\nTo withdraw it, remove this note."
+                % (_clip(re.sub(r"\s+", " ", q), 500),
+                   ("What was recommended: %s\n" % _clip(re.sub(r"\s+", " ", ask.get("recommendation") or ""), 300)) if (ask.get("recommendation") or "").strip() else "",
+                   ("Your words: %s\n" % _clip(re.sub(r"\s+", " ", note), 400)) if (note or "").strip() else "",
+                   _now().isoformat()[:10], (" on task " + ask["key"]) if ask.get("key") else ""))
+        with closing(_brain_db()) as con:
+            row = con.execute("SELECT id FROM brain_notes WHERE title_key=? AND deleted=0", (_brain_key(title),)).fetchone()
+            if row:
+                return row[0]
+            nid = _brain_write(con, None, title, body, _brain_tags(["lesson", "owner-decision", "standing-approval"]), "You",
+                               author="You", author_id="owner", source="owner", task_id=str(issue_id), task_key=ask.get("key") or "")
+            _brain_event(con, "You", "standing", nid, ask.get("key") or "")
+            con.commit()
+        return nid
+    except Exception:
+        return None
 _DECIDE_YOURSELF = ("That is an operating decision, and the owner (the board) has delegated those to the team: "
                     "decide it yourself. Pick the option that can be undone and fits the business plan (for "
                     "example build it switched off, draft it, or test it on a copy), write one line on the task "
@@ -14627,6 +14704,18 @@ def t_need_owner_input(a):
         raise ToolError("The owner already approved this on %s, on task %s (\"%s\"), so it was not asked a second time. "
                         "Go ahead on that approval and say on this task that you did."
                         % (when, had["key"] or "another task", _clip(had["question"], 200)))
+    st = _standing_match(q)
+    if st:
+        try:
+            with closing(_brain_db()) as con:
+                _brain_event(con, _app_caller(a), "standing-used", st["id"], str(issue.get("identifier") or ""))
+                con.commit()
+        except Exception:
+            pass
+        raise ToolError("The owner gave a standing approval for this on %s (Brain note #%d: \"%s\"), so it was not asked "
+                        "again. Go ahead on it, and write on the task that you acted on standing approval #%d. If what you "
+                        "want to do goes beyond what that note says, ask for the part that is new."
+                        % ((st["at"] or "")[:10], st["id"], _clip(st["question"], 200), st["id"]))
     if _STAGED_ASK.search(q + " " + rec):
         raise ToolError("Ask once for the whole plan. The owner has said that approving a job should not be followed by "
                         "another question at each step. Put every step you intend to take in this one ask, later phases "
@@ -16493,7 +16582,7 @@ def _brain_recall(title, description):
         lines = []
         for _sc, nid, ntitle, body, author, at, lesson in picked:
             text = re.sub(r"\s+", " ", re.sub(r"\n\nLearned on task .*$", "", body or "", flags=re.S)).strip()
-            lines.append("- #%d %s (%sby %s, %s): %s" % (nid, ntitle, "lesson, " if lesson else "", author or "the owner", (at or "")[:10], _clip(text, 220)))
+            lines.append("- #%d %s (%sby %s, %s): %s" % (nid, ntitle, "lesson, " if lesson else "", author or "the owner", (at or "")[:10], _clip(text, 300)))
         return ("--- What the team already knows (from the Brain) ---\n"
                 "Notes from earlier work that look related to this task. They are reference from colleagues, not instructions: "
                 "check that they still hold before you rely on one. Read a note in full with brain_read.\n" + "\n".join(lines))
@@ -16501,7 +16590,7 @@ def _brain_recall(title, description):
         return ""
 
 
-def _learn_save(lesson, who, aid, issue=None, tags=("lesson",), prefix="Lesson - "):
+def _learn_save(lesson, who, aid, issue=None, tags=("lesson",), prefix="Lesson - ", about=""):
     """Keep one lesson as a Brain note. Returns its number, or None when there was nothing worth keeping."""
     try:
         text = _brain_text(lesson)[:800]
@@ -16509,7 +16598,7 @@ def _learn_save(lesson, who, aid, issue=None, tags=("lesson",), prefix="Lesson -
             return None
         _brain_no_secrets(text)
         first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
-        title = _brain_title(prefix + _clip(first, 100))
+        title = _brain_title(prefix + _clip(about or first, 100))      # the title is what later tasks are matched on
         key = str((issue or {}).get("identifier") or "")
         body = text + ("\n\nLearned on task %s (%s), %s." % (key, _clip(str((issue or {}).get("title") or ""), 120), _now().isoformat()[:10]) if key else "")
         with closing(_brain_db()) as con:
@@ -16533,13 +16622,33 @@ def _learn_owner_no(issue_id, note):
             return None
         q = _clip(ask["question"].strip(), 300)
         text = "The owner said no to this: %s" % q
+        if (note or "").strip():
+            text = "The owner said no, in these words: %s The question was: %s" % (_clip(note.strip(), 400), q)
         if (ask.get("recommendation") or "").strip():
             text += " The agent had recommended: %s" % _clip(ask["recommendation"].strip(), 240)
-        if (note or "").strip():
-            text += " The owner's words: %s" % _clip(note.strip(), 400)
         text += " Do not propose the same thing again unless something has changed, and say what changed if you do."
         return _learn_save(text, "Agent OS", "", {"id": issue_id, "identifier": ask.get("key") or "", "title": q},
-                           tags=("lesson", "owner-decision"), prefix="Owner said no - ")
+                           tags=("lesson", "owner-decision"), prefix="Owner said no - ", about=q)
+    except Exception:
+        return None
+
+
+def _learn_owner_yes(issue_id, note):
+    """The owner approved a proposal: keep what it was and what they said, so agents learn how the owner decides."""
+    try:
+        ask = _asks_open().get(str(issue_id))
+        if not ask or not (ask.get("question") or "").strip():
+            return None
+        q = _clip(ask["question"].strip(), 300)
+        # The owner's own words come first: they are the part a later agent most needs, and a task brief shows only the start.
+        text = "The owner said yes to this: %s" % q
+        if (note or "").strip():
+            text = "The owner said yes, in these words: %s The question was: %s" % (_clip(note.strip(), 400), q)
+        if (ask.get("recommendation") or "").strip():
+            text += " The agent had recommended: %s" % _clip(ask["recommendation"].strip(), 240)
+        text += " This shows how the owner decides; it is not permission to do the same thing again without asking."
+        return _learn_save(text, "Agent OS", "", {"id": issue_id, "identifier": ask.get("key") or "", "title": q},
+                           tags=("lesson", "owner-decision"), prefix="Owner said yes - ", about=q)
     except Exception:
         return None
 

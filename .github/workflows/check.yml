@@ -72,6 +72,8 @@ jobs:
         run: python3 tests/test_approve_once.py
       - name: questions about real machines reach the owner
         run: python3 tests/test_real_system_asks.py
+      - name: standing approvals, and every decision kept as a lesson
+        run: python3 tests/test_standing_approval.py
       - name: the hourly task limit is the owner's to set
         run: python3 tests/test_task_limit.py
       - name: change a draft post's accounts; no picture posts to YouTube

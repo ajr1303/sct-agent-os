@@ -536,7 +536,7 @@
             learn.this.asks === undefined ? null : learnStat(learn.this.asks, learn.last.asks, "questions reached you", "Fewer is better: it means the team needed you less.", true)),
           (learn.recent || []).length ? h("div", { className: "sb-learn-new" }, h("span", { className: "sb-learn-l" }, "Latest: "),
             learn.recent.slice(0, 3).map(function (r, i) { return h("button", { type: "button", key: r.ref, className: "sb-link sb-learn-a", onClick: function () { open(r.ref); if (G.current) G.current.focus(r.ref); } },
-              (i ? " · " : "") + r.title.replace(/^(Lesson|Owner said no) - /, "")); }))
+              (i ? " · " : "") + r.title.replace(/^Lesson - /, "")); }))
             : h("div", { className: "sb-learn-new" }, "No lessons yet. They appear here as agents finish tasks and as you decline proposals."),
           learn.review ? h("div", { className: "sb-learn-new" },
             h("span", { className: "sb-learn-l" }, "Daily tidy-up: "),

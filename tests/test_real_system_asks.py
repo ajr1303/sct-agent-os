@@ -9,7 +9,7 @@ Checks:
     network settings on a real machine are accepted,
   2 an ordinary operating question is still refused, and the refusal now says not to park the task
     with the question in a comment,
-  3 the lead agent's question is accepted even when it names none of the owner's subjects, up to a
+  3 the lead agent's question is accepted even when it names none of the owner's subjects, with no
     daily limit; another agent's same question is refused; a paused lead gets no such pass,
   4 the earlier rules still apply to the lead: leave to look is refused, and so is an ask that
     promises more asks.
@@ -72,20 +72,15 @@ print("2 an ordinary operating question is still refused, and the agent is told 
 Q = "Three tasks in the backup chain are parked with nothing holding them. Should the chain be continued or closed?"
 assert ask(Q).startswith("REFUSED: That is an operating decision"), "another agent gets no pass"
 assert ok(ask(Q, "ceo1")), ask(Q, "ceo1")
-used = 0
-while ok(ask("Should chain number %d be continued or closed, given nothing is holding it?" % used, "ceo1")):
-    used += 1
-    assert used < 40
-with A.closing(A._asks_db()) as con:
-    total = con.execute("SELECT count(*) FROM owner_asks WHERE agent_id='ceo1'").fetchone()[0]
-assert total == A.LEAD_ASKS_PER_DAY == 12, (total, used)
-assert ok(ask("Do you approve a restart of the file server tonight?", "ceo1")), "past the limit the lead is held to the same rules as anyone, no stricter"
+for k in range(30):
+    assert ok(ask("Should chain number %d be continued or closed, given nothing is holding it?" % k, "ceo1")), k
+assert not hasattr(A, "LEAD_ASKS_PER_DAY"), "there is no daily limit on the lead's questions"
 TEAM[0]["status"] = "paused"
 with A.closing(A._asks_db()) as con:
     con.execute("DELETE FROM owner_asks"); con.commit()
 assert ask(Q, "ceo1").startswith("REFUSED: That is an operating decision"), "a paused lead is not the lead"
 TEAM[0]["status"] = "idle"
-print("3 the lead agent's question goes through, up to 12 a day; nobody else gets the pass")
+print("3 the lead agent's question always goes through, with no daily limit; nobody else gets the pass")
 
 # 4
 assert ask("May I continue with the read-only review of the parked tasks?", "ceo1").startswith("REFUSED: Do it; this does not need the owner")
