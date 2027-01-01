@@ -107,3 +107,14 @@ select.sb-in option{background:#0f2030;color:#eaf4fb}
 .sb-fullbar input.sb-in{flex:2}
 .sb-fullbar select.sb-in{flex:1}
 .sb-stage-full .sb-tip{top:calc(64px + env(safe-area-inset-top))}
+.sb-learn{border:1px solid rgba(255,255,255,.09);background:rgba(255,255,255,.02);padding:11px 14px;margin-bottom:12px;color:#e6edf6}
+.sb-learn-h{font-size:11px;letter-spacing:.08em;color:#9fb0c3;margin-bottom:8px}
+.sb-learn-row{display:flex;gap:22px;flex-wrap:wrap}
+.sb-learn-s{display:flex;flex-direction:column;min-width:150px}
+.sb-learn-n{font-size:22px;font-weight:600;color:#fff;line-height:1.1}
+.sb-learn-t{font-size:13px;color:#e6edf6}
+.sb-learn-d{font-size:12px;color:#9fb0c3}
+.sb-learn-up{color:#4ade9b}.sb-learn-dn{color:#f5c26b}
+.sb-learn-new{font-size:13px;color:#c9d5e3;margin-top:9px}
+.sb-learn-l{color:#9fb0c3}
+.sb-learn-a{margin-top:0;display:inline}

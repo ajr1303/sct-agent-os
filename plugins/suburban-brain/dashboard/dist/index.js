@@ -303,6 +303,13 @@
       var s;
       s = useState(null);  var data = s[0], setData = s[1];
       s = useState(null);  var err = s[0], setErr = s[1];
+      s = useState(null);  var learn = s[0], setLearn = s[1];
+      function learnStat(now, before, label, tip, lowerIsBetter) {
+        var d = (now || 0) - (before || 0), good = lowerIsBetter ? d < 0 : d > 0;
+        return h("div", { className: "sb-learn-s", key: label, title: tip },
+          h("span", { className: "sb-learn-n" }, String(now || 0)), h("span", { className: "sb-learn-t" }, label),
+          h("span", { className: "sb-learn-d" + (d === 0 ? "" : good ? " sb-learn-up" : " sb-learn-dn") }, d === 0 ? "same as the week before" : (d > 0 ? d + " more" : (-d) + " fewer") + " than the week before"));
+      }
       s = useState(null);  var sel = s[0], setSel = s[1];
       s = useState(null);  var item = s[0], setItem = s[1];
       s = useState(null);  var hover = s[0], setHover = s[1];
@@ -323,6 +330,7 @@
         var i = data ? data.agents.indexOf(name) : -1; return PALETTE[(i < 0 ? 0 : i) % PALETTE.length];
       }
       function load(first) {
+        api("/brain/learning").then(setLearn).catch(function () {});
         return api("/brain/graph").then(function (d) {
           setData(d); setErr(null); if (first) last.current = d.last_event;
           if (G.current) G.current.load(d);
@@ -519,6 +527,24 @@
             h("button", { type: "button", className: "sb-btn", onClick: function () { setRemoved(null); setImp(null); setMsg(null); setEdit({ id: null, title: "", body: "", tags: "", private: false }); } }, "New note"),
             h("button", { type: "button", className: "sb-btn sb-ghost", onClick: function () { setRemoved(null); setEdit(null); setMsg(null); setImp({ author: "", private: false }); } }, "Bring in a vault"),
             h("a", { className: "sb-btn sb-ghost", href: "/api/connectors/brain/export", download: "brain-vault.zip", title: "A copy of every note as a folder you can open in Obsidian" }, "Download for Obsidian"))),
+        learn && learn.this ? h("div", { className: "sb-learn", role: "group", "aria-label": "What the team learned this week" },
+          h("div", { className: "sb-learn-h" }, "LEARNING, LAST 7 DAYS"),
+          h("div", { className: "sb-learn-row" },
+            learnStat(learn.this.lessons, learn.last.lessons, "lessons saved", "Something an agent learned while finishing a task, or a proposal you said no to. " + (learn.lessons_total || 0) + " in all."),
+            learnStat(learn.this.recalls, learn.last.recalls, "tasks started with notes", "New tasks that were handed related notes from the Brain before the agent began."),
+            learnStat(learn.this.agents, learn.last.agents, "agents used the Brain", "Agents that searched, read or added to the Brain themselves."),
+            learn.this.asks === undefined ? null : learnStat(learn.this.asks, learn.last.asks, "questions reached you", "Fewer is better: it means the team needed you less.", true)),
+          (learn.recent || []).length ? h("div", { className: "sb-learn-new" }, h("span", { className: "sb-learn-l" }, "Latest: "),
+            learn.recent.slice(0, 3).map(function (r, i) { return h("button", { type: "button", key: r.ref, className: "sb-link sb-learn-a", onClick: function () { open(r.ref); if (G.current) G.current.focus(r.ref); } },
+              (i ? " · " : "") + r.title.replace(/^(Lesson|Owner said no) - /, "")); }))
+            : h("div", { className: "sb-learn-new" }, "No lessons yet. They appear here as agents finish tasks and as you decline proposals."),
+          learn.review ? h("div", { className: "sb-learn-new" },
+            h("span", { className: "sb-learn-l" }, "Daily tidy-up: "),
+            learn.review.enabled ? (learn.review.lead ? learn.review.lead + " merges duplicate lessons and retires wrong ones once a day, when at least " + learn.review.min + " new ones have come in. "
+                : "on, but there is no lead agent (the CEO role) to do it yet. ") : "off. Lessons are kept as agents write them. ",
+            h("button", { type: "button", className: "sb-link sb-learn-a", "aria-pressed": !!learn.review.enabled, onClick: function () {
+              api("/brain/learning/review", { method: "PUT", body: JSON.stringify({ enabled: !learn.review.enabled }) }).then(setLearn).catch(function (e) { setMsg(String(e.message || e)); }); } },
+              learn.review.enabled ? "Turn off" : "Turn on")) : null) : null,
         h("div", { className: "sb-bar" },
           h("button", { type: "button", className: "sb-chip" + (!who ? " sb-chip-on" : ""), "aria-pressed": !who, onClick: function () { setWho(""); } }, "Everyone"),
           data.agents.map(function (a) {

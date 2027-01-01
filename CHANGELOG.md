@@ -2,13 +2,25 @@
 
 All notable changes to Suburban Cyber Agent OS. Dates are UTC.
 
-## [0.107.1] — 2026-12-31
+## [0.108.1] — 2026-12-31
 
 Schedule social posts up to a year ahead
 - **Why.** A post could not be dated more than 14 days out, and only 40 drafts could wait for approval. Asking for a post on every holiday of the year was turned into a weekly workaround. The 14-day rule was written for changes to real systems, where a date two months away is more likely a typo than a plan, and social posts had inherited it.
 - **Now.** A social post can be dated up to 400 days ahead, by an agent or when you edit a draft, and 100 drafts can wait at once. The Social page's calendar shows everything scheduled, not only the next 60 days.
 - Changes to connected apps and devices are still held to 14 days.
 - Worth knowing: a post scheduled months ahead is sent by the posting service on its date. If that account's connection has expired by then (some platforms expire after about two months), the post fails and shows as failed on the Social page, so reconnect accounts when the page asks.
+## [0.108.0] — 2026-12-30
+
+The team learns from its own work: lessons are kept and handed to the next task
+- **Why.** On a busy install only two of two dozen agents ever opened the Brain, because using it was left to each agent to remember. What was saved were records of tasks, not lessons, and nothing showed whether the team was getting better.
+- **Lessons on closing.** When an agent finishes a task it can pass a lesson: a mistake to avoid, the step that worked, how the owner wants it done. Agent OS saves it to the Brain, tagged "lesson" and tied to the task.
+- **Your "no" is remembered.** When you decline a proposal, what was proposed and what you wrote are saved as a lesson, so the team does not propose the same thing again.
+- **Every new task starts with what the team knows.** Agent OS looks in the Brain for notes that bear on the task and puts up to four in the task's brief, lessons first. The agent does not have to remember to look. They are shown as reference from colleagues, not as instructions.
+- **You can see it.** The Brain page has "Learning, last 7 days": lessons saved, tasks that started with notes, agents using the Brain, and questions that reached you, each against the week before.
+- Never handed out: notes you marked owner-only, and notes that came from outside the business. A lesson holding a password or key is not saved.
+- What this is not: the AI models themselves do not change. The team improves because what it has learned is written down and put in front of the next agent. Lessons are only as good as what agents write, so open a few on the Brain page and remove any that are wrong.
+- **A daily tidy-up.** Once a day, when at least three new lessons have come in, the lead agent (the CEO role) is given them next to the older lessons they resemble, and merges duplicates, sharpens vague ones and retires wrong ones. A retired lesson stays in the Brain with its history and is no longer handed to new tasks. Agents cannot retire what you said no to, a note you wrote, or one you pinned. It costs one run of the lead agent a day; you can switch it off on the Brain page.
+- Not included yet: lessons drawn from failed runs, and a button on the Brain page to bring a retired lesson back (edit the note and change its tag from retired to lesson).
 
 ## [0.107.0] — 2026-12-30
 
